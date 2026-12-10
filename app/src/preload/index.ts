@@ -1,0 +1,36 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+import type { AppApi, BoardCardDto, BoardSnapshotDto, Day, ItemDto, Result } from '../shared/api'
+import { CHANNELS, type Channel } from '../shared/channels'
+
+/**
+ * preload：只把 `shared/api.ts` 的 AppApi 逐项桥接到固定通道，不做任何业务逻辑。
+ * 渲染器只能看到 `window.api`，接触不到 ipcRenderer 与任意通道名。
+ */
+
+function invoke<TData>(channel: Channel): Promise<Result<TData>> {
+  return ipcRenderer.invoke(channel) as Promise<Result<TData>>
+}
+
+function invokeWithInput<TData, TInput>(channel: Channel, input: TInput): Promise<Result<TData>> {
+  return ipcRenderer.invoke(channel, input) as Promise<Result<TData>>
+}
+
+const api: AppApi = {
+  app: {
+    today: () => invoke<Day>(CHANNELS.app.today),
+  },
+  item: {
+    createPlainNote: (input) =>
+      invokeWithInput<ItemDto, typeof input>(CHANNELS.item.createPlainNote, input),
+    listTray: (day) => invokeWithInput<ItemDto[], Day>(CHANNELS.item.listTray, day),
+  },
+  board: {
+    get: (day) => invokeWithInput<BoardSnapshotDto, Day>(CHANNELS.board.get, day),
+    place: (input) => invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.place, input),
+    move: (input) => invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.move, input),
+    remove: (input) => invokeWithInput<void, typeof input>(CHANNELS.board.remove, input),
+  },
+}
+
+contextBridge.exposeInMainWorld('api', api)

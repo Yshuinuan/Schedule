@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 218" role="img" aria-labelledby="title desc">
+  <title id="title">从便签本取出、放置及收纳一张子任务便签</title>
+  <desc id="desc">拖出子任务时便签框暂收。放置后便签框重新展开，整本仍在框中。将子便签拖回便签框图标并松开，即归入原本。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#526b63"/></marker>
+    <g id="child"><rect width="114" height="62" rx="2" fill="#e7dfee" stroke="#a595ae"/><text x="9" y="21" font-size="12">数学复习</text><text x="9" y="46">第三章习题</text></g>
+    <g id="book"><rect x="4" y="5" width="103" height="51" rx="2" fill="#e3d8e8" stroke="#ae9fb4"/><rect width="103" height="51" rx="2" fill="#f0eaf3" stroke="#ae9fb4"/><text x="8" y="21">数学复习</text><text x="8" y="42" font-size="12">便签本</text></g>
+  </defs>
+  <g font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#344c49">
+    <rect x="1" y="1" width="838" height="216" rx="6" fill="#faf9f4" stroke="#bdc5c0"/>
+    <path d="M280 16v185m280-185v185" stroke="#ccd4ce"/>
+    <text x="18" y="34" font-size="19">① 单独拖出子任务</text>
+    <rect x="16" y="53" width="127" height="100" rx="4" fill="#e9eee7" stroke="#9ba99e"/>
+    <text x="26" y="75">便签框</text><use href="#book" x="25" y="84"/>
+    <use href="#child" x="151" y="97"/><path d="M133 89q15-10 33 2" fill="none" stroke="#526b63" marker-end="url(#arrow)"/>
+    <text x="18" y="192">拖出时，便签框暂时收起。</text>
+    <text x="298" y="34" font-size="19">② 在白板松开</text>
+    <rect x="297" y="53" width="125" height="100" rx="4" fill="#e9eee7" stroke="#9ba99e"/>
+    <text x="306" y="75">便签框</text><use href="#book" x="305" y="84"/><use href="#child" x="433" y="92"/>
+    <text x="298" y="192">框重新展开，整本仍在框内。</text>
+    <text x="579" y="34" font-size="19">③ 拖回便签框图标</text>
+    <use href="#child" x="699" y="59"/>
+    <rect x="578" y="122" width="78" height="34" rx="5" fill="#edf2e9" stroke="#86978a"/><text x="594" y="145">便签框</text>
+    <path d="M695 99q-26 11-34 36" fill="none" stroke="#526b63" marker-end="url(#arrow)"/>
+    <text x="579" y="192">在图标上松开，子任务回到原本。</text>
+  </g>
+</svg>

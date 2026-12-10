@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 318" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <title id="title">独立设置页 · 白板分类</title>
+  <desc id="desc">左列切换白板或 AI 助手，右列选择新白板的默认分区并预览布局，返回入口恢复原页面。</desc>
+  <rect x="1" y="1" width="758" height="316" rx="10" fill="#faf9f4" stroke="#b9c3bd"/>
+  <g fill="#304247">
+    <text x="24" y="41" font-size="15">‹ 返回</text>
+    <text x="120" y="42" font-size="21" font-weight="600">设置</text>
+    <path d="M24 62 Q370 64 736 62 M181 82 V288" fill="none" stroke="#c2c9c3"/>
+    <rect x="22" y="91" width="142" height="39" rx="6" fill="#e0ece4"/>
+    <text x="40" y="116" font-size="15" fill="#356559">白板</text>
+    <text x="40" y="161" font-size="15">AI 助手</text>
+    <text x="208" y="113" font-size="18" font-weight="600">新白板的默认分区</text>
+    <text x="208" y="144" font-size="14">用于尚未建立的日期。已有白板保留各自的布局。</text>
+    <rect x="208" y="168" width="202" height="37" rx="5" fill="#fff" stroke="#879995"/>
+    <text x="221" y="192" font-size="14">课程与个人项目</text>
+    <path d="m387 183 5 5 5-5" fill="none" stroke="#356559" stroke-width="2"/>
+    <rect x="445" y="166" width="257" height="108" rx="5" fill="#fffefa" stroke="#b9c3bd"/>
+    <rect x="458" y="177" width="108" height="76" fill="#f0f4ef" stroke="#839f8d"/>
+    <rect x="549" y="191" width="138" height="69" fill="#edf3f8" fill-opacity=".88" stroke="#899eac"/>
+    <text x="467" y="199" font-size="13">课程</text>
+    <text x="558" y="213" font-size="13">个人项目</text>
+    <text x="208" y="235" font-size="13" fill="#356559">✓ 已保存</text>
+  </g>
+</svg>

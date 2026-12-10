@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 236" role="img" aria-labelledby="title">
+  <title id="title">独立任务与重复任务共用纸色</title>
+  <style>text{font-family:"Microsoft YaHei",sans-serif;fill:#35475b}.label{font-size:15px}.body{font-size:21px}.meta{font-size:13px}</style>
+  <rect width="600" height="236" rx="6" fill="#faf9f5"/>
+  <defs><g id="paper"><rect x="2" y="4" width="256" height="159" fill="#353f4b" opacity=".1"/><rect width="256" height="159" fill="#dce5f1"/><rect width="256" height="10" fill="#c7d5e6"/><path d="M16 85h224" stroke="#b6c5d9"/><text class="meta" x="16" y="111">截止 · 12 月 14 日</text><text class="meta" x="154" y="111">预计 · 30 分钟</text><text class="meta" x="16" y="134">优先级 · 中</text><text class="meta" x="154" y="134">关联资源 · 1</text><path d="m124 144 4 4 4-4" fill="none" stroke="#52657b"/></g></defs>
+  <g transform="translate(28 50)"><text class="label" y="-16">独立任务</text><use href="#paper"/><text class="body" x="16" y="66">整理复习提纲</text></g>
+  <g transform="translate(316 50)"><text class="label" y="-16">重复任务</text><use href="#paper"/><rect x="12" y="13" width="56" height="21" rx="2" fill="#f1f5fa" stroke="#a1b2c5"/><text class="meta" x="20" y="28">每周一</text><text class="body" x="16" y="66">整理周报</text></g>
+</svg>

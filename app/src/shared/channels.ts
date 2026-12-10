@@ -1,0 +1,48 @@
+/**
+ * IPC 通道名。
+ *
+ * 命名规则：`域.动作`，与 `shared/api.ts` 的 `AppApi` 方法一一对应。
+ * 主进程 `registerHandler`、preload 与渲染器只使用这里声明的常量，
+ * 禁止手写通道名字符串；新增 AppApi 方法必须同时补 `CHANNELS`、`ALL_CHANNELS`。
+ */
+export const CHANNELS = {
+  app: {
+    today: 'app.today',
+  },
+  item: {
+    createPlainNote: 'item.createPlainNote',
+    listTray: 'item.listTray',
+  },
+  board: {
+    get: 'board.get',
+    place: 'board.place',
+    move: 'board.move',
+    remove: 'board.remove',
+  },
+} as const
+
+type ChannelDomain = keyof typeof CHANNELS
+
+/** 所有合法通道名的联合类型。 */
+export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
+
+/** 通道归属域：app / item / board。 */
+export type ChannelDomainName = ChannelDomain
+
+/** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
+export const ALL_CHANNELS: readonly Channel[] = [
+  CHANNELS.app.today,
+  CHANNELS.item.createPlainNote,
+  CHANNELS.item.listTray,
+  CHANNELS.board.get,
+  CHANNELS.board.place,
+  CHANNELS.board.move,
+  CHANNELS.board.remove,
+]
+
+const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)
+
+/** 判断任意字符串是否为已声明通道。 */
+export function isChannel(value: unknown): value is Channel {
+  return typeof value === 'string' && CHANNEL_SET.has(value)
+}

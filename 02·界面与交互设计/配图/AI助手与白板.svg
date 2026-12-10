@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" role="img" aria-labelledby="title" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<title id="title">AI助手与白板</title>
+<rect x="1" y="1" width="898" height="478" rx="5" fill="#f9f8f0" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="24" y="40" fill="#344b46" font-size="23" font-weight="400">每日情况　 /　 12 月 9 日</text>
+<path d="M24 55 H876" stroke="#91a59b"/>
+<text x="24" y="90" fill="#344b46" font-size="16" font-weight="400">今日日程</text>
+<rect x="218" y="99" width="238" height="233" rx="5" fill="#ebf2e9" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="234" y="132" fill="#344b46" font-size="18" font-weight="400">今日重点</text>
+<rect x="254" y="156" width="170" height="104" rx="5" fill="#e1ebef" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="274" y="190" fill="#344b46" font-size="16" font-weight="400">整理课程笔记</text>
+<text x="274" y="224" fill="#344b46" font-size="14" font-weight="400">预计 45 分钟</text>
+<rect x="482" y="132" width="161" height="100" rx="5" fill="#f5e7c1" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="500" y="166" fill="#344b46" font-size="16" font-weight="400">课程讨论</text>
+<rect x="12" y="110" width="178" height="256" rx="5" fill="#edf3f1" fill-opacity="0.9" stroke="#94a99e"/>
+<text x="26" y="145" fill="#344b46" font-size="18" font-weight="400">便签框</text>
+<rect x="26" y="163" width="149" height="50" rx="5" fill="#e0eaf0" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="39" y="195" fill="#344b46" font-size="16" font-weight="400">第三章习题</text>
+<rect x="26" y="226" width="149" height="50" rx="5" fill="#f1e8d0" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="39" y="258" fill="#344b46" font-size="16" font-weight="400">待整理资料</text>
+<rect x="513" y="67" width="374" height="334" rx="5" fill="#f2f6f3" fill-opacity="0.93" stroke="#829b90"/>
+<text x="529" y="98" fill="#344b46" font-size="19" font-weight="650">AI 助手</text>
+<text x="603" y="98" fill="#344b46" font-size="14" font-weight="400">DeepSeek</text>
+<rect x="701" y="76" width="110" height="30" rx="5" fill="#f7f8f4" fill-opacity="1" stroke="#a2b1a9"/><text x="711" y="96" fill="#344b46" font-size="14" font-weight="400">清空当前会话</text>
+<rect x="818" y="76" width="55" height="30" rx="5" fill="#f7f8f4" fill-opacity="1" stroke="#a2b1a9"/><text x="828" y="96" fill="#344b46" font-size="14" font-weight="400">关闭</text>
+<path d="M525 118 H875" stroke="#b6c6bb"/>
+<text x="538" y="150" fill="#687e74" font-size="14" font-weight="400">我</text>
+<text x="538" y="178" fill="#344b46" font-size="16" font-weight="400">周五上午有哪些安排？</text>
+<text x="538" y="218" fill="#687e74" font-size="14" font-weight="400">AI 助手</text>
+<text x="538" y="247" fill="#344b46" font-size="16" font-weight="400">有一场课程答疑。</text>
+<rect x="531" y="260" width="338" height="40" rx="5" fill="#fff" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="546" y="285" fill="#344b46" font-size="16" font-weight="400">课程答疑　09:00—10:00</text>
+<rect x="531" y="317" width="338" height="66" rx="5" fill="#fff" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="542" y="341" fill="#344b46" font-size="14" font-weight="400">输入消息…</text>
+<text x="542" y="370" fill="#344b46" font-size="13" font-weight="400">Shift+Enter 换行</text>
+<rect x="802" y="344" width="56" height="30" rx="5" fill="#45665b" fill-opacity="1" stroke="#a2b1a9"/><text x="812" y="364" fill="white" font-size="14" font-weight="400">发送</text>
+<text x="26" y="450" fill="#344b46" font-size="16" font-weight="400">新建　 便签框</text>
+<text x="715" y="450" fill="#344b46" font-size="16" font-weight="400">番茄钟　 设置　 AI 助手</text>
+</svg>

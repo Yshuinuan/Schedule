@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 580" role="img" aria-labelledby="title" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<title id="title">AI对话内嵌卡片</title>
+<rect x="1" y="1" width="738" height="578" rx="5" fill="#f1f5f1" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="23" y="38" fill="#344b46" font-size="21" font-weight="400">AI 助手　/　当前会话</text>
+<text x="25" y="77" fill="#344b46" font-size="16" font-weight="400">我　 帮我建一张复习便签，再安排周五上午复习。</text>
+<rect x="24" y="95" width="692" height="236" rx="5" fill="#ffffff" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="42" y="128" fill="#344b46" font-size="20" font-weight="650">操作计划</text>
+<text x="151" y="127" fill="#344b46" font-size="14" font-weight="400">已展开 · 2 项</text>
+<rect x="538" y="106" width="158" height="30" rx="5" fill="#45665b" fill-opacity="1" stroke="#a2b1a9"/><text x="548" y="126" fill="white" font-size="14" font-weight="400">确认全部待确认项</text>
+<path d="M42 150 H696 M42 219 H696" stroke="#cfdbd2"/>
+<text x="43" y="180" fill="#344b46" font-size="16" font-weight="400">创建便签「复习第三章」</text>
+<text x="570" y="181" fill="#486c56" font-size="15" font-weight="400">✓  已完成</text>
+<text x="43" y="204" fill="#344b46" font-size="14" font-weight="400">结果　已收入便签框</text>
+<text x="43" y="249" fill="#344b46" font-size="16" font-weight="400">安排复习　周五 09:00—10:00</text>
+<text x="570" y="249" fill="#344b46" font-size="15" font-weight="400">○  待确认</text>
+<text x="43" y="278" fill="#344b46" font-size="14" font-weight="400">关联便签　复习第三章</text>
+<rect x="462" y="283" width="67" height="30" rx="5" fill="#f7f8f4" fill-opacity="1" stroke="#a2b1a9"/><text x="472" y="303" fill="#344b46" font-size="14" font-weight="400">修改</text>
+<rect x="539" y="283" width="67" height="30" rx="5" fill="#45665b" fill-opacity="1" stroke="#a2b1a9"/><text x="549" y="303" fill="white" font-size="14" font-weight="400">确认</text>
+<rect x="616" y="283" width="67" height="30" rx="5" fill="#f7f8f4" fill-opacity="1" stroke="#a2b1a9"/><text x="626" y="303" fill="#344b46" font-size="14" font-weight="400">取消</text>
+<rect x="24" y="349" width="692" height="92" rx="5" fill="#f7f7ed" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="43" y="379" fill="#344b46" font-size="18" font-weight="650">记忆建议</text>
+<text x="43" y="411" fill="#344b46" font-size="16" font-weight="400">以后优先把复习安排在上午。</text>
+<rect x="540" y="381" width="94" height="30" rx="5" fill="#45665b" fill-opacity="1" stroke="#a2b1a9"/><text x="550" y="401" fill="white" font-size="14" font-weight="400">确认保存</text>
+<rect x="644" y="381" width="56" height="30" rx="5" fill="#f7f8f4" fill-opacity="1" stroke="#a2b1a9"/><text x="654" y="401" fill="#344b46" font-size="14" font-weight="400">跳过</text>
+<rect x="24" y="460" width="692" height="93" rx="5" fill="#fcf4ef" fill-opacity="1" stroke="#a2b1a9"/>
+<text x="43" y="490" fill="#7c5142" font-size="18" font-weight="650">请求失败</text>
+<text x="43" y="522" fill="#344b46" font-size="16" font-weight="400">网络连接中断，你的消息已保留。</text>
+<rect x="610" y="484" width="89" height="30" rx="5" fill="#f7f8f4" fill-opacity="1" stroke="#a2b1a9"/><text x="620" y="504" fill="#344b46" font-size="14" font-weight="400">重试请求</text>
+</svg>
