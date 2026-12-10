@@ -1,0 +1,148 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import type { BoardCardDto, BoardSnapshotDto } from '../../src/shared/api'
+import { BoardDataError, isBoardDataError } from '../../src/renderer/data/errors'
+import {
+  createIpcDataSource,
+  toBoardViewData,
+  unwrapResult,
+} from '../../src/renderer/data/ipcDataSource'
+import { TEST_DAY, fail, makeCard, makeItem, makeMockApi, makeSnapshot, ok } from './testDoubles'
+
+describe('ipcDataSource.getBoard 映射：items[] → itemsById', () => {
+  it('按 itemId 建索引，day/cards 原样透传', async () => {
+    const { api } = makeMockApi()
+    const card = makeCard({ id: 'card-9', itemId: 'item-9' })
+    const item = makeItem({ id: 'item-9', bodyMd: '# 板上正文' })
+    api.board.get = async () => ok(makeSnapshot(TEST_DAY, [card], [item]))
+
+    const view = await createIpcDataSource(api).getBoard(TEST_DAY)
+
+    expect(view.day).toBe(TEST_DAY)
+    expect(view.cards).toEqual([card])
+    expect(view.itemsById).toEqual({ 'item-9': item })
+  })
+
+  it('空 items 得到空 itemsById（不报错、不画假内容）', async () => {
+    const { api } = makeMockApi()
+    api.board.get = async () => ok(makeSnapshot(TEST_DAY, [], []))
+    const view = await createIpcDataSource(api).getBoard(TEST_DAY)
+    expect(view.itemsById).toEqual({})
+    expect(view.cards).toEqual([])
+  })
+
+  it('重复 itemId 以后出现的为准，并对每个重复 id 记一次 warn', async () => {
+    const warnings: string[] = []
+    const first = makeItem({ id: 'item-dup', bodyMd: '旧正文' })
+    const second = makeItem({ id: 'item-dup', bodyMd: '新正文' })
+    const snapshot = makeSnapshot(TEST_DAY, [makeCard({ itemId: 'item-dup' })], [first, second])
+    const { api } = makeMockApi()
+    api.board.get = async () => ok(snapshot)
+
+    const view = await createIpcDataSource(api, { warn: (message) => warnings.push(message) })
+      .getBoard(TEST_DAY)
+
+    expect(view.itemsById['item-dup']?.bodyMd).toBe('新正文')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('item-dup')
+  })
+
+  it('toBoardViewData 默认用 console.warn 记录重复键', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const item = makeItem({ id: 'item-dup' })
+    const snapshot: BoardSnapshotDto = makeSnapshot(TEST_DAY, [], [item, { ...item, bodyMd: '后' }])
+    toBoardViewData(snapshot)
+    expect(warn).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+  })
+})
+
+describe('Result<T> 解包', () => {
+  it('成功取 data', () => {
+    expect(unwrapResult(ok(42))).toBe(42)
+  })
+
+  it('失败抛 BoardDataError 且不吞错', () => {
+    const error = new BoardDataError({ code: 'BUSY', message: '数据库忙', retryable: true })
+    expect(isBoardDataError(error)).toBe(true)
+    expect(() => unwrapResult(fail<number>('BUSY', '数据库忙', true))).toThrow(BoardDataError)
+  })
+
+  it('7 个方法成功时都返回解包后的数据', async () => {
+    const { api, calls } = makeMockApi()
+    const source = createIpcDataSource(api)
+
+    expect(await source.today()).toBe(TEST_DAY)
+    expect((await source.createPlainNote({ bodyMd: 'x' })).id).toBe('item-1')
+    expect(await source.listTray(TEST_DAY)).toHaveLength(1)
+    expect((await source.getBoard(TEST_DAY)).itemsById['item-1']?.bodyMd).toBe('替身正文')
+    expect((await source.place({ day: TEST_DAY, itemId: 'item-1', x: 0.1, y: 0.1, w: 0.2, h: 0.2 })).id)
+      .toBe('card-1')
+    expect((await source.move({ cardId: 'card-1', x: 0.4, y: 0.4, expectedVersion: 1 })).version).toBe(2)
+    await source.remove({ day: TEST_DAY, itemId: 'item-1' })
+
+    expect(calls).toMatchObject({
+      today: 1,
+      createPlainNote: 1,
+      listTray: 1,
+      getBoard: 1,
+      place: 1,
+      move: 1,
+      remove: 1,
+    })
+  })
+
+  it('任何方法 ok=false 都转成带 code/message/retryable/conflict 的错误', async () => {
+    const { api } = makeMockApi()
+    const latest = makeCard({ id: 'card-1', version: 7, x: 0.6, y: 0.7 })
+    api.board.move = async () => fail('STALE_VERSION', '卡片已被其他操作修改', false, latest)
+    const source = createIpcDataSource(api)
+
+    const caught = await source
+      .move({ cardId: 'card-1', x: 0.1, y: 0.1, expectedVersion: 1 })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(caught).toBeInstanceOf(BoardDataError)
+    if (!isBoardDataError(caught)) throw new Error('应为 BoardDataError')
+    expect(caught.code).toBe('STALE_VERSION')
+    expect(caught.message).toBe('卡片已被其他操作修改')
+    expect(caught.retryable).toBe(false)
+    expect(caught.conflict).toEqual(latest)
+  })
+
+  it('七个方法都不吞错（每个都 reject BoardDataError）', async () => {
+    const { api } = makeMockApi()
+    api.app.today = async () => fail('IO_FAILED', '读失败')
+    api.item.createPlainNote = async () => fail('IO_FAILED', '写失败')
+    api.item.listTray = async () => fail('IO_FAILED', '读失败')
+    api.board.get = async () => fail('IO_FAILED', '读失败')
+    api.board.place = async () => fail('IO_FAILED', '写失败')
+    api.board.move = async () => fail('IO_FAILED', '写失败')
+    api.board.remove = async () => fail('IO_FAILED', '写失败')
+    const source = createIpcDataSource(api)
+
+    const failures = [
+      source.today(),
+      source.createPlainNote({ bodyMd: 'x' }),
+      source.listTray(TEST_DAY),
+      source.getBoard(TEST_DAY),
+      source.place({ day: TEST_DAY, itemId: 'item-1', x: 0, y: 0, w: 0.2, h: 0.2 }),
+      source.move({ cardId: 'card-1', x: 0, y: 0, expectedVersion: 1 }),
+      source.remove({ day: TEST_DAY, itemId: 'item-1' }),
+    ]
+    for (const failure of failures) {
+      await expect(failure).rejects.toBeInstanceOf(BoardDataError)
+    }
+  })
+
+  it('错误里带上接口返回的 conflict（最新卡）供 store 回滚', async () => {
+    const { api } = makeMockApi()
+    const latest: BoardCardDto = makeCard({ version: 3 })
+    api.board.move = async () => fail('STALE_VERSION', '过期', false, latest)
+    const source = createIpcDataSource(api)
+    await expect(
+      source.move({ cardId: 'card-1', x: 0.5, y: 0.5, expectedVersion: 1 }),
+    ).rejects.toMatchObject({ code: 'STALE_VERSION', conflict: latest })
+  })
+})

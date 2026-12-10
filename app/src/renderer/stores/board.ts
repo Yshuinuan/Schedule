@@ -12,9 +12,15 @@ import { defineStore } from 'pinia'
 
 import type { BoardCardDto, Day, ItemDto } from '../../shared/api'
 import type { BoardDataSource } from '../data/BoardDataSource'
+import { isBoardDataError, type BoardDataError } from '../data/errors'
 import { canStep, stepDay } from '../lib/dateNav'
 import type { Point, RelativePosition, RelativeSize, PixelSize } from '../lib/geometry'
 import { filterTrayItems } from '../lib/tray'
+
+/** STALE_VERSION 的固定提示（任务书要求文案）。 */
+export const STALE_VERSION_MESSAGE = '这张便签在别处被改过，已刷新到最新位置'
+/** BUSY 的固定提示；只提示可重试，不做自动重试。 */
+export const BUSY_MESSAGE = '数据库忙，请重试'
 
 /** 一次拖拽的暂态：来源、跟随指针的尺寸/偏移、当前落点与是否悬停在便签框图标上。 */
 export interface DragState {
@@ -29,9 +35,48 @@ export interface DragState {
   overDock: boolean
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  return String(error)
+/**
+ * 把数据源错误落成可展示中文；非 BoardDataError（如传输层异常）保留原文。
+ * 错误码 → 提示的映射集中在这里，组件只读 `lastError`。
+ */
+function mapDataError(error: unknown): string {
+  if (!isBoardDataError(error)) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  switch (error.code) {
+    case 'STALE_VERSION':
+      return STALE_VERSION_MESSAGE
+    case 'BUSY':
+      return BUSY_MESSAGE
+    case 'IO_FAILED':
+      return `数据库不可用：${error.message}`
+    case 'INVALID_INPUT':
+    case 'API_FAILED':
+    case 'REFERENCED':
+    case 'NOT_IMPLEMENTED':
+      return error.message
+    default:
+      return error.message
+  }
+}
+
+/** 从 STALE_VERSION 的 conflict 里取出最新卡（主进程 board.move 带的是 BoardCardDto）。 */
+function extractConflictCard(conflict: unknown): BoardCardDto | null {
+  if (typeof conflict !== 'object' || conflict === null) return null
+  const candidate = conflict as Partial<BoardCardDto>
+  if (
+    typeof candidate.id !== 'string' ||
+    typeof candidate.itemId !== 'string' ||
+    typeof candidate.x !== 'number' ||
+    typeof candidate.y !== 'number' ||
+    typeof candidate.w !== 'number' ||
+    typeof candidate.h !== 'number' ||
+    typeof candidate.zOrder !== 'number' ||
+    typeof candidate.version !== 'number'
+  ) {
+    return null
+  }
+  return candidate as BoardCardDto
 }
 
 function sortCards(cards: BoardCardDto[]): BoardCardDto[] {
@@ -99,6 +144,24 @@ export const useBoardStore = defineStore('board', () => {
     rememberItems(tray)
   }
 
+  /**
+   * STALE_VERSION 恢复：先提示固定文案，`conflict` 里有最新卡就先覆盖本地卡，
+   * 然后重新 `getBoard` 拉取当日快照（含正文与框），回到服务端最新位置。
+   * 刷新失败时把原因追加到提示里，卡片本身保留（不静默丢弃）。
+   */
+  async function recoverFromStaleVersion(error: BoardDataError): Promise<void> {
+    lastError.value = STALE_VERSION_MESSAGE
+    const latest = extractConflictCard(error.conflict)
+    if (latest !== null) {
+      cards.value = sortCards(cards.value.map((card) => (card.id === latest.id ? latest : card)))
+    }
+    try {
+      await loadDay(currentDay.value)
+    } catch (refreshError) {
+      lastError.value = `${STALE_VERSION_MESSAGE}；刷新白板失败：${mapDataError(refreshError)}`
+    }
+  }
+
   /** 页面加载：取今日日期 → 并行取板快照与框列表。 */
   async function init(source: BoardDataSource): Promise<void> {
     dataSource = source
@@ -110,7 +173,7 @@ export const useBoardStore = defineStore('board', () => {
       currentDay.value = day
       await loadDay(day)
     } catch (error) {
-      lastError.value = errorMessage(error)
+      lastError.value = mapDataError(error)
     } finally {
       loading.value = false
       ready.value = true
@@ -131,12 +194,12 @@ export const useBoardStore = defineStore('board', () => {
     try {
       await loadDay(next)
     } catch (error) {
-      lastError.value = errorMessage(error)
+      lastError.value = mapDataError(error)
       currentDay.value = previous
       try {
         await loadDay(previous)
       } catch (reloadError) {
-        lastError.value = errorMessage(reloadError)
+        lastError.value = mapDataError(reloadError)
       }
     } finally {
       loading.value = false
@@ -157,7 +220,7 @@ export const useBoardStore = defineStore('board', () => {
       await refreshTray()
       return true
     } catch (error) {
-      lastError.value = errorMessage(error)
+      lastError.value = mapDataError(error)
       return false
     } finally {
       saving.value = false
@@ -191,7 +254,7 @@ export const useBoardStore = defineStore('board', () => {
       await refreshTray()
       return true
     } catch (error) {
-      lastError.value = errorMessage(error)
+      lastError.value = mapDataError(error)
       return false
     } finally {
       saving.value = false
@@ -215,7 +278,11 @@ export const useBoardStore = defineStore('board', () => {
       )
       return true
     } catch (error) {
-      lastError.value = errorMessage(error)
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        await recoverFromStaleVersion(error)
+      } else {
+        lastError.value = mapDataError(error)
+      }
       return false
     } finally {
       saving.value = false
@@ -236,7 +303,7 @@ export const useBoardStore = defineStore('board', () => {
       await refreshTray()
       return true
     } catch (error) {
-      lastError.value = errorMessage(error)
+      lastError.value = mapDataError(error)
       return false
     } finally {
       saving.value = false

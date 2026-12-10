@@ -297,6 +297,7 @@ function onNext(): void {
   bottom: 20px;
   left: 50%;
   z-index: 45;
+  max-width: min(720px, calc(100% - 48px));
   margin: 0;
   padding: 5px 12px;
   border: 1px solid var(--color-glass-border);
@@ -305,8 +306,9 @@ function onNext(): void {
   box-shadow: var(--shadow-panel);
   color: var(--color-ink);
   font-size: var(--text-aux);
-  line-height: 1.6;
+  line-height: 1.7;
   pointer-events: none;
+  text-align: center;
   transform: translateX(-50%);
 }
 

@@ -1,0 +1,101 @@
+/**
+ * `BoardDataSource` 的 IPC 实现（波 3，走 preload 暴露的 `window.api`）。
+ *
+ * - `Result<T>` 解包：成功取 `data`，`ok === false` 抛 `BoardDataError`（带
+ *   code/message/retryable/conflict），绝不吞错、不静默返回空数据；
+ * - `board.get` 的 `BoardSnapshotDto.items[]` 映射成渲染器视图模型的
+ *   `itemsById`（`data/types.ts`），页面与 store 无需感知快照形状；
+ * - 本文件是唯一出现 `window.api` 类型的渲染器数据层实现，其它渲染器代码只依赖
+ *   `BoardDataSource` 接口。
+ */
+import type {
+  AppApi,
+  BoardCardDto,
+  BoardSnapshotDto,
+  CreatePlainNoteInput,
+  Day,
+  ItemDto,
+  MoveCardInput,
+  PlaceCardInput,
+  RemoveCardInput,
+  Result,
+} from '../../shared/api'
+import type { BoardDataSource } from './BoardDataSource'
+import { BoardDataError } from './errors'
+import type { BoardViewData } from './types'
+
+/** 映射告警输出；单测可注入收集器。 */
+export type WarnLogger = (message: string) => void
+
+export interface IpcDataSourceOptions {
+  warn?: WarnLogger
+}
+
+/** 解包 IPC 结果：成功返回数据，失败抛渲染器错误。 */
+export function unwrapResult<T>(result: Result<T>): T {
+  if (result.ok) return result.data
+  throw new BoardDataError(result.error)
+}
+
+/**
+ * `BoardSnapshotDto` → `BoardViewData`：`items[]` 按 itemId 建索引。
+ * 契约保证 items 与 cards 同序且按 itemId 去重；若真出现重复键，以后出现的为准，
+ * 并对每个重复 id 记一次 warn（不静默丢数据，也不影响渲染）。
+ */
+export function toBoardViewData(
+  snapshot: BoardSnapshotDto,
+  warn: WarnLogger = (message) => {
+    console.warn(message)
+  },
+): BoardViewData {
+  const itemsById: Record<string, ItemDto> = {}
+  const seen = new Set<string>()
+  for (const item of snapshot.items) {
+    if (seen.has(item.id)) {
+      warn(`board.get 快照中出现重复的 itemId（${item.id}），已以后出现的为准`)
+    } else {
+      seen.add(item.id)
+    }
+    itemsById[item.id] = item
+  }
+  return { day: snapshot.day, cards: snapshot.cards, itemsById }
+}
+
+/** 用 preload 的 AppApi 构造渲染器数据源。 */
+export function createIpcDataSource(
+  api: AppApi,
+  options: IpcDataSourceOptions = {},
+): BoardDataSource {
+  const warn = options.warn ?? ((message: string) => console.warn(message))
+
+  return {
+    async today(): Promise<Day> {
+      return unwrapResult(await api.app.today())
+    },
+
+    async createPlainNote(input: CreatePlainNoteInput): Promise<ItemDto> {
+      return unwrapResult(await api.item.createPlainNote(input))
+    },
+
+    async listTray(day: Day): Promise<ItemDto[]> {
+      return unwrapResult(await api.item.listTray(day))
+    },
+
+    async getBoard(day: Day): Promise<BoardViewData> {
+      const snapshot = unwrapResult(await api.board.get(day))
+      return toBoardViewData(snapshot, warn)
+    },
+
+    async place(input: PlaceCardInput): Promise<BoardCardDto> {
+      return unwrapResult(await api.board.place(input))
+    },
+
+    async move(input: MoveCardInput): Promise<BoardCardDto> {
+      return unwrapResult(await api.board.move(input))
+    },
+
+    async remove(input: RemoveCardInput): Promise<void> {
+      await unwrapResult(await api.board.remove(input))
+    },
+  }
+}

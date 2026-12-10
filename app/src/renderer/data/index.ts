@@ -1,10 +1,26 @@
 /**
  * 页面与 store 使用的数据源单例（D-005）。
  *
- * 波 3（P2b）只把这里换成基于 `window.api` 的 IPC 实现；`views/`、`stores/`、
- * `components/`、`composables/` 都不改。
+ * 运行期按环境选实现：preload 注入的 `window.api` 存在 → 真实 IPC + SQLite；
+ * 不存在（单测、浏览器预览）→ 内存实现。页面/store 只依赖 `BoardDataSource`
+ * 接口，不再区分实现。
  */
+import type { AppApi } from '../../shared/api'
 import type { BoardDataSource } from './BoardDataSource'
+import { createIpcDataSource } from './ipcDataSource'
 import { createMemoryDataSource } from './memoryDataSource'
 
-export const boardDataSource: BoardDataSource = createMemoryDataSource()
+/** 读取 preload 注入的 `window.api`；没有（单测/浏览器预览）返回 undefined。 */
+export function readInjectedApi(): AppApi | undefined {
+  if (typeof window === 'undefined') return undefined
+  const api = window.api as AppApi | undefined
+  return api !== null && typeof api === 'object' ? api : undefined
+}
+
+/** 数据源工厂：有 `window.api` 用 IPC，没有回退 memory（单测与浏览器预览用）。 */
+export function createBoardDataSource(api: AppApi | undefined = readInjectedApi()): BoardDataSource {
+  return api ? createIpcDataSource(api) : createMemoryDataSource()
+}
+
+/** 页面与 store 实际使用的单例。 */
+export const boardDataSource: BoardDataSource = createBoardDataSource()
