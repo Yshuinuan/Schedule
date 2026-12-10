@@ -1,4 +1,5 @@
 import { createDataDirs } from './dirs'
+import { createDatabaseStep } from './database'
 
 /** 启动步骤共享上下文；后续阶段（如数据库）可在此挂接所需资源。 */
 export interface LifecycleContext {
@@ -26,6 +27,8 @@ export const steps: readonly LifecycleStep[] = [
       console.log(`[lifecycle] 数据目录就绪：${created.join(' | ')}`)
     },
   },
+  // 阶段 1：打开 SQLite 并执行编号迁移；失败会中断启动并交给 bootstrap 的失败分支。
+  createDatabaseStep(),
 ]
 
 /** 依次执行全部启动步骤；任一步骤 throw 时向调用方冒泡。 */

@@ -1,0 +1,163 @@
+import type { Database as SqliteDatabase } from 'better-sqlite3'
+
+import type { BoardCardDto, Day } from '../../../shared/api'
+
+/**
+ * board / board_card 表仓储：只做 SQL 与 snake_case ↔ camelCase 映射。
+ * 坐标夹紧、同卡幂等、版本冲突等业务规则在 services/boardService.ts。
+ */
+
+interface BoardCardRow {
+  readonly id: string
+  readonly board_day: Day
+  readonly item_id: string
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+  readonly z_order: number
+  readonly version: number
+}
+
+const CARD_COLUMNS = 'id, board_day, item_id, x, y, w, h, z_order, version'
+
+function mapCardRow(row: BoardCardRow): BoardCardDto {
+  return {
+    id: row.id,
+    boardDay: row.board_day,
+    itemId: row.item_id,
+    x: row.x,
+    y: row.y,
+    w: row.w,
+    h: row.h,
+    zOrder: row.z_order,
+    version: row.version,
+  }
+}
+
+/** 幂等建白板行（`board.get` / `board.place` 首访日期时调用）。 */
+export function ensureBoardRow(db: SqliteDatabase, day: Day, createdAt: string): void {
+  db.prepare(
+    `INSERT INTO board (day, created_at) VALUES (?, ?)
+     ON CONFLICT (day) DO NOTHING`,
+  ).run(day, createdAt)
+}
+
+/** 某日是否已有白板行（诊断 / 测试用）。 */
+export function boardExists(db: SqliteDatabase, day: Day): boolean {
+  const row = db.prepare('SELECT 1 AS found FROM board WHERE day = ?').get(day) as
+    | { readonly found: number }
+    | undefined
+  return row !== undefined
+}
+
+/** 某日白板上的卡片快照，按 z_order, id 稳定排序。 */
+export function listCards(db: SqliteDatabase, day: Day): BoardCardDto[] {
+  const rows = db
+    .prepare(
+      `SELECT ${CARD_COLUMNS} FROM board_card
+       WHERE board_day = ?
+       ORDER BY z_order ASC, id ASC`,
+    )
+    .all(day) as BoardCardRow[]
+  return rows.map(mapCardRow)
+}
+
+/** 按 (日期, 事项) 找该日摆放；不存在返回 null。 */
+export function findCardByDayAndItem(
+  db: SqliteDatabase,
+  day: Day,
+  itemId: string,
+): BoardCardDto | null {
+  const row = db
+    .prepare(`SELECT ${CARD_COLUMNS} FROM board_card WHERE board_day = ? AND item_id = ?`)
+    .get(day, itemId) as BoardCardRow | undefined
+  return row === undefined ? null : mapCardRow(row)
+}
+
+/** 按卡片 id 取最新卡；不存在返回 null。 */
+export function findCardById(db: SqliteDatabase, cardId: string): BoardCardDto | null {
+  const row = db
+    .prepare(`SELECT ${CARD_COLUMNS} FROM board_card WHERE id = ?`)
+    .get(cardId) as BoardCardRow | undefined
+  return row === undefined ? null : mapCardRow(row)
+}
+
+/** 该日下一个层序值 = 最大 z_order + 1（空板从 0 开始）。 */
+export function nextZOrder(db: SqliteDatabase, day: Day): number {
+  const row = db
+    .prepare(
+      'SELECT COALESCE(MAX(z_order), -1) + 1 AS next_order FROM board_card WHERE board_day = ?',
+    )
+    .get(day) as { readonly next_order: number }
+  return row.next_order
+}
+
+export interface InsertCardParams {
+  readonly id: string
+  readonly day: Day
+  readonly itemId: string
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+  readonly zOrder: number
+}
+
+/** 插入摆放（version 从 1 开始），返回落库后的卡片。 */
+export function insertCard(db: SqliteDatabase, params: InsertCardParams): BoardCardDto {
+  db.prepare(
+    `INSERT INTO board_card (id, board_day, item_id, x, y, w, h, z_order, version)
+     VALUES (@id, @day, @itemId, @x, @y, @w, @h, @zOrder, 1)`,
+  ).run({
+    id: params.id,
+    day: params.day,
+    itemId: params.itemId,
+    x: params.x,
+    y: params.y,
+    w: params.w,
+    h: params.h,
+    zOrder: params.zOrder,
+  })
+  const inserted = findCardById(db, params.id)
+  if (inserted === null) throw new Error('插入白板卡后未能读回，数据库状态异常')
+  return inserted
+}
+
+export interface UpdateCardPositionParams {
+  readonly cardId: string
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+  readonly expectedVersion: number
+}
+
+/** 乐观并发更新坐标与尺寸：`WHERE id=? AND version=?`，返回受影响行数。 */
+export function updateCardPosition(db: SqliteDatabase, params: UpdateCardPositionParams): number {
+  return db
+    .prepare(
+      `UPDATE board_card
+       SET x = @x, y = @y, w = @w, h = @h, version = version + 1
+       WHERE id = @cardId AND version = @expectedVersion`,
+    )
+    .run({
+      cardId: params.cardId,
+      x: params.x,
+      y: params.y,
+      w: params.w,
+      h: params.h,
+      expectedVersion: params.expectedVersion,
+    }).changes
+}
+
+/** 删除某日某事项的摆放（事项本身保留），返回受影响行数。 */
+export function deleteCardByDayAndItem(
+  db: SqliteDatabase,
+  day: Day,
+  itemId: string,
+): number {
+  return db
+    .prepare('DELETE FROM board_card WHERE board_day = ? AND item_id = ?')
+    .run(day, itemId).changes
+}

@@ -1,23 +1,29 @@
+import { getCurrentDatabase } from '../../db/connection'
+import { createBoardService } from '../../services/boardService'
+import { createItemService } from '../../services/itemService'
+import { createSystemClock } from '../../services/clock'
+import { registerAppHandlers } from './appHandlers'
+import { registerBoardHandlers } from './boardHandlers'
+import { registerItemHandlers } from './itemHandlers'
+
 /**
- * IPC handler 登记点（阶段 0 空实现）。
+ * IPC handler 登记点（阶段 1 由 P1 接管）。
  *
- * P1 在这里登记业务 handler，例如：
+ * 调用时机：宿主启动步骤（打开库 + 迁移）成功之后、窗口就绪之前。这里只组装
+ * 「服务 + 通道注册」，业务规则全部在 `src/main/services/**`，错误由
+ * `router.registerHandler` 统一包装成 `Result<T>`，绝不把异常抛给 renderer。
  *
- *   import { z } from 'zod'
- *   import { CHANNELS } from '../../../shared/channels'
- *   import { registerHandler } from '../router'
- *   import { createPlainNote } from '../../services/item'
- *
- *   export const registerAllHandlers = (): void => {
- *     registerHandler(CHANNELS.app.today, z.void(), () => today())
- *     registerHandler(CHANNELS.item.createPlainNote, createPlainNoteSchema, createPlainNote)
- *     // board.get / board.place / board.move / board.remove 同理
- *   }
- *
- * 约定：handler 只做「校验后的业务流程」，错误用 shared/validation.ts 的
- * `throwAppError(code, message, retryable, conflict?)` 抛出；返回的业务数据由
- * router 包装成 `Result<T>`。本文件登记权在阶段 0 交付后归 P1。
+ * 依赖注入：数据库句柄来自启动步骤登记的单写连接；时钟用系统实现（后续阶段
+ * 可换成可注入时钟以支持测试）。
  */
 export const registerAllHandlers = (): void => {
-  // 阶段 0：无业务 handler；board.* / item.* 由 P1 在此登记。
+  const { db } = getCurrentDatabase()
+  const clock = createSystemClock()
+
+  const itemService = createItemService({ db, clock })
+  const boardService = createBoardService({ db, clock })
+
+  registerAppHandlers(clock)
+  registerItemHandlers(itemService)
+  registerBoardHandlers(boardService)
 }

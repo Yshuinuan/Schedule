@@ -13,15 +13,21 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
+    "predev": "node scripts/ensure-abi.mjs electron",
     "typecheck": "tsc --noEmit -p tsconfig.node.json --composite false && vue-tsc --noEmit -p tsconfig.web.json --composite false",
     "lint": "eslint .",
+    "pretest": "node scripts/ensure-abi.mjs node",
     "test": "vitest run",
+    "prebuild": "node scripts/ensure-abi.mjs electron",
     "build": "electron-vite build",
+    "predist:win": "node scripts/ensure-abi.mjs electron",
     "dist:win": "electron-vite build && electron-builder --win --x64",
     "preview": "electron-vite preview"
   },
   "devDependencies": {
+    "@electron/rebuild": "4.2.1",
     "@eslint/js": "10.0.1",
+    "@types/better-sqlite3": "9.6.0",
     "@types/node": "24.19.4",
     "@typescript-eslint/parser": "8.75.0",
     "@vitejs/plugin-vue": "6.1.1",
@@ -42,5 +48,8 @@
     "vue-eslint-parser": "10.5.1",
     "vue-tsc": "3.4.1",
     "zod": "4.6.7"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.2.0"
   }
 }

@@ -32,6 +32,7 @@ export interface BoardCardDto {
 export interface BoardSnapshotDto {
   day: Day;
   cards: BoardCardDto[];                     // 按 zOrder, id 稳定排序
+  items: ItemDto[];                          // 与 cards 同序、按 itemId 去重；只含当日板上卡片对应的事项（不含未上板事项）
 }
 
 export interface CreatePlainNoteInput { bodyMd: string }

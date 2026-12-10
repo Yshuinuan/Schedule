@@ -76,19 +76,47 @@ app/
 
 ```
 %APPDATA%\日程记录\
-  db\        # SQLite（P1）
-  assets\    # 文件副本（P4）
-  staging\   # 导入/提取临时区
-  logs\      # 诊断日志（只记关联 ID、阶段、错误码、耗时）
+  db\app.db               # SQLite 主库（WAL，阶段 1 起）
+  db\backups\app-*.db     # 迁移前 SQLite 一致性备份（UTC 时间戳）
+  assets\                 # 文件副本（P4）
+  staging\                # 导入/提取临时区
+  logs\                   # 诊断日志（只记关联 ID、阶段、错误码、耗时）
 ```
 
 安装目录只放程序；数据库、资源、日志、开发临时库与正式库分开。
+
+## 数据库与迁移（阶段 1）
+
+- **连接**：主进程单写连接 `src/main/db/connection.ts`，打开即置 `foreign_keys=ON`、
+  `journal_mode=WAL`、`synchronous=FULL`、`busy_timeout=5000`。写命令用
+  `BEGIN IMMEDIATE` 短事务；锁超时映射为 `BUSY`（`retryable: true`），busy_timeout
+  之外不重试。SQL、文件 IO、时钟分别封装。
+- **编号迁移**：SQL 唯一真源在 `app/migrations/*.sql`（当前 `0001_init.sql`，schema v1）。
+  迁移文件一经交付只读，结构调整必须新增 `NNNN_name.sql`。构建时用 Vite `?raw` +
+  `import.meta.glob` 把源文本内联进 main bundle，打包后的 asar 里同样可用；checksum 按
+  内联源文本（sha256，CRLF 归一化）计算，不按构建产物计算。
+- **备份与登记**：迁移前用 SQLite 一致性备份接口 `db.backup()` 生成
+  `db/backups/app-<UTC>.db`（不复制运行中的主文件）；`schema_migration(version,
+  checksum, applied_at)` 逐版本在事务内登记，失败回滚并停止启动业务。
+- **版本守护**：库版本高于程序、已登记迁移 checksum 变化、已登记迁移文件缺失 → 拒绝启动；
+  启动失败弹窗显示错误码 `IO_FAILED`、数据库绝对路径与可展示原因，可「重试 / 退出」，
+  不删库、不建空库覆盖。
+- **领域服务与 IPC**：`src/main/services/{clock,itemService,boardService}.ts`；
+  `src/main/ipc/handlers/**` 用 Zod schema 校验入参，错误统一包装成 `Result<T>`，
+  覆盖 `app.today`、`item.createPlainNote`、`item.listTray`、`board.get/place/move/remove`。
+- **集成测试**：`app/tests/main/**` 在系统临时目录建真实 SQLite 库，覆盖迁移幂等、
+  外键、FTS5 探针、事务回滚、迁移失败回滚与备份可读、版本/checksum 守护、坐标夹紧、
+  同日去重、版本冲突、收纳入框、查询计划命中索引、BUSY 映射、重启可读、启动步骤。
+  不在项目目录留 `*.db`。
 
 ## IPC 契约（阶段 0 交付，改动须先报总控）
 
 - **`src/shared/api.ts`**：唯一契约源。`AppApi` 的 `app.today / item.* / board.*` 签名与
   `ItemDto`、`BoardCardDto`、`BoardSnapshotDto`、`AppError`、`Result<T>` 由任务书固定，
   不得单方面改字段。
+- **`BoardSnapshotDto.items`**（P0b 增补）：与 `cards` **同序**、按 `itemId` **去重**，
+  **只含当日板上卡片对应的事项**（不含未上板事项）。`cards` 只回坐标，事项正文由 `items`
+  一次带回，刷新或切日回看时板上便签无需逐条再查。由 P1 在 `board.get` 实现、P2b 消费。
 - **`src/shared/channels.ts`**：通道名常量（`app.today`、`item.createPlainNote`、
   `item.listTray`、`board.get/place/move/remove`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
@@ -128,23 +156,42 @@ app/
 
 ## 原生模块与打包
 
-- 本轮**未安装** better-sqlite3（P1 在波 2 安装）。`electron-builder.yml` 中
-  `npmRebuild: true`、`buildDependenciesFromSource: false` 是给原生模块预留的默认行为：
-  - `npmRebuild: true`：打包时对 `dependencies` 里的原生模块按 Electron 的 ABI 重建；
-  - 若预编译二进制下载失败或 ABI 不匹配，可改为 `buildDependenciesFromSource: true`
-    从源码编译（需要本机 Visual Studio Build Tools / Python）。
+- `better-sqlite3@13.2.0` 放在 `dependencies`（electron-builder 只收集生产依赖），
+  `@types/better-sqlite3` 在 devDependencies；`@electron/rebuild` 仅作 `ensure-abi`
+  的兜底工具保留在 devDependencies。
+- **ABI 现状**：13.2.0 起改为 N-API 预编译包（`gypfile: false`、`NAPI_VERSION=10`，
+  npm 包自带 `prebuilds/win32-x64.node` 等 8 个平台二进制）。N-API 跨 Node/Electron 稳定，
+  Node 24.21 与 Electron 45.7.0 加载同一份 `.node`，正常无需 electron-rebuild：
+  - Node：`require('better-sqlite3')` + `:memory:` 开库成功；
+  - Electron 45.7.0（`ELECTRON_RUN_AS_NODE=1 electron -e`）：`PROBE_OK napi=10 modules=150`。
+- `scripts/ensure-abi.mjs` 是幂等守卫：`pretest` 用 `node` 探测，`predev`/`prebuild`/
+  `predist:win` 用 `electron` 探测（都实际打开 `:memory:` 库）。已匹配时毫秒级跳过
+  （实测 Node ≈0.01s、Electron ≈0.09s）；只有探测失败才重建：Node →
+  `npm rebuild better-sqlite3 --build-from-source`；Electron → `npx @electron/rebuild`，
+  失败回退同一 N-API 源码构建。探测失败会打印可读原因与手工处理建议并以非 0 退出；
+  当前环境未触发过重建路径（上两条重建命令是配置好的兜底）。
+- `electron-builder.yml` 保持 `npmRebuild: true`：electron-builder 会调用
+  `@electron/rebuild`，但 better-sqlite3 的 binding.gyp 在预编译存在时不产出新二进制，
+  实际仍是 no-op。打包时 electron-builder 的 smartUnpack 自动把 better-sqlite3（含
+  `prebuilds/*.node`）放进 `app.asar.unpacked`，**无需手写 `asarUnpack`**；实测打包版
+  `release/win-unpacked/日程记录.exe` 用临时 `--user-data-dir` 启动可打开库并完成迁移。
 - 安装包：NSIS x64，非一键安装（可选择安装目录），产物在 `release/`。
 - 中文路径：程序与安装目录可含中文；验证时从含中文字符的路径启动并确认窗口显示。
 
-## 已知限制（阶段 0）
+## 已知限制（阶段 0→1）
 
-- `registerAllHandlers()` 为空：在 P1 登记之前调用 `window.api.*` 会得到 Electron 的
-  「No handler registered」拒绝；契约类型已就绪，P2b 波次再接线真实调用。
-- 无业务数据库、无迁移、无白板/日历/资源/番茄钟/AI/设置页；正式图标为 Electron 默认图标。
-- 未做代码签名与自动更新（阶段 7 交付范围）。
-- 若在**已设置 `ELECTRON_RUN_AS_NODE=1`** 的环境里执行 `npm run dev`（部分 Electron 工具的
-  内嵌终端会预设该变量），Electron 会以 Node 模式启动并报
+- 本文件标题与目录树仍以「阶段 0 工程骨架」为主，渲染器界面自阶段 2 起由 P2 接管，
+  实际界面以 `src/renderer/**` 当前实现为准。
+- 已实现 `app.today`、`item.createPlainNote`、`item.listTray`、
+  `board.get/place/move/remove` 的真实 handler；日历、资源、文档、番茄钟、AI、设置页尚未实现。
+- 未做代码签名与自动更新（阶段 7 交付范围）；正式图标仍为 Electron 默认图标。
+- 若在**已设置 `ELECTRON_RUN_AS_NODE=1`** 的环境里执行 `npm run dev` / 打包 / 启动安装包
+  （部分 Electron 工具的内嵌终端会预设该变量），Electron 会以 Node 模式启动并报
   `Cannot read properties of undefined (reading 'requestSingleInstanceLock')`。
   这样的环境先清除该变量再跑，例如 PowerShell：`Remove-Item Env:ELECTRON_RUN_AS_NODE`；
   普通 Windows 终端 / 桌面快捷方式不受影响。
+- 原生模块 ABI：当前 better-sqlite3 为 N-API 预编译，Node/Electron 通用。后续升级 Electron
+  大版本或替换 better-sqlite3 版本时，先跑 `npm test` / `npm run dev` 让
+  `scripts/ensure-abi.mjs` 探测并给结论；不要在缺 Visual Studio Build Tools（C++ 工作负载）
+  与 Python 的机器上强行源码编译。
 
