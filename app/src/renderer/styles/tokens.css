@@ -1,0 +1,54 @@
+/*
+ * 全局视觉令牌（数值来源：`02·界面与交互设计` 第 08 节，沿用 P0 在 App.vue :root 的
+ * 交付值；标「P2 自定」的是视觉稿未给、由本轮实现补齐的数值，汇报中列出）。
+ */
+:root {
+  /* 板面与纸张 */
+  --color-board-bg: #faf9f4;
+  --color-ink: #304247;
+  --color-note-yellow: #fff0bd;
+  --color-task-blue: #e1edf5;
+  --color-subtask-purple: #ebe4f4;
+  --color-paper-white: #ffffff;
+
+  /* 强调与状态 */
+  --color-accent: #356559;
+  --color-error: #963f38;
+
+  /* 字体与字号 */
+  --font-sans: 'Microsoft YaHei', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --font-hand: 'KaiTi', 'STKaiti', 'Kaiti SC', 'FangSong', 'Microsoft YaHei', sans-serif;
+  --text-page-title: 20px;
+  --text-panel-title: 16px;
+  --text-body: 14px;
+  --line-height-body: 22px;
+  --text-aux: 12px;
+  --font-weight-semibold: 600;
+
+  /* 间距、圆角、点击区 */
+  --space-control: 8px;
+  --space-group: 16px;
+  --space-panel: 16px;
+  --radius-panel: 10px;
+  --radius-note: 3px;
+  --icon-size: 20px;
+  --hit-area-min: 36px;
+
+  /* 动效与层次 */
+  --duration-panel: 160ms;
+  --shadow-panel: 0 2px 8px rgba(48, 66, 71, 0.12);
+
+  /* 以下为 P2 补充的令牌（视觉稿未给具体值） */
+  --color-line: rgba(48, 66, 71, 0.16);
+  --color-line-soft: rgba(48, 66, 71, 0.1);
+  --color-muted: rgba(48, 66, 71, 0.64);
+  --color-glass-fill: rgba(255, 253, 246, 0.88);
+  --color-glass-border: rgba(48, 66, 71, 0.18);
+  --color-hover-fill: rgba(53, 101, 89, 0.08);
+  --color-accent-soft: rgba(53, 101, 89, 0.14);
+  --color-overlay: rgba(48, 66, 71, 0.22);
+  --shadow-note: 0 2px 6px rgba(48, 66, 71, 0.16), 0 1px 2px rgba(48, 66, 71, 0.1);
+  --board-inset: 10px;
+  --note-rotate: -0.5deg;
+  --tray-width: 300px;
+}

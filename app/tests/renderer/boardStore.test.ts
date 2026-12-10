@@ -1,0 +1,198 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+
+import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
+import { createMemoryDataSource } from '../../src/renderer/data/memoryDataSource'
+import { useBoardStore } from '../../src/renderer/stores/board'
+
+const TODAY = '2026-12-10'
+const YESTERDAY = '2026-12-09'
+const TOMORROW = '2026-12-11'
+
+function makeStore(today = TODAY) {
+  setActivePinia(createPinia())
+  const store = useBoardStore()
+  const source = createMemoryDataSource({ storage: null, today: () => today })
+  return { store, source }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+})
+
+describe('board store：加载与新建', () => {
+  it('init 取今日日期并并行加载板与框', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    expect(store.today).toBe(TODAY)
+    expect(store.currentDay).toBe(TODAY)
+    expect(store.ready).toBe(true)
+    expect(store.loading).toBe(false)
+    expect(store.cards).toEqual([])
+    expect(store.trayList).toEqual([])
+  })
+
+  it('创建后进入便签框，正文可用于渲染', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    const created = await store.createPlainNote('# 今日重点\n- 复习')
+    expect(created).toBe(true)
+    expect(store.trayList).toHaveLength(1)
+    const item = store.trayList[0]
+    expect(store.itemFor(item.id)?.bodyMd).toBe('# 今日重点\n- 复习')
+    expect(store.lastError).toBeNull()
+  })
+
+  it('空正文不调用数据源、给出原因', async () => {
+    const { store, source } = makeStore()
+    let createCalls = 0
+    const originalCreate = source.createPlainNote.bind(source)
+    source.createPlainNote = (input) => {
+      createCalls += 1
+      return originalCreate(input)
+    }
+    await store.init(source)
+    const created = await store.createPlainNote('   ')
+    expect(created).toBe(false)
+    expect(createCalls).toBe(0)
+    expect(store.lastError).toContain('正文不能为空')
+    expect(store.trayList).toHaveLength(0)
+  })
+
+  it('init 失败时保留错误原因，不卡在 loading', async () => {
+    const { store } = makeStore()
+    const broken: BoardDataSource = {
+      ...createMemoryDataSource({ storage: null }),
+      today: async () => {
+        throw new Error('读取失败')
+      },
+    }
+    await store.init(broken)
+    expect(store.lastError).toBe('读取失败')
+    expect(store.ready).toBe(true)
+    expect(store.loading).toBe(false)
+  })
+})
+
+describe('board store：放置、移动、收纳', () => {
+  it('从框放置后卡在板上、框自动展开', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createPlainNote('放置')
+    const item = store.trayList[0]
+    const placed = await store.placeCard(item, { x: 0.2, y: 0.3 }, { w: 0.24, h: 0.28 })
+    expect(placed).toBe(true)
+    expect(store.cards).toHaveLength(1)
+    expect(store.cards[0].itemId).toBe(item.id)
+    expect(store.cards[0].x).toBe(0.2)
+    expect(store.cards[0].y).toBe(0.3)
+    expect(store.trayList).toHaveLength(0)
+    expect(store.trayOpen).toBe(true)
+    expect(store.showTray).toBe(true)
+    expect(store.itemFor(item.id)?.bodyMd).toBe('放置')
+  })
+
+  it('移动成功更新坐标与版本', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createPlainNote('移动')
+    await store.placeCard(store.trayList[0], { x: 0.2, y: 0.2 }, { w: 0.24, h: 0.28 })
+    const card = store.cards[0]
+    const moved = await store.moveCard(card, { x: 0.5, y: 0.1 })
+    expect(moved).toBe(true)
+    expect(store.cards[0].x).toBe(0.5)
+    expect(store.cards[0].y).toBe(0.1)
+    expect(store.cards[0].version).toBe(card.version + 1)
+  })
+
+  it('移动失败保留原位置并就地显示原因', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createPlainNote('失败')
+    await store.placeCard(store.trayList[0], { x: 0.2, y: 0.2 }, { w: 0.24, h: 0.28 })
+    const before = { ...store.cards[0] }
+    source.move = async () => {
+      throw new Error('保存失败：磁盘不可写')
+    }
+    const moved = await store.moveCard(store.cards[0], { x: 0.7, y: 0.6 })
+    expect(moved).toBe(false)
+    expect(store.lastError).toBe('保存失败：磁盘不可写')
+    expect(store.cards[0].x).toBe(before.x)
+    expect(store.cards[0].y).toBe(before.y)
+    expect(store.cards[0].version).toBe(before.version)
+    expect(store.saving).toBe(false)
+  })
+
+  it('放置失败时事项留在框内', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createPlainNote('放置失败')
+    const item = store.trayList[0]
+    source.place = async () => {
+      throw new Error('保存失败：无法写入')
+    }
+    const placed = await store.placeCard(item, { x: 0.2, y: 0.2 }, { w: 0.24, h: 0.28 })
+    expect(placed).toBe(false)
+    expect(store.cards).toHaveLength(0)
+    expect(store.trayList.map((entry) => entry.id)).toEqual([item.id])
+    expect(store.lastError).toBe('保存失败：无法写入')
+  })
+
+  it('收纳后卡片离开板面并回框末位', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createPlainNote('A')
+    await store.createPlainNote('B')
+    const [itemA, itemB] = store.trayList
+    await store.placeCard(itemA, { x: 0.2, y: 0.2 }, { w: 0.24, h: 0.28 })
+    await store.recycleCard(store.cards[0])
+    expect(store.cards).toHaveLength(0)
+    expect(store.trayList.map((entry) => entry.id)).toEqual([itemB.id, itemA.id])
+  })
+})
+
+describe('board store：日期切换（昨日/今日/明日，板面独立）', () => {
+  it('三日各自独立，边界上不再切换', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createPlainNote('今日卡')
+    const item = store.trayList[0]
+    await store.placeCard(item, { x: 0.2, y: 0.2 }, { w: 0.24, h: 0.28 })
+    expect(store.cards).toHaveLength(1)
+
+    await store.switchDay(-1)
+    expect(store.currentDay).toBe(YESTERDAY)
+    expect(store.cards).toHaveLength(0)
+    expect(store.trayList.map((entry) => entry.id)).toEqual([item.id])
+    expect(store.canGoPrevious).toBe(false)
+    expect(store.canGoNext).toBe(true)
+
+    await store.switchDay(-1)
+    expect(store.currentDay).toBe(YESTERDAY)
+
+    await store.switchDay(1)
+    expect(store.currentDay).toBe(TODAY)
+    expect(store.cards).toHaveLength(1)
+
+    await store.switchDay(1)
+    expect(store.currentDay).toBe(TOMORROW)
+    expect(store.cards).toHaveLength(0)
+    expect(store.canGoNext).toBe(false)
+
+    await store.switchDay(1)
+    expect(store.currentDay).toBe(TOMORROW)
+
+    await store.switchDay(-1)
+    expect(store.currentDay).toBe(TODAY)
+    expect(store.cards).toHaveLength(1)
+  })
+
+  it('切换日期的三角文本日期跟随 currentDay 变化', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.switchDay(-1)
+    expect(store.currentDay).toBe(YESTERDAY)
+    await store.switchDay(1)
+    expect(store.currentDay).toBe(TODAY)
+  })
+})

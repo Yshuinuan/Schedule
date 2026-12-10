@@ -1,0 +1,343 @@
+<script setup lang="ts">
+/**
+ * 每日白板页面：完整板面 + 白板笔日期 + 卡片层 + 左下工具组 + 便签框 + 新建面板。
+ *
+ * 数据一律经 `data/index.ts` 注入的 `BoardDataSource`；本页不出现 IPC / `window.api`。
+ * 板卡坐标是相对画布的比例，渲染时换算成百分比，因此窗口缩放不需要重算数据。
+ */
+import { computed, onMounted } from 'vue'
+import { storeToRefs } from 'pinia'
+
+import type { BoardCardDto, ItemDto } from '../../shared/api'
+import CreateNoteDialog from '../components/CreateNoteDialog.vue'
+import DateNavigator from '../components/DateNavigator.vue'
+import NoteTray from '../components/NoteTray.vue'
+import StickyNoteCard from '../components/StickyNoteCard.vue'
+import ToolDock from '../components/ToolDock.vue'
+import { useCardDrag } from '../composables/useCardDrag'
+import { boardDataSource } from '../data'
+import { formatBoardDate } from '../lib/dateFormat'
+import { useBoardStore } from '../stores/board'
+
+const store = useBoardStore()
+const {
+  cards,
+  showTray,
+  createOpen,
+  saving,
+  lastError,
+  loading,
+  ready,
+  dragState,
+  canGoPrevious,
+  canGoNext,
+  currentDay,
+} = storeToRefs(store)
+
+const drag = useCardDrag()
+
+onMounted(() => {
+  void store.init(boardDataSource)
+})
+
+const dateLabel = computed(() => (currentDay.value === '' ? '' : formatBoardDate(currentDay.value)))
+const feedbackText = computed(() => lastError.value ?? (saving.value ? '正在保存…' : ''))
+const feedbackTone = computed(() => (lastError.value ? 'error' : 'info'))
+const ghostItem = computed<ItemDto | null>(() => dragState.value?.item ?? null)
+
+function cardStyle(card: BoardCardDto): Record<string, string> {
+  return {
+    left: `${card.x * 100}%`,
+    top: `${card.y * 100}%`,
+    width: `${card.w * 100}%`,
+    height: `${card.h * 100}%`,
+  }
+}
+
+const ghostStyle = computed<Record<string, string>>(() => {
+  const state = dragState.value
+  const emptyStyle: Record<string, string> = {}
+  if (!state) return emptyStyle
+  return {
+    width: `${state.sizePx.width}px`,
+    height: `${state.sizePx.height}px`,
+    transform: `translate(${state.pointer.x - state.grab.x}px, ${state.pointer.y - state.grab.y}px)`,
+  }
+})
+
+function isDraggingCard(card: BoardCardDto): boolean {
+  const state = dragState.value
+  return state !== null && state.kind === 'board' && state.card?.id === card.id
+}
+
+function onCardPointerDown(card: BoardCardDto, event: PointerEvent): void {
+  drag.startCardDrag(card, event)
+}
+
+function onTrayDragStart(item: ItemDto, event: PointerEvent): void {
+  drag.startTrayDrag(item, event)
+}
+
+async function onSubmitCreate(bodyMd: string): Promise<void> {
+  const created = await store.createPlainNote(bodyMd)
+  if (created) store.closeCreate()
+}
+
+function onPrev(): void {
+  void store.switchDay(-1)
+}
+
+function onNext(): void {
+  void store.switchDay(1)
+}
+</script>
+
+<template>
+  <main class="board-page">
+    <section class="board" aria-label="每日白板">
+      <header class="board__header">
+        <p class="board__brand">日程白板</p>
+        <DateNavigator
+          :label="dateLabel"
+          :can-prev="canGoPrevious"
+          :can-next="canGoNext"
+          @prev="onPrev"
+          @next="onNext"
+        />
+        <span class="board__header-tail" aria-hidden="true"></span>
+        <div class="board__divider" aria-hidden="true">
+          <svg viewBox="0 0 1000 10" preserveAspectRatio="none">
+            <path
+              d="M0 5 C120 3.4 180 6.3 300 5 S 480 3.3 600 5.1 S 820 6.5 1000 4.7"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            />
+          </svg>
+        </div>
+      </header>
+
+      <div class="board__canvas" data-board-canvas>
+        <!-- 今日日程区域：本轮只按视觉稿留空占位，不取日程数据。 -->
+        <div class="board__schedule-placeholder" aria-hidden="true">
+          <span class="board__schedule-label">今日日程</span>
+        </div>
+
+        <p v-if="ready && cards.length === 0" class="board__empty">
+          把便签框里的便签拖到板面上
+        </p>
+
+        <div
+          v-for="card in cards"
+          :key="card.id"
+          class="board__card-slot"
+          :class="{ 'is-dragging-source': isDraggingCard(card) }"
+          :style="cardStyle(card)"
+          @pointerdown="onCardPointerDown(card, $event)"
+        >
+          <StickyNoteCard :item="store.itemFor(card.itemId)" mode="board" />
+        </div>
+
+        <NoteTray
+          :items="store.trayList"
+          :visible="showTray"
+          @start-drag="onTrayDragStart"
+          @close="store.closeTray()"
+        />
+      </div>
+
+      <ToolDock
+        :tray-active="store.trayOpen"
+        :tray-highlight="dragState?.overTray === true"
+        @create="store.openCreate()"
+        @toggle-tray="store.toggleTray()"
+      />
+
+      <p
+        v-if="feedbackText !== ''"
+        class="board__feedback"
+        :class="`board__feedback--${feedbackTone}`"
+        role="status"
+        aria-live="polite"
+      >
+        {{ feedbackText }}
+      </p>
+      <p v-if="loading" class="board__loading" role="status">正在读取…</p>
+
+      <CreateNoteDialog
+        v-if="createOpen"
+        :saving="saving"
+        @cancel="store.closeCreate()"
+        @create="onSubmitCreate"
+      />
+
+      <div v-if="dragState" class="board__drag-layer" aria-hidden="true">
+        <div class="board__ghost" :style="ghostStyle">
+          <StickyNoteCard :item="ghostItem" mode="ghost" />
+        </div>
+      </div>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.board-page {
+  height: 100%;
+  padding: var(--board-inset);
+  background: var(--color-board-bg);
+}
+
+.board {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-board-bg);
+}
+
+.board__header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-group);
+  padding: 12px 22px 0;
+}
+
+.board__brand {
+  margin: 0;
+  color: var(--color-muted);
+  font-family: var(--font-hand);
+  font-size: 15px;
+  letter-spacing: 1px;
+  transform: rotate(-1.4deg);
+  white-space: nowrap;
+}
+
+.board__header-tail {
+  min-width: 1px;
+}
+
+.board__divider {
+  grid-column: 1 / -1;
+  height: 10px;
+  margin-top: 4px;
+  color: var(--color-ink);
+  opacity: 0.45;
+}
+
+.board__divider svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.board__divider path {
+  fill: none;
+  stroke: currentColor;
+}
+
+.board__canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.board__schedule-placeholder {
+  position: absolute;
+  top: 22px;
+  left: 20px;
+  width: 196px;
+  height: min(300px, calc(100% - 44px));
+  border: 1px solid var(--color-line);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.board__schedule-label {
+  position: absolute;
+  top: -10px;
+  left: 8px;
+  padding: 0 5px;
+  background: var(--color-board-bg);
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  line-height: 1.5;
+}
+
+.board__empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-body);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.board__card-slot {
+  position: absolute;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.board__card-slot:active {
+  cursor: grabbing;
+}
+
+.board__card-slot.is-dragging-source {
+  opacity: 0.25;
+}
+
+.board__feedback {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  z-index: 45;
+  margin: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--color-glass-border);
+  border-radius: 8px;
+  background: var(--color-glass-fill);
+  box-shadow: var(--shadow-panel);
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  line-height: 1.6;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.board__feedback--error {
+  border-color: rgba(150, 63, 56, 0.4);
+  background: rgba(255, 247, 246, 0.94);
+  color: var(--color-error);
+}
+
+.board__loading {
+  position: absolute;
+  top: 14px;
+  right: 22px;
+  z-index: 45;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  pointer-events: none;
+}
+
+.board__drag-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.board__ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+</style>

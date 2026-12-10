@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest'
+
+import type { Day } from '../../src/shared/api'
+import { createMemoryDataSource } from '../../src/renderer/data/memoryDataSource'
+
+const TODAY: Day = '2026-12-10'
+const YESTERDAY: Day = '2026-12-09'
+
+function makeSource() {
+  return createMemoryDataSource({ storage: null, today: () => TODAY })
+}
+
+describe('memoryDataSource：today / createPlainNote / listTray', () => {
+  it('today 返回注入的本地日期', async () => {
+    expect(await makeSource().today()).toBe(TODAY)
+  })
+
+  it('新建普通便签：kind、正文、标题、框顺序、来源日', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '第一行\n第二行' })
+    expect(item.kind).toBe('plain')
+    expect(item.bodyMd).toBe('第一行\n第二行')
+    expect(item.title).toBe('第一行')
+    expect(item.originDay).toBe(TODAY)
+    expect(item.trayOrder).toBe(1)
+    expect(item.version).toBe(1)
+
+    const tray = await source.listTray(TODAY)
+    expect(tray.map((entry) => entry.id)).toEqual([item.id])
+  })
+
+  it('空正文拒绝创建', async () => {
+    await expect(makeSource().createPlainNote({ bodyMd: '  \n ' })).rejects.toThrow('正文不能为空')
+  })
+
+  it('普通便签标题取正文首行并去掉标记', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '# **期末复习**\n正文' })
+    expect(item.title).toBe('期末复习')
+  })
+})
+
+describe('memoryDataSource：place / move / remove', () => {
+  it('放置后从框消失、进入板面；重复放置命中原卡', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '放置' })
+    const first = await source.place({ day: TODAY, itemId: item.id, x: 0.2, y: 0.3, w: 0.24, h: 0.28 })
+    const again = await source.place({ day: TODAY, itemId: item.id, x: 0.5, y: 0.5, w: 0.24, h: 0.28 })
+    expect(again.id).toBe(first.id)
+    expect((await source.getBoard(TODAY)).cards).toHaveLength(1)
+    expect(await source.listTray(TODAY)).toHaveLength(0)
+  })
+
+  it('后放置的卡 zOrder 更大（重叠时在上）', async () => {
+    const source = makeSource()
+    const a = await source.createPlainNote({ bodyMd: 'A' })
+    const b = await source.createPlainNote({ bodyMd: 'B' })
+    const cardA = await source.place({ day: TODAY, itemId: a.id, x: 0, y: 0, w: 0.2, h: 0.2 })
+    const cardB = await source.place({ day: TODAY, itemId: b.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    expect(cardB.zOrder).toBeGreaterThan(cardA.zOrder)
+    expect((await source.getBoard(TODAY)).cards.map((card) => card.id)).toEqual([cardA.id, cardB.id])
+  })
+
+  it('getBoard 返回卡片对应正文（视图模型 itemsById）', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '# 板上正文' })
+    await source.place({ day: TODAY, itemId: item.id, x: 0.2, y: 0.2, w: 0.24, h: 0.28 })
+    const view = await source.getBoard(TODAY)
+    expect(view.day).toBe(TODAY)
+    expect(view.cards).toHaveLength(1)
+    expect(view.itemsById[item.id]?.bodyMd).toBe('# 板上正文')
+  })
+
+  it('写入时夹紧坐标，卡边不出板', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '夹紧' })
+    const card = await source.place({ day: TODAY, itemId: item.id, x: -0.5, y: 2, w: 0.9, h: 0.5 })
+    expect(card.x).toBe(0)
+    expect(card.y).toBe(0.5)
+  })
+
+  it('move 更新坐标与版本；旧版本拒绝', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '移动' })
+    const card = await source.place({ day: TODAY, itemId: item.id, x: 0.2, y: 0.2, w: 0.24, h: 0.28 })
+    const moved = await source.move({ cardId: card.id, x: 0.5, y: 0.1, expectedVersion: card.version })
+    expect(moved.x).toBe(0.5)
+    expect(moved.y).toBe(0.1)
+    expect(moved.version).toBe(card.version + 1)
+    await expect(
+      source.move({ cardId: card.id, x: 0, y: 0, expectedVersion: card.version }),
+    ).rejects.toThrow('已在别处更新')
+  })
+
+  it('move 夹紧到卡边', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '夹紧移动' })
+    const card = await source.place({ day: TODAY, itemId: item.id, x: 0.2, y: 0.2, w: 0.2, h: 0.2 })
+    const moved = await source.move({ cardId: card.id, x: -1, y: 2, expectedVersion: card.version })
+    expect(moved.x).toBe(0)
+    expect(moved.y).toBe(0.8)
+  })
+
+  it('收纳后事项回框末位', async () => {
+    const source = makeSource()
+    const a = await source.createPlainNote({ bodyMd: 'A' })
+    const b = await source.createPlainNote({ bodyMd: 'B' })
+    await source.place({ day: TODAY, itemId: a.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await source.remove({ day: TODAY, itemId: a.id })
+    const tray = await source.listTray(TODAY)
+    expect(tray.map((item) => item.id)).toEqual([b.id, a.id])
+  })
+
+  it('不同日期的板面互相独立', async () => {
+    const source = makeSource()
+    const item = await source.createPlainNote({ bodyMd: '跨日' })
+    await source.place({ day: TODAY, itemId: item.id, x: 0.2, y: 0.2, w: 0.2, h: 0.2 })
+    expect((await source.getBoard(YESTERDAY)).cards).toHaveLength(0)
+    expect((await source.listTray(YESTERDAY)).map((entry) => entry.id)).toEqual([item.id])
+    expect((await source.getBoard(TODAY)).cards).toHaveLength(1)
+  })
+})
+
+describe('memoryDataSource：localStorage 持久化（刷新恢复）', () => {
+  it('新实例读回同一板面、坐标与版本', async () => {
+    const storageKey = 'test.board.stage1.persist'
+    localStorage.removeItem(storageKey)
+    const first = createMemoryDataSource({ storageKey, today: () => TODAY })
+    const item = await first.createPlainNote({ bodyMd: '刷新后仍在' })
+    const placed = await first.place({
+      day: TODAY,
+      itemId: item.id,
+      x: 0.2,
+      y: 0.3,
+      w: 0.24,
+      h: 0.28,
+    })
+    await first.move({ cardId: placed.id, x: 0.5, y: 0.4, expectedVersion: placed.version })
+
+    // 模拟刷新页面：同一 localStorage 键上新建一个数据源实例。
+    const second = createMemoryDataSource({ storageKey, today: () => TODAY })
+    const view = await second.getBoard(TODAY)
+    expect(view.cards).toHaveLength(1)
+    expect(view.cards[0].x).toBe(0.5)
+    expect(view.cards[0].y).toBe(0.4)
+    expect(view.cards[0].version).toBe(2)
+    expect(view.itemsById[item.id]?.bodyMd).toBe('刷新后仍在')
+    expect(await second.listTray(TODAY)).toHaveLength(0)
+
+    localStorage.removeItem(storageKey)
+  })
+})
