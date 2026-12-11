@@ -363,6 +363,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         archived: false,
         trayOrder: nextTrayOrder(),
         parentId: null,
+        seriesId: null,
       }
       db.items.push(item)
       persist()
@@ -385,6 +386,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         archived: false,
         trayOrder: nextTrayOrder(),
         parentId: null,
+        seriesId: null,
       }
       db.items.push(item)
       persist()
@@ -610,6 +612,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         archived: false,
         trayOrder: nextTrayOrder(),
         parentId: null,
+        seriesId: null,
       }
       db.items.push(book)
       for (const childTitle of childTitles) {
@@ -627,6 +630,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
           archived: false,
           trayOrder: 0,
           parentId: book.id,
+          seriesId: null,
         })
       }
       persist()
@@ -651,6 +655,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         archived: false,
         trayOrder: 0,
         parentId: book.id,
+        seriesId: null,
       }
       db.items.push(child)
       persist()

@@ -18,6 +18,7 @@ function makeItem(id: string, trayOrder: number): ItemDto {
     archived: false,
     trayOrder,
     parentId: null,
+    seriesId: null,
   }
 }
 

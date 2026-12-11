@@ -170,6 +170,10 @@ app/
   标签都调它，避免「预览」和「板上」不一致；输出「每日」「每 2 天」「每周一」「每周一、三」
   （weekly 且 `intervalN > 1` 时为「每 2 周的周一、周三」），无法解释的规则统一输出「自定义」。
   由 P1f 实现、P2g 消费。
+- **`ItemDto.seriesId`**（P0h 补丁）：仅 `kind === 'repeat'` 有值，= 所属重复规则 `series.id`；
+  其它情况 `null`。`BoardItemDto extends ItemDto`，所以 `board.get` 与 `item.detail` 的返回自动带上；
+  p2g 用详情里的 `seriesId` + 该次实例的 `originDay` 调 `series.skip`。注意重复实例的
+  `parent_id` 必须为 `null`（`0001_init.sql` 的 CHECK 约束），**不要复用 `parent_id` 存 seriesId**。
 - **`src/shared/channels.ts`**：18 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `board.get/place/move/remove`、`book.create/addChild/listTray/detail/confirmDone`、

@@ -19,6 +19,7 @@ const ITEM: ItemDto = {
   archived: false,
   trayOrder: 1,
   parentId: null,
+  seriesId: null,
 }
 
 const TASK: ItemDto = {

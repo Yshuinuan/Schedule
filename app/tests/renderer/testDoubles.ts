@@ -65,6 +65,7 @@ export function makeItem(overrides: Partial<ItemDto> = {}): ItemDto {
     archived: false,
     trayOrder: 1,
     parentId: null,
+    seriesId: null,
     ...overrides,
   }
 }

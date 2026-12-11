@@ -16,6 +16,7 @@ export interface ItemDto {
   archived: boolean;
   trayOrder: number;
   parentId: string | null;
+  seriesId: string | null;                   // 仅 kind==='repeat' 有值：所属重复规则 series.id；其它情况为 null（重复实例的 parent_id 必须为 null）
 }
 
 export interface BoardCardDto {
