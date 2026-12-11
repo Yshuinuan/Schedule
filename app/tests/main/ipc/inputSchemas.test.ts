@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   createPlainNoteSchema,
+  createTaskSchema,
   MAX_BODY_MD_LENGTH,
   moveCardSchema,
   placeCardSchema,
@@ -81,5 +82,53 @@ describe('moveCardSchema / removeCardSchema', () => {
     expect(removeCardSchema.safeParse({ day: '2026-12-10', itemId: 'item-1' }).success).toBe(true)
     expect(removeCardSchema.safeParse({ day: '2026-12-10', itemId: '' }).success).toBe(false)
     expect(removeCardSchema.safeParse({ day: 'not-a-day', itemId: 'item-1' }).success).toBe(false)
+  })
+})
+
+describe('createTaskSchema', () => {
+  it('接受完整入参与最小入参（title），可选字段可省略/为 null', () => {
+    expect(
+      createTaskSchema.safeParse({
+        title: '复习第三章',
+        bodyMd: '正文',
+        dueDay: '2026-02-28',
+        priority: 2,
+        estimateMin: 60,
+      }).success,
+    ).toBe(true)
+    expect(createTaskSchema.safeParse({ title: '只填标题' }).success).toBe(true)
+    expect(
+      createTaskSchema.safeParse({ title: '可空字段', dueDay: null, estimateMin: null }).success,
+    ).toBe(true)
+    // trim 后 200 字合法（原值可带首尾空格）。
+    expect(
+      createTaskSchema.safeParse({ title: `  ${'任'.repeat(200)}  ` }).success,
+    ).toBe(true)
+  })
+
+  it('拒绝空/纯空格/超 200 字标题与非字符串标题', () => {
+    for (const title of ['', '   ', '\t\n']) {
+      expect(createTaskSchema.safeParse({ title }).success).toBe(false)
+    }
+    expect(createTaskSchema.safeParse({ title: '任'.repeat(201) }).success).toBe(false)
+    expect(createTaskSchema.safeParse({ title: 123 }).success).toBe(false)
+    expect(createTaskSchema.safeParse({}).success).toBe(false)
+  })
+
+  it('拒绝非法 dueDay、priority、estimateMin 组合', () => {
+    for (const dueDay of ['2026-02-30', '2026-2-3', '2026-13-01']) {
+      expect(createTaskSchema.safeParse({ title: 't', dueDay }).success).toBe(false)
+    }
+    for (const priority of [4, -1, 1.5]) {
+      expect(createTaskSchema.safeParse({ title: 't', priority }).success).toBe(false)
+    }
+    for (const estimateMin of [0, -5, 1.5, 10_001]) {
+      expect(createTaskSchema.safeParse({ title: 't', estimateMin }).success).toBe(false)
+    }
+    // 合法档位与边界。
+    expect(createTaskSchema.safeParse({ title: 't', priority: 0 }).success).toBe(true)
+    expect(createTaskSchema.safeParse({ title: 't', priority: 3 }).success).toBe(true)
+    expect(createTaskSchema.safeParse({ title: 't', estimateMin: 1 }).success).toBe(true)
+    expect(createTaskSchema.safeParse({ title: 't', estimateMin: 10_000 }).success).toBe(true)
   })
 })

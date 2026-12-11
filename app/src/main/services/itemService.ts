@@ -2,28 +2,124 @@ import { randomUUID } from 'node:crypto'
 
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
-import type { CreatePlainNoteInput, Day, ItemDto } from '../../shared/api'
+import type { CreatePlainNoteInput, CreateTaskInput, Day, ItemDto } from '../../shared/api'
+import { isValidDay } from '../../shared/date'
+import { throwAppError } from '../../shared/validation'
 import { withImmediateTransaction } from '../db/connection'
 import {
   findItemById,
   insertPlainNote,
+  insertTask,
   listTrayItems,
   nextTrayOrder,
 } from '../db/repositories/itemRepository'
 import type { Clock } from './clock'
 
 /**
- * 事项领域服务（阶段 1 只含普通便签的创建与便签框读取）。
+ * 事项领域服务（阶段 1：普通便签 + 独立任务的创建，以及便签框读取）。
  *
  * - 写命令在 `BEGIN IMMEDIATE` 短事务内完成，提交后才返回；
  * - snake_case ↔ camelCase 只在仓储边界映射；
- * - 今天从注入的 Clock 读取，测试可控制日界。
+ * - 今天从注入的 Clock 读取，测试可控制日界；
+ * - 校验在服务层再做一次（IPC schema 先挡明显非法值）；业务错误统一用
+ *   `throwAppError('INVALID_INPUT', …, false)`，由 router 包装成 `Result`。
  */
+
+/** 正文上限（字符）：普通便签与独立任务共用；IPC schema 与业务层双重校验。 */
+export const MAX_BODY_MD_LENGTH = 200_000
+
+/** 任务标题 trim 后的长度范围。 */
+export const MIN_TITLE_LENGTH = 1
+export const MAX_TITLE_LENGTH = 200
+
+/** 预计工作量（整数分钟）的合法范围；null 表示未设置（与 0 分钟可区分）。 */
+export const MIN_ESTIMATE_MIN = 1
+export const MAX_ESTIMATE_MIN = 10_000
+
+/** 优先级取值（D-010）：0=未设置、1=低、2=中、3=高。 */
+export const PRIORITY_VALUES = [0, 1, 2, 3] as const
+export type PriorityValue = (typeof PRIORITY_VALUES)[number]
+
+function isPriorityValue(value: number): value is PriorityValue {
+  return (PRIORITY_VALUES as readonly number[]).includes(value)
+}
+
+/** createTask 校验并归一化后的值（写库前形态）。 */
+export interface NormalizedTaskInput {
+  readonly title: string
+  readonly bodyMd: string
+  readonly dueDay: Day | null
+  readonly priority: number
+  readonly estimateMin: number | null
+}
+
+/**
+ * 校验并归一化 `item.createTask` 入参。
+ *
+ * - title：trim 后 1–200 字符，存 trim 后的值；
+ * - bodyMd：可选，缺省空串，上限同普通便签；
+ * - dueDay：null 或合法本地日期（用 shared/date 的 isValidDay，不自己写正则）；
+ * - priority：缺省 0，只收 0/1/2/3（D-010）；
+ * - estimateMin：缺省 null；非空时必须是 1–10000 的整数分钟。
+ */
+export function normalizeCreateTaskInput(input: CreateTaskInput): NormalizedTaskInput {
+  const rawTitle = typeof input.title === 'string' ? input.title : ''
+  const title = rawTitle.trim()
+  if (title.length < MIN_TITLE_LENGTH) {
+    throwAppError('INVALID_INPUT', '任务标题不能为空', false)
+  }
+  if (title.length > MAX_TITLE_LENGTH) {
+    throwAppError('INVALID_INPUT', `任务标题不能超过 ${MAX_TITLE_LENGTH} 个字符`, false)
+  }
+
+  const bodyMd = input.bodyMd ?? ''
+  if (typeof bodyMd !== 'string') {
+    throwAppError('INVALID_INPUT', '任务正文必须是文本', false)
+  }
+  if (bodyMd.length > MAX_BODY_MD_LENGTH) {
+    throwAppError('INVALID_INPUT', `任务正文不能超过 ${MAX_BODY_MD_LENGTH} 个字符`, false)
+  }
+
+  const dueDay = input.dueDay ?? null
+  if (dueDay !== null && !isValidDay(dueDay)) {
+    throwAppError(
+      'INVALID_INPUT',
+      '截止日期必须是合法的本地日期（YYYY-MM-DD），例如 2026-02-28',
+      false,
+    )
+  }
+
+  const priority = input.priority ?? 0
+  if (!Number.isInteger(priority) || !isPriorityValue(priority)) {
+    throwAppError('INVALID_INPUT', '优先级只能是 0（未设置）、1（低）、2（中）、3（高）', false)
+  }
+
+  const estimateMin = input.estimateMin ?? null
+  if (estimateMin !== null) {
+    if (!Number.isInteger(estimateMin)) {
+      throwAppError('INVALID_INPUT', '预计工作量必须是整数分钟', false)
+    }
+    if (estimateMin < MIN_ESTIMATE_MIN || estimateMin > MAX_ESTIMATE_MIN) {
+      throwAppError(
+        'INVALID_INPUT',
+        `预计工作量必须在 ${MIN_ESTIMATE_MIN}–${MAX_ESTIMATE_MIN} 分钟之间`,
+        false,
+      )
+    }
+  }
+
+  return { title, bodyMd, dueDay, priority, estimateMin }
+}
 
 /** 事项服务对外接口（IPC handler 与后续 AI 工具共用）。 */
 export interface ItemService {
   /** 创建普通便签：kind=plain、origin_day=今天、tray_order 排到框末、单事务提交。 */
   createPlainNote(input: CreatePlainNoteInput): ItemDto
+  /**
+   * 创建独立任务：kind=task、status=pending、archived=0、origin_day=今天、
+   * tray_order 排到框末；可选正文/截止/优先级/预计工作量，单事务提交。
+   */
+  createTask(input: CreateTaskInput): ItemDto
   /** 便签框：按 tray_order,id 排序；排除该日已有白板卡的事项与便签本。 */
   listTray(day: Day): ItemDto[]
 }
@@ -47,6 +143,29 @@ export function createItemService({ db, clock }: ItemServiceDeps): ItemService {
         const created = findItemById(db, id)
         if (created === null) {
           throw new Error('创建普通便签后未能读回，数据库状态异常')
+        }
+        return created
+      })
+    },
+
+    createTask(input) {
+      // 校验在事务外完成：非法入参不开启写事务。
+      const normalized = normalizeCreateTaskInput(input)
+      return withImmediateTransaction(db, () => {
+        const id = randomUUID()
+        insertTask(db, {
+          id,
+          title: normalized.title,
+          bodyMd: normalized.bodyMd,
+          originDay: clock.today(),
+          dueDay: normalized.dueDay,
+          priority: normalized.priority,
+          estimateMin: normalized.estimateMin,
+          trayOrder: nextTrayOrder(db),
+        })
+        const created = findItemById(db, id)
+        if (created === null) {
+          throw new Error('创建独立任务后未能读回，数据库状态异常')
         }
         return created
       })

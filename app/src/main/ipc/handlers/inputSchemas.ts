@@ -1,17 +1,24 @@
 import { z } from 'zod'
 
 import { daySchema } from '../../../shared/validation'
+import {
+  MAX_BODY_MD_LENGTH,
+  MAX_ESTIMATE_MIN,
+  MAX_TITLE_LENGTH,
+  MIN_ESTIMATE_MIN,
+  MIN_TITLE_LENGTH,
+} from '../../services/itemService'
 
 /**
  * IPC 入参 schema（Zod）。
  *
  * 只做「类型/格式/范围」校验；业务规则（存在性、整本不可上板、坐标夹紧、
- * 版本冲突）在 services 层处理并返回契约错误码。校验失败由 router 统一转成
- * `INVALID_INPUT`，不泄漏 Zod 内部结构。
+ * 版本冲突、trim 后标题）在 services 层处理并返回契约错误码。校验失败由 router
+ * 统一转成 `INVALID_INPUT`，不泄漏 Zod 内部结构。
  */
 
-/** 便签正文上限（字符），防止异常大 payload 经 IPC 进入主进程。 */
-export const MAX_BODY_MD_LENGTH = 200_000
+// 正文上限从服务层常量引入（普通便签与独立任务共用同一上限），保留本模块导出供测试。
+export { MAX_BODY_MD_LENGTH }
 
 const idSchema = z.string().min(1, 'ID 不能为空').max(100, 'ID 过长')
 
@@ -22,6 +29,43 @@ const finiteNumber = z.number().refine((value) => Number.isFinite(value), {
 /** `item.createPlainNote` 入参。 */
 export const createPlainNoteSchema = z.object({
   bodyMd: z.string().max(MAX_BODY_MD_LENGTH, `正文不能超过 ${MAX_BODY_MD_LENGTH} 字符`),
+})
+
+/**
+ * `item.createTask` 入参（校验层先挡明显非法值；服务层再校验一次并 trim）。
+ * - title：trim 后 1–200 字符（schema 只判断 trim 后长度，不改写原值）；
+ * - bodyMd：可选，上限同普通便签；
+ * - dueDay：可选 null 或 `daySchema` 合法本地日期；
+ * - priority：可选整数 0–3（0=未设置、1=低、2=中、3=高，D-010）；
+ * - estimateMin：可选 null 或整数 1–10000。
+ */
+export const createTaskSchema = z.object({
+  title: z
+    .string()
+    .refine((value) => value.trim().length >= MIN_TITLE_LENGTH, {
+      message: '任务标题不能为空',
+    })
+    .refine((value) => value.trim().length <= MAX_TITLE_LENGTH, {
+      message: `任务标题不能超过 ${MAX_TITLE_LENGTH} 个字符`,
+    }),
+  bodyMd: z
+    .string()
+    .max(MAX_BODY_MD_LENGTH, `正文不能超过 ${MAX_BODY_MD_LENGTH} 字符`)
+    .optional(),
+  dueDay: daySchema.nullable().optional(),
+  priority: z
+    .number()
+    .int()
+    .min(0, '优先级只能是 0（未设置）、1（低）、2（中）、3（高）')
+    .max(3, '优先级只能是 0（未设置）、1（低）、2（中）、3（高）')
+    .optional(),
+  estimateMin: z
+    .number()
+    .int()
+    .min(MIN_ESTIMATE_MIN, `预计工作量必须在 ${MIN_ESTIMATE_MIN}–${MAX_ESTIMATE_MIN} 分钟之间`)
+    .max(MAX_ESTIMATE_MIN, `预计工作量必须在 ${MIN_ESTIMATE_MIN}–${MAX_ESTIMATE_MIN} 分钟之间`)
+    .nullable()
+    .optional(),
 })
 
 /** `board.place` 入参：允许超界坐标，服务层夹紧后返回最终值。 */

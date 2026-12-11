@@ -16,6 +16,7 @@ interface ItemRow {
   readonly origin_day: Day
   readonly due_day: Day | null
   readonly priority: number
+  readonly estimate_min: number | null
   readonly status: TaskStatus
   readonly archived: number
   readonly tray_order: number
@@ -23,14 +24,14 @@ interface ItemRow {
 }
 
 const ITEM_COLUMNS = `
-  id, kind, title, body_md, version, origin_day, due_day, priority,
+  id, kind, title, body_md, version, origin_day, due_day, priority, estimate_min,
   status, archived, tray_order, parent_id
 `
 
 /** 与 board_card JOIN 时使用限定列名，避免 id 等同名列歧义。 */
 const ITEM_COLUMNS_QUALIFIED = `
   item.id, item.kind, item.title, item.body_md, item.version, item.origin_day, item.due_day,
-  item.priority, item.status, item.archived, item.tray_order, item.parent_id
+  item.priority, item.estimate_min, item.status, item.archived, item.tray_order, item.parent_id
 `
 
 function mapItemRow(row: ItemRow): ItemDto {
@@ -43,7 +44,8 @@ function mapItemRow(row: ItemRow): ItemDto {
     originDay: row.origin_day,
     dueDay: row.due_day,
     priority: row.priority,
-    estimateMin: null, // P1b 改为 estimate_min 映射（p0c 兼容补丁，总控授权）
+    // estimate_min 是「未设置 = NULL」的可空整数分钟；NULL 必须保持 null，不能变 0。
+    estimateMin: row.estimate_min,
     status: row.status,
     archived: row.archived === 1,
     trayOrder: row.tray_order,
@@ -74,7 +76,9 @@ export interface InsertPlainNoteParams {
   readonly trayOrder: number
 }
 
-/** 插入一张普通便签（其余列走迁移默认值：kind/title/status/archived/version）。 */
+/**
+ * 插入一张普通便签（其余列走迁移默认值：kind/title/status/archived/version）。
+ */
 export function insertPlainNote(db: SqliteDatabase, params: InsertPlainNoteParams): void {
   db.prepare(
     `INSERT INTO item (id, kind, body_md, origin_day, tray_order)
@@ -83,6 +87,40 @@ export function insertPlainNote(db: SqliteDatabase, params: InsertPlainNoteParam
     id: params.id,
     bodyMd: params.bodyMd,
     originDay: params.originDay,
+    trayOrder: params.trayOrder,
+  })
+}
+
+export interface InsertTaskParams {
+  readonly id: string
+  readonly title: string
+  readonly bodyMd: string
+  readonly originDay: Day
+  readonly dueDay: Day | null
+  readonly priority: number
+  readonly estimateMin: number | null
+  readonly trayOrder: number
+}
+
+/**
+ * 插入一张独立任务（kind=task）。
+ * `status='pending'`、`archived=0`、`version=1` 走迁移默认值：
+ * item 表 0001 已建 `kind/status/archived/version` 默认值，不加迁移。
+ */
+export function insertTask(db: SqliteDatabase, params: InsertTaskParams): void {
+  db.prepare(
+    `INSERT INTO item
+       (id, kind, title, body_md, origin_day, due_day, priority, estimate_min, tray_order)
+     VALUES
+       (@id, 'task', @title, @bodyMd, @originDay, @dueDay, @priority, @estimateMin, @trayOrder)`,
+  ).run({
+    id: params.id,
+    title: params.title,
+    bodyMd: params.bodyMd,
+    originDay: params.originDay,
+    dueDay: params.dueDay,
+    priority: params.priority,
+    estimateMin: params.estimateMin,
     trayOrder: params.trayOrder,
   })
 }
