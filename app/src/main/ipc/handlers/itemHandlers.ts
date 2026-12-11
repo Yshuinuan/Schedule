@@ -1,5 +1,8 @@
+import { z } from 'zod'
+
 import { CHANNELS } from '../../../shared/channels'
 import { daySchema } from '../../../shared/validation'
+import type { ArchiveService } from '../../services/archiveService'
 import type { ItemActivityService } from '../../services/transitionService'
 import type { ItemService } from '../../services/itemService'
 import { registerHandler } from '../router'
@@ -11,10 +14,11 @@ import {
   transitionSchema,
 } from './inputSchemas'
 
-/** `item.*` 通道：事项读写、状态变更与执行记录。 */
+/** `item.*` 通道：事项读写、状态变更、执行记录与归档读模型。 */
 export function registerItemHandlers(
   itemService: ItemService,
   activityService: ItemActivityService,
+  archiveService: ArchiveService,
 ): void {
   registerHandler(CHANNELS.item.createPlainNote, createPlainNoteSchema, (input) =>
     itemService.createPlainNote(input),
@@ -28,4 +32,5 @@ export function registerItemHandlers(
   )
   registerHandler(CHANNELS.item.record, recordSchema, (input) => activityService.record(input))
   registerHandler(CHANNELS.item.detail, itemIdSchema, (itemId) => activityService.detail(itemId))
+  registerHandler(CHANNELS.item.listArchived, z.void(), () => archiveService.listArchived())
 }

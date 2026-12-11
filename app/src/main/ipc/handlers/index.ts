@@ -1,4 +1,5 @@
 import { getCurrentDatabase } from '../../db/connection'
+import { createArchiveService } from '../../services/archiveService'
 import { createBoardService } from '../../services/boardService'
 import { createBookService } from '../../services/bookService'
 import { createItemService } from '../../services/itemService'
@@ -30,9 +31,10 @@ export const registerAllHandlers = (): void => {
   const activityService = createItemActivityService({ db, clock })
   const bookService = createBookService({ db, clock })
   const seriesService = createSeriesService({ db, clock })
+  const archiveService = createArchiveService({ db })
 
   registerAppHandlers(clock)
-  registerItemHandlers(itemService, activityService)
+  registerItemHandlers(itemService, activityService, archiveService)
   registerBoardHandlers(boardService)
   registerBookHandlers(bookService)
   registerSeriesHandlers(seriesService)

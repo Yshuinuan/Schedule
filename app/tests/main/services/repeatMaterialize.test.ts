@@ -8,7 +8,6 @@ import { createSeriesService, type SeriesService } from '../../../src/main/servi
 import {
   createTempDatabase,
   TEST_DAY,
-  TEST_DAY_NEXT,
   type TempDatabase,
 } from '../helpers/database'
 
@@ -186,28 +185,32 @@ describe('默认瀑布位置与夹紧', () => {
 
 describe('查询次数固定', () => {
   it('物化完成后再次 board.get：20 张卡的日与 1 张卡的日查询次数相同', () => {
-    // 同一条每日规则覆盖两天；先各访问一次完成物化（预热）。
+    // 把「今天」推到 12-15，让被测量的 12-13/12-14 都是历史日：
+    // 跨日整理只在访问今天时触发，不会给测量日增加额外查询。
+    temp.clock.setInstant(new Date(2026, 11, 15, 10, 0, 0))
     series.create({ title: '查询次数', rule: dailyRule() })
-    boards.get(TEST_DAY)
-    boards.get(TEST_DAY_NEXT)
 
-    // 今天已有 1 张 repeat 卡，再放 20 张普通卡；明天保持 1 张。
+    // 先各访问一次完成物化（预热）。
+    boards.get('2026-12-13')
+    boards.get('2026-12-14')
+
+    // 12-13 有 1 张 repeat 卡，再放 20 张普通卡；12-14 保持 1 张。
     for (let index = 0; index < 20; index += 1) {
-      const task = items.createTask({ title: `今日普通卡 ${index}` })
-      boards.place({ day: TEST_DAY, itemId: task.id, x: 0.05, y: 0.05, w: 0.08, h: 0.08 })
+      const task = items.createTask({ title: `历史普通卡 ${index}` })
+      boards.place({ day: '2026-12-13', itemId: task.id, x: 0.05, y: 0.05, w: 0.08, h: 0.08 })
     }
-    expect(boards.get(TEST_DAY).cards).toHaveLength(21)
+    expect(boards.get('2026-12-13').cards).toHaveLength(21)
 
     const counting = createCountingDatabase(temp.db)
     const countingBoards = createBoardService({ db: counting.db, clock: temp.clock })
 
-    const today = countingBoards.get(TEST_DAY)
+    const busyDay = countingBoards.get('2026-12-13')
     const countWith20 = counting.prepareCount()
-    const tomorrow = countingBoards.get(TEST_DAY_NEXT)
+    const quietDay = countingBoards.get('2026-12-14')
     const countWith1 = counting.prepareCount() - countWith20
 
-    expect(today.cards).toHaveLength(21)
-    expect(tomorrow.cards).toHaveLength(1)
+    expect(busyDay.cards).toHaveLength(21)
+    expect(quietDay.cards).toHaveLength(1)
     expect(countWith20).toBe(countWith1)
     // 固定条数：无到期待生成时不再有写入查询，不随卡片数增长。
     expect(countWith20).toBeLessThanOrEqual(12)

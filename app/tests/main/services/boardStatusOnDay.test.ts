@@ -139,30 +139,32 @@ describe('board.get 按日生效状态', () => {
   })
 
   it('查询次数固定：20 张卡与 1 张卡 prepare 次数相同，不随卡数放大', () => {
-    const tasksToday = Array.from({ length: 20 }, (_, index) =>
-      items.createTask({ title: `今日卡片 ${index}` }),
+    // 用两个「非今天」的日期测量，避免跨日整理只在今天触发的额外查询干扰。
+    const olderDay = '2026-12-08'
+    const tasksOnPrev = Array.from({ length: 20 }, (_, index) =>
+      items.createTask({ title: `昨日卡片 ${index}` }),
     )
-    for (const task of tasksToday) {
-      boards.place({ day: TEST_DAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    for (const task of tasksOnPrev) {
+      boards.place({ day: TEST_DAY_PREV, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
     }
-    const singleTask = items.createTask({ title: '昨天唯一卡片' })
-    boards.place({ day: TEST_DAY_PREV, itemId: singleTask.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    const singleTask = items.createTask({ title: '更早唯一卡片' })
+    boards.place({ day: olderDay, itemId: singleTask.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
 
     const counting = createCountingDatabase(temp.db)
     const countingBoards = createBoardService({ db: counting.db, clock: temp.clock })
 
-    const today = countingBoards.get(TEST_DAY)
+    const prev = countingBoards.get(TEST_DAY_PREV)
     const countWith20Cards = counting.prepareCount()
-    expect(today.items).toHaveLength(20)
+    expect(prev.items).toHaveLength(20)
 
-    const yesterday = countingBoards.get(TEST_DAY_PREV)
+    const older = countingBoards.get(olderDay)
     const countWith1Card = counting.prepareCount() - countWith20Cards
-    expect(yesterday.items).toHaveLength(1)
+    expect(older.items).toHaveLength(1)
 
-    // 固定条数（ensureBoardRow / listCards / listItemsOnBoard / 状态折叠），
-    // 20 张卡与 1 张卡完全一致，证明没有 N+1。
+    // 固定条数（ensureBoardRow / listCards / listItemsOnBoard / 状态折叠 / 历史基线 /
+    // parentTitle / repeatLabel），20 张卡与 1 张卡完全一致，证明没有 N+1。
     expect(countWith20Cards).toBe(countWith1Card)
-    expect(countWith20Cards).toBeLessThanOrEqual(8)
+    expect(countWith20Cards).toBeLessThanOrEqual(10)
   })
 })
 

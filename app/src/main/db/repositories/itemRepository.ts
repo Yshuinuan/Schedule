@@ -22,18 +22,19 @@ interface ItemRow {
   readonly tray_order: number
   readonly parent_id: string | null
   readonly series_id: string | null
+  readonly returned_from_day: Day | null
 }
 
 const ITEM_COLUMNS = `
   id, kind, title, body_md, version, origin_day, due_day, priority, estimate_min,
-  status, archived, tray_order, parent_id, series_id
+  status, archived, tray_order, parent_id, series_id, returned_from_day
 `
 
 /** 与 board_card JOIN 时使用限定列名，避免 id 等同名列歧义。 */
 const ITEM_COLUMNS_QUALIFIED = `
   item.id, item.kind, item.title, item.body_md, item.version, item.origin_day, item.due_day,
   item.priority, item.estimate_min, item.status, item.archived, item.tray_order, item.parent_id,
-  item.series_id
+  item.series_id, item.returned_from_day
 `
 
 function mapItemRow(row: ItemRow): ItemDto {
@@ -54,9 +55,8 @@ function mapItemRow(row: ItemRow): ItemDto {
     parentId: row.parent_id,
     // 仅 kind='repeat' 有值；其它事项为 null。
     seriesId: row.series_id,
-    // 占位 null：当前没有写入 returned_from_day 的代码，null = 未整理过，语义正确；
-    // P1g 实现跨日整理写列后，必须改为 `returnedFromDay: row.returned_from_day`（列已在 0001_init.sql，p0i 兼容补丁）。
-    returnedFromDay: null,
+    // 跨日整理把未完成独立任务放回框时写入的来源日；未整理过为 null。
+    returnedFromDay: row.returned_from_day,
   }
 }
 
@@ -339,4 +339,68 @@ export function updateItemState(db: SqliteDatabase, params: UpdateItemStateParam
       archived: params.archived ? 1 : 0,
       expectedVersion: params.expectedVersion,
     }).changes
+}
+
+export interface UpdateReturnedTaskInfoParams {
+  readonly itemId: string
+  readonly returnedFromDay: Day
+  readonly trayOrder: number
+}
+
+/**
+ * 跨日整理把未完成独立任务放回框：
+ * - `returned_from_day` 记录来源日；已有更近的来源日时保留较近的那次（日期字符串比较）；
+ * - `tray_order` 排到框末；
+ * - 不升 `version`（这是系统整理，不是用户编辑内容；版本仍用于内容/状态的乐观并发）。
+ */
+export function updateReturnedTaskInfo(
+  db: SqliteDatabase,
+  params: UpdateReturnedTaskInfoParams,
+): number {
+  return db
+    .prepare(
+      `UPDATE item
+       SET returned_from_day = CASE
+             WHEN returned_from_day IS NULL OR returned_from_day < @returnedFromDay
+             THEN @returnedFromDay
+             ELSE returned_from_day
+           END,
+           tray_order = @trayOrder
+       WHERE id = @itemId AND kind = 'task'`,
+    )
+    .run({
+      itemId: params.itemId,
+      returnedFromDay: params.returnedFromDay,
+      trayOrder: params.trayOrder,
+    }).changes
+}
+
+/**
+ * 归档读模型 · 事项：`archived=1` 的独立事项（task/plain）。
+ * 排序按契约注释：`version DESC, id DESC`（库中暂无 archived_at，用版本近似“近期更新在前”）。
+ */
+export function listArchivedItems(db: SqliteDatabase): ItemDto[] {
+  const rows = db
+    .prepare(
+      `SELECT ${ITEM_COLUMNS} FROM item
+       WHERE archived = 1 AND kind IN ('task', 'plain')
+       ORDER BY version DESC, id DESC`,
+    )
+    .all() as ItemRow[]
+  return rows.map(mapItemRow)
+}
+
+/**
+ * 归档读模型 · 便签本：`archived=1` 的 book（排序同 items：version DESC, id DESC）。
+ * 只返回本行 ItemDto，计数/汇总由 bookService 的批量聚合补齐（无 N+1）。
+ */
+export function listArchivedBooks(db: SqliteDatabase): ItemDto[] {
+  const rows = db
+    .prepare(
+      `SELECT ${ITEM_COLUMNS} FROM item
+       WHERE archived = 1 AND kind = 'book'
+       ORDER BY version DESC, id DESC`,
+    )
+    .all() as ItemRow[]
+  return rows.map(mapItemRow)
 }

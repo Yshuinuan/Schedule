@@ -51,6 +51,65 @@ export function boardExists(db: SqliteDatabase, day: Day): boolean {
   return row !== undefined
 }
 
+/** 某日白板行（含 closed_at）；不存在返回 null。 */
+export function findBoardRow(
+  db: SqliteDatabase,
+  day: Day,
+): { readonly day: Day; readonly createdAt: string; readonly closedAt: string | null } | null {
+  const row = db
+    .prepare('SELECT day, created_at, closed_at FROM board WHERE day = ?')
+    .get(day) as
+    | { readonly day: Day; readonly created_at: string; readonly closed_at: string | null }
+    | undefined
+  return row === undefined
+    ? null
+    : { day: row.day, createdAt: row.created_at, closedAt: row.closed_at }
+}
+
+/**
+ * 待跨日整理的板：`day < beforeDay` 且尚未 `closed_at`（每板只整理一次）。
+ * 升序返回，保证多板积压时按时间顺序处理（来源日取较近的那次）。
+ */
+export function listUnsettledBoardDays(db: SqliteDatabase, beforeDay: Day): Day[] {
+  const rows = db
+    .prepare(
+      `SELECT day FROM board
+       WHERE day < ? AND closed_at IS NULL
+       ORDER BY day ASC`,
+    )
+    .all(beforeDay) as Array<{ readonly day: Day }>
+  return rows.map((row) => row.day)
+}
+
+/** 标记某日白板已整理（`closed_at = now`），返回受影响行数。 */
+export function markBoardClosed(db: SqliteDatabase, day: Day, closedAt: string): number {
+  return db.prepare('UPDATE board SET closed_at = ? WHERE day = ?').run(closedAt, day).changes
+}
+
+/** 某日板上的卡片对应事项（kind / 当前 status），跨日整理判定用。 */
+export interface BoardCardItemEntry {
+  readonly itemId: string
+  readonly kind: 'plain' | 'task' | 'child' | 'repeat' | 'book'
+  readonly status: 'pending' | 'in_progress' | 'done' | 'cancelled'
+}
+
+export function listCardItemEntries(db: SqliteDatabase, day: Day): BoardCardItemEntry[] {
+  const rows = db
+    .prepare(
+      `SELECT i.id AS item_id, i.kind AS kind, i.status AS status
+       FROM board_card bc
+       JOIN item i ON i.id = bc.item_id
+       WHERE bc.board_day = ?
+       ORDER BY bc.z_order ASC, bc.id ASC`,
+    )
+    .all(day) as Array<{
+    readonly item_id: string
+    readonly kind: BoardCardItemEntry['kind']
+    readonly status: BoardCardItemEntry['status']
+  }>
+  return rows.map((row) => ({ itemId: row.item_id, kind: row.kind, status: row.status }))
+}
+
 /** 某日白板上的卡片快照，按 z_order, id 稳定排序。 */
 export function listCards(db: SqliteDatabase, day: Day): BoardCardDto[] {
   const rows = db

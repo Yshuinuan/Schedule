@@ -32,6 +32,7 @@ import { listRepeatLabelsForBoardDay } from '../db/repositories/seriesRepository
 import type { Clock } from './clock'
 import { clampCardRect } from './cardGeometry'
 import { materializeRepeatTasksForDay } from './seriesMaterializer'
+import { settleOverdueBoards } from './settleService'
 
 /**
  * 白板领域服务：按日读模型（board.get）与取放/移动/收纳写命令。
@@ -70,6 +71,11 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
   return {
     get(day) {
       return withImmediateTransaction(db, () => {
+        // 跨日整理：只有访问「今天」时触发一次（幂等：已整理板有 closed_at）。
+        // 历史/未来板不触发整理，只读自己的快照。
+        if (day === clock.today()) {
+          settleOverdueBoards(db, clock)
+        }
         ensureBoardRow(db, day, clock.now().toISOString())
         // 重复任务物化：与「首访建板」同一事务；幂等（已生成/被跳过的不再生成）。
         materializeRepeatTasksForDay(db, day, clock.now().toISOString())

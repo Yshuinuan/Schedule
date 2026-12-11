@@ -163,6 +163,27 @@ function buildBookSummary(db: SqliteDatabase, book: ItemDto): BookSummaryDto {
   return toBookSummary(book, findChildAggregate(db, book.id), findActualMinTotal(db, book.id))
 }
 
+/**
+ * 批量把本行 ItemDto 补成 `BookSummaryDto`：聚合一次查全部本、投入合计一次查全部本，
+ * 不逐本查询（便签框与归档读模型共用，避免 N+1）。
+ */
+export function summarizeBookRows(
+  db: SqliteDatabase,
+  books: readonly ItemDto[],
+): BookSummaryDto[] {
+  const aggregateByBookId = new Map(
+    listChildAggregates(db).map((aggregate) => [aggregate.bookId, aggregate]),
+  )
+  const actualByBookId = listActualMinTotals(db)
+  return books.map((book) =>
+    toBookSummary(
+      book,
+      aggregateByBookId.get(book.id) ?? null,
+      actualByBookId.get(book.id) ?? 0,
+    ),
+  )
+}
+
 /** 便签本服务对外接口（IPC handler 消费）。 */
 export interface BookService {
   create(input: CreateBookInput): BookSummaryDto
@@ -238,18 +259,7 @@ export function createBookService({ db, clock }: BookServiceDeps): BookService {
     },
 
     listTray() {
-      const books = listBookItemsInTray(db)
-      const aggregateByBookId = new Map(
-        listChildAggregates(db).map((aggregate) => [aggregate.bookId, aggregate]),
-      )
-      const actualByBookId = listActualMinTotals(db)
-      return books.map((book) =>
-        toBookSummary(
-          book,
-          aggregateByBookId.get(book.id) ?? null,
-          actualByBookId.get(book.id) ?? 0,
-        ),
-      )
+      return summarizeBookRows(db, listBookItemsInTray(db))
     },
 
     detail(bookId) {
