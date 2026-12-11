@@ -43,6 +43,7 @@ function mapItemRow(row: ItemRow): ItemDto {
     originDay: row.origin_day,
     dueDay: row.due_day,
     priority: row.priority,
+    estimateMin: null, // P1b 改为 estimate_min 映射（p0c 兼容补丁，总控授权）
     status: row.status,
     archived: row.archived === 1,
     trayOrder: row.tray_order,

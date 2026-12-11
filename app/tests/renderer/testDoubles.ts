@@ -7,6 +7,7 @@ import type {
   AppError,
   BoardCardDto,
   BoardSnapshotDto,
+  CreateTaskInput,
   Day,
   ItemDto,
   MoveCardInput,
@@ -42,6 +43,7 @@ export function makeItem(overrides: Partial<ItemDto> = {}): ItemDto {
     originDay: TEST_DAY,
     dueDay: null,
     priority: 0,
+    estimateMin: null,
     status: 'pending',
     archived: false,
     trayOrder: 1,
@@ -76,6 +78,7 @@ export function makeSnapshot(
 export interface MockApiCalls {
   today: number
   createPlainNote: number
+  createTask: number
   listTray: number
   getBoard: number
   place: number
@@ -83,17 +86,24 @@ export interface MockApiCalls {
   remove: number
 }
 
+/** `makeMockApi` 的最近调用状态；p2c 用它断言 `createTask` 的入参形状。 */
+export interface MockApiState {
+  lastCreateTaskInput: CreateTaskInput | null
+}
+
 /** 默认全部成功的 AppApi 替身；测试可按需替换单个方法并检查调用次数。 */
-export function makeMockApi(): { api: AppApi; calls: MockApiCalls } {
+export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockApiState } {
   const calls: MockApiCalls = {
     today: 0,
     createPlainNote: 0,
+    createTask: 0,
     listTray: 0,
     getBoard: 0,
     place: 0,
     move: 0,
     remove: 0,
   }
+  const state: MockApiState = { lastCreateTaskInput: null }
   const item = makeItem()
   const card = makeCard()
   const api: AppApi = {
@@ -107,6 +117,20 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls } {
       createPlainNote: async () => {
         calls.createPlainNote += 1
         return ok(item)
+      },
+      createTask: async (input) => {
+        calls.createTask += 1
+        state.lastCreateTaskInput = input
+        return ok(
+          makeItem({
+            kind: 'task',
+            title: input.title,
+            bodyMd: input.bodyMd ?? '',
+            dueDay: input.dueDay ?? null,
+            priority: input.priority ?? 0,
+            estimateMin: input.estimateMin ?? null,
+          }),
+        )
       },
       listTray: async () => {
         calls.listTray += 1
@@ -132,7 +156,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls } {
       },
     },
   }
-  return { api, calls }
+  return { api, calls, state }
 }
 
 /** 可注入行为/结果的 BoardDataSource 替身；store 错误分支测试用。 */

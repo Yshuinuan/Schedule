@@ -181,6 +181,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         originDay: readToday(),
         dueDay: null,
         priority: 0,
+        estimateMin: null, // P2c 用真实输入值（p0c 兼容补丁，总控授权）
         status: 'pending',
         archived: false,
         trayOrder: nextTrayOrder(),

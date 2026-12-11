@@ -13,6 +13,7 @@ function makeItem(id: string, trayOrder: number): ItemDto {
     originDay: '2026-12-10',
     dueDay: null,
     priority: 0,
+    estimateMin: null,
     status: 'pending',
     archived: false,
     trayOrder,
