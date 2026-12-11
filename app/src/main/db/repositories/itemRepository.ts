@@ -54,6 +54,9 @@ function mapItemRow(row: ItemRow): ItemDto {
     parentId: row.parent_id,
     // 仅 kind='repeat' 有值；其它事项为 null。
     seriesId: row.series_id,
+    // 占位 null：当前没有写入 returned_from_day 的代码，null = 未整理过，语义正确；
+    // P1g 实现跨日整理写列后，必须改为 `returnedFromDay: row.returned_from_day`（列已在 0001_init.sql，p0i 兼容补丁）。
+    returnedFromDay: null,
   }
 }
 

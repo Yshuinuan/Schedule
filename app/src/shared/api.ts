@@ -17,6 +17,7 @@ export interface ItemDto {
   trayOrder: number;
   parentId: string | null;
   seriesId: string | null;                   // 仅 kind==='repeat' 有值：所属重复规则 series.id；其它情况为 null（重复实例的 parent_id 必须为 null）
+  returnedFromDay: Day | null;               // 跨日整理把未完成独立任务放回框时，记录它「原来所在的那一天」（来源日，不是该做日，也不表示今天要重做）；只有独立任务 kind==='task' 可能有值，普通便签/子任务/重复实例恒为 null；未整理过为 null
 }
 
 export interface BoardCardDto {
@@ -82,6 +83,11 @@ export interface ItemDetailDto {
   changes: TaskChangeDto[];                  // 按 effectiveDay, seq 升序
   workLogs: WorkLogDto[];                    // 按 workDay, createdAt 升序
   totals: WorkTotalsDto;
+}
+
+export interface ArchivedItemsDto {
+  items: ItemDto[];                          // archived=true 的独立事项（kind 为 'task' 或 'plain'）；按 version 倒序、同 version 按 id 倒序（近期更新/归档在前；库中暂无 archived_at，此为约定近似）
+  books: BookSummaryDto[];                   // archived=true 的便签本（kind='book'）；排序同 items
 }
 
 export interface BookSummaryDto {
@@ -161,6 +167,7 @@ export interface AppApi {
     transition(input: TransitionInput): Promise<Result<TransitionResult>>;
     record(input: WorkLogInput): Promise<Result<RecordResult>>;
     detail(itemId: string): Promise<Result<ItemDetailDto>>;
+    listArchived(): Promise<Result<ArchivedItemsDto>>;
   };
   board: {
     get(day: Day): Promise<Result<BoardSnapshotDto>>;

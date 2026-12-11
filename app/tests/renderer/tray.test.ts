@@ -19,6 +19,7 @@ function makeItem(id: string, trayOrder: number): ItemDto {
     trayOrder,
     parentId: null,
     seriesId: null,
+    returnedFromDay: null,
   }
 }
 

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 import type {
   AppApi,
+  ArchivedItemsDto,
   BoardCardDto,
   BoardSnapshotDto,
   BookDetailDto,
@@ -41,6 +42,7 @@ const api: AppApi = {
     transition: (input) => invokeWithInput<TransitionResult, typeof input>(CHANNELS.item.transition, input),
     record: (input) => invokeWithInput<RecordResult, typeof input>(CHANNELS.item.record, input),
     detail: (itemId) => invokeWithInput<ItemDetailDto, string>(CHANNELS.item.detail, itemId),
+    listArchived: () => invoke<ArchivedItemsDto>(CHANNELS.item.listArchived),
   },
   board: {
     get: (day) => invokeWithInput<BoardSnapshotDto, Day>(CHANNELS.board.get, day),

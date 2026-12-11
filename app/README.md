@@ -174,9 +174,19 @@ app/
   其它情况 `null`。`BoardItemDto extends ItemDto`，所以 `board.get` 与 `item.detail` 的返回自动带上；
   p2g 用详情里的 `seriesId` + 该次实例的 `originDay` 调 `series.skip`。注意重复实例的
   `parent_id` 必须为 `null`（`0001_init.sql` 的 CHECK 约束），**不要复用 `parent_id` 存 seriesId**。
-- **`src/shared/channels.ts`**：18 个通道名常量（`app.today`、`item.createPlainNote`、
+- **跨日整理与归档入口契约（P0i 增补）**：
+  - `ItemDto.returnedFromDay`（`Day | null`）：跨日整理把**未完成独立任务**放回便签框时，记录它
+    「原来所在的那一天」。两个易误会点：① 它是**来源日**，不是「该做日」，也**不表示今天要重做**；
+    ② **只有独立任务（`kind==='task'`）可能有值**，普通便签 / 子任务 / 重复实例恒为 `null`；
+    未整理过为 `null`。真实写入（整理）由 P1g 实现。
+  - `ArchivedItemsDto { items, books }` + `item.listArchived()`（**无参数**）：归档入口只读。
+    `items` = `archived=true` 的独立事项（`kind` 为 `'task'` 或 `'plain'`）；`books` = `archived=true`
+    的便签本。两者排序：**按 `version` 倒序、同 `version` 按 `id` 倒序**（库中暂无 `archived_at`，
+    暂以「近期更新/归档在前」的约定近似；以后加时间列须走迁移并报总控）。
+    本轮不做恢复/取消归档命令（记 Q20），由 P1g 实现、P2h 消费。
+- **`src/shared/channels.ts`**：19 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `board.get/place/move/remove`、`book.create/addChild/listTray/detail/confirmDone`、
+  `item.listArchived`、`board.get/place/move/remove`、`book.create/addChild/listTray/detail/confirmDone`、
   `series.create/skip`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。

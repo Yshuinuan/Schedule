@@ -16,6 +16,7 @@ export const CHANNELS = {
     transition: 'item.transition',
     record: 'item.record',
     detail: 'item.detail',
+    listArchived: 'item.listArchived',
   },
   board: {
     get: 'board.get',
@@ -53,6 +54,7 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.item.transition,
   CHANNELS.item.record,
   CHANNELS.item.detail,
+  CHANNELS.item.listArchived,
   CHANNELS.board.get,
   CHANNELS.board.place,
   CHANNELS.board.move,
