@@ -1,6 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-import type { AppApi, BoardCardDto, BoardSnapshotDto, Day, ItemDto, Result } from '../shared/api'
+import type {
+  AppApi,
+  BoardCardDto,
+  BoardSnapshotDto,
+  Day,
+  ItemDetailDto,
+  ItemDto,
+  RecordResult,
+  Result,
+  TransitionResult,
+} from '../shared/api'
 import { CHANNELS, type Channel } from '../shared/channels'
 
 /**
@@ -25,6 +35,9 @@ const api: AppApi = {
       invokeWithInput<ItemDto, typeof input>(CHANNELS.item.createPlainNote, input),
     createTask: (input) => invokeWithInput<ItemDto, typeof input>(CHANNELS.item.createTask, input),
     listTray: (day) => invokeWithInput<ItemDto[], Day>(CHANNELS.item.listTray, day),
+    transition: (input) => invokeWithInput<TransitionResult, typeof input>(CHANNELS.item.transition, input),
+    record: (input) => invokeWithInput<RecordResult, typeof input>(CHANNELS.item.record, input),
+    detail: (itemId) => invokeWithInput<ItemDetailDto, string>(CHANNELS.item.detail, itemId),
   },
   board: {
     get: (day) => invokeWithInput<BoardSnapshotDto, Day>(CHANNELS.board.get, day),

@@ -114,16 +114,32 @@ app/
 - **`src/shared/api.ts`**：唯一契约源。`AppApi` 的 `app.today / item.* / board.*` 签名与
   `ItemDto`、`BoardCardDto`、`BoardSnapshotDto`、`AppError`、`Result<T>` 由任务书固定，
   不得单方面改字段。
-- **`BoardSnapshotDto.items`**（P0b 增补）：与 `cards` **同序**、按 `itemId` **去重**，
+- **`BoardSnapshotDto.items`**（P0b 增补、P0e 收紧）：与 `cards` **同序**、按 `itemId` **去重**，
   **只含当日板上卡片对应的事项**（不含未上板事项）。`cards` 只回坐标，事项正文由 `items`
-  一次带回，刷新或切日回看时板上便签无需逐条再查。由 P1 在 `board.get` 实现、P2b 消费。
+  一次带回，刷新或切日回看时板上便签无需逐条再查。P0e 起元素类型为 `BoardItemDto`
+  （`ItemDto` + 按日生效状态），**必须带按日状态**：`statusOnDay` = 该日生效状态（历史板要显示
+  「当天那次完成」，不是「现在已完成」）；`statusChangeDay` = 决定该状态那条变更发生在哪一天
+  （允许补记历史，从未变更为 `null`）。`board.get` 若只回「当前状态」即视为契约违规。
 - **独立任务契约（P0c 增补）**：新增 `CreateTaskInput { title; bodyMd?; dueDay?; priority?;
   estimateMin? }` 与通道 `item.createTask`（`AppApi.item.createTask` → `Result<ItemDto>`）。
   `ItemDto.priority` 取值为 `0 = 未设置、1 = 低、2 = 中、3 = 高`（D-010）；`ItemDto.estimateMin`
   为预计工作量（整数分钟，`null` = 未设置）。契约与通道由 P0c 交付，业务实现由 P1b 在
   `item.createTask` 中补齐，P2c 消费。
-- **`src/shared/channels.ts`**：通道名常量（`app.today`、`item.createPlainNote`、
-  `item.createTask`、`item.listTray`、`board.get/place/move/remove`）。禁止手写通道名字符串。
+- **状态与执行记录契约（P0e 增补）**：`item.transition({ itemId, target, effectiveDay,
+  expectedVersion, reason? })` → `TransitionResult { item, change: TaskChangeDto }`；
+  `item.record({ itemId, workDay, minutes?, activity?, outcome?, difficulty?, nextStep? })`
+  → `RecordResult { workLog: WorkLogDto, totals: WorkTotalsDto }`；`item.detail(itemId)` →
+  `ItemDetailDto { item, changes, workLogs, totals }`（`changes` 按 effectiveDay, seq 升序，
+  `workLogs` 按 workDay, createdAt 升序）。
+  业务含义：`task_change` 是不可变的状态变更流水（支持补记历史，撤销用 `reversesId`
+  指回被撤销那条）；`work_log` 是一条执行记录（实际投入分钟 + 成果 / 困难 / 下一步）。
+  **`WorkLogInput.minutes` 与 `WorkLogDto.minutes` 中 `null` = 未填、`0` = 填了零分钟，
+  读模型必须能区分（数据库规范要求），不得把未填归一成 0。**
+  `target` 直接用 `TaskStatus` 联合类型，`pending` 即「撤销完成 / 撤销取消」，
+  没有独立的 `undo` 枚举。由 P1d 实现、P2e 消费。
+- **`src/shared/channels.ts`**：11 个通道名常量（`app.today`、`item.createPlainNote`、
+  `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
+  `board.get/place/move/remove`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
