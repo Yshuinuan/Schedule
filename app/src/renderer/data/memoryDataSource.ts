@@ -413,10 +413,13 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       for (const card of cards) {
         const item = db.items.find((candidate) => candidate.id === card.itemId)
         if (!item) continue
+        // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
+        // P2f 在 mock 里用规则标签填充后删除本行（p0g 兼容补丁）。
         itemsById[item.id] = clone({
           ...item,
           ...statusOnDay(item.id, day),
           parentTitle: parentTitleOf(item),
+          repeatLabel: null,
         })
       }
       return clone({ day, cards, itemsById })

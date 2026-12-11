@@ -37,6 +37,8 @@ async function initWithTask(overrides: Partial<ItemDto> = {}): Promise<{
     statusOnDay: 'pending',
     statusChangeDay: null,
     parentTitle: null,
+    // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的；P2f 补真实规则标签后删除本行（p0g 兼容补丁）。
+    repeatLabel: null,
   }
   context.source.board = {
     day: TEST_DAY,

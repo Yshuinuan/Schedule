@@ -30,6 +30,10 @@ export const CHANNELS = {
     detail: 'book.detail',
     confirmDone: 'book.confirmDone',
   },
+  series: {
+    create: 'series.create',
+    skip: 'series.skip',
+  },
 } as const
 
 type ChannelDomain = keyof typeof CHANNELS
@@ -37,7 +41,7 @@ type ChannelDomain = keyof typeof CHANNELS
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book。 */
+/** 通道归属域：app / item / board / book / series。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -58,6 +62,8 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.book.listTray,
   CHANNELS.book.detail,
   CHANNELS.book.confirmDone,
+  CHANNELS.series.create,
+  CHANNELS.series.skip,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)

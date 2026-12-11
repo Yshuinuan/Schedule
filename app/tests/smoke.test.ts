@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { ALL_CHANNELS } from '../src/shared/channels'
 import { addDays, isValidDay, todayOf } from '../src/shared/date'
+import { formatRepeatRule } from '../src/shared/repeat'
+import type { RepeatRuleDto } from '../src/shared/api'
 import { daySchema, parseInput } from '../src/shared/validation'
 
 describe('shared/date 纯函数', () => {
@@ -30,8 +32,8 @@ describe('shared/date 纯函数', () => {
 })
 
 describe('IPC 通道', () => {
-  it('通道名唯一且与 AppApi 的 16 个方法一一对应、顺序一致', () => {
-    expect(ALL_CHANNELS).toHaveLength(16)
+  it('通道名唯一且与 AppApi 的 18 个方法一一对应、顺序一致', () => {
+    expect(ALL_CHANNELS).toHaveLength(18)
     expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
     expect(ALL_CHANNELS).toEqual([
       'app.today',
@@ -50,7 +52,56 @@ describe('IPC 通道', () => {
       'book.listTray',
       'book.detail',
       'book.confirmDone',
+      'series.create',
+      'series.skip',
     ])
+  })
+})
+
+describe('shared/repeat 规则标签', () => {
+  const baseRule: RepeatRuleDto = {
+    startDay: '2026-12-01',
+    untilDay: null,
+    frequency: 'daily',
+    intervalN: 1,
+    weekdays: [],
+  }
+  const withRule = (overrides: Partial<RepeatRuleDto>): RepeatRuleDto => ({
+    ...baseRule,
+    ...overrides,
+  })
+
+  it('daily：每日 / 每 N 天', () => {
+    expect(formatRepeatRule(baseRule)).toBe('每日')
+    expect(formatRepeatRule(withRule({ intervalN: 3 }))).toBe('每 3 天')
+  })
+
+  it('weekly：星期短名，0=周日（不是 1=周日）', () => {
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [1] }))).toBe('每周一')
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [1, 3] }))).toBe(
+      '每周一、三',
+    )
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [0] }))).toBe('每周日')
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [6] }))).toBe('每周六')
+  })
+
+  it('weekly：每 N 周', () => {
+    expect(
+      formatRepeatRule(withRule({ frequency: 'weekly', intervalN: 2, weekdays: [2] })),
+    ).toBe('每 2 周的周二')
+    expect(
+      formatRepeatRule(withRule({ frequency: 'weekly', intervalN: 2, weekdays: [1, 3] })),
+    ).toBe('每 2 周的周一、周三')
+  })
+
+  it('非法/无法解释的规则统一显示「自定义」', () => {
+    expect(formatRepeatRule(withRule({ intervalN: 0 }))).toBe('自定义')
+    expect(formatRepeatRule(withRule({ frequency: 'daily', weekdays: [1] }))).toBe('自定义')
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [] }))).toBe('自定义')
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [3, 1] }))).toBe('自定义')
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [1, 1] }))).toBe('自定义')
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [7] }))).toBe('自定义')
+    expect(formatRepeatRule(withRule({ untilDay: '2026-11-30' }))).toBe('自定义')
   })
 })
 

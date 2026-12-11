@@ -11,6 +11,7 @@ import type {
   ItemDto,
   RecordResult,
   Result,
+  SeriesDto,
   TransitionResult,
 } from '../shared/api'
 import { CHANNELS, type Channel } from '../shared/channels'
@@ -54,6 +55,10 @@ const api: AppApi = {
     detail: (bookId) => invokeWithInput<BookDetailDto, string>(CHANNELS.book.detail, bookId),
     confirmDone: (input) =>
       invokeWithInput<BookSummaryDto, typeof input>(CHANNELS.book.confirmDone, input),
+  },
+  series: {
+    create: (input) => invokeWithInput<SeriesDto, typeof input>(CHANNELS.series.create, input),
+    skip: (input) => invokeWithInput<void, typeof input>(CHANNELS.series.skip, input),
   },
 }
 

@@ -119,6 +119,8 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
         const parentTitleByChildId = new Map(
           listParentTitlesForBoardDay(db, day).map((row) => [row.itemId, row.title]),
         )
+        // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
+        // P1f 在 board.get 用所属 series 的规则标签填充后删除本行（p0g 兼容补丁）。
         const itemsWithDayStatus: BoardItemDto[] = items.map((item) => {
           const parentTitle =
             item.kind === 'child' ? (parentTitleByChildId.get(item.id) ?? null) : null
@@ -129,6 +131,7 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
               statusOnDay: fold.toState,
               statusChangeDay: fold.effectiveDay,
               parentTitle,
+              repeatLabel: null,
             }
           }
           return {
@@ -136,6 +139,7 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
             statusOnDay: baselineByItemId.get(item.id) ?? item.status,
             statusChangeDay: null,
             parentTitle,
+            repeatLabel: null,
           }
         })
         return { day, cards, items: itemsWithDayStatus }

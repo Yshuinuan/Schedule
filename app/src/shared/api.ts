@@ -34,6 +34,7 @@ export interface BoardItemDto extends ItemDto {
   statusOnDay: TaskStatus;                   // 该日生效状态：历史板显示“当天那次完成”，不是“现在已完成”
   statusChangeDay: Day | null;               // 决定该状态的变更发生在哪一天（可补记历史）；从未变更为 null
   parentTitle: string | null;                // 仅 kind==='child' 有值：所属便签本的名字；其它情况为 null
+  repeatLabel: string | null;                // 仅 kind==='repeat' 有值：该实例的规则标签（如「每周一」），由 formatRepeatRule 生成；其它情况为 null
 }
 
 export interface BoardSnapshotDto {
@@ -111,6 +112,32 @@ export interface BookDetailDto {
   children: ItemDto[];                       // 按 childOrder, id 升序（本内叠放顺序与点标题翻页都依赖该顺序）
 }
 
+export type RepeatFrequency = 'daily' | 'weekly';
+
+export interface RepeatRuleDto {
+  startDay: Day;                    // 规则起始日
+  untilDay: Day | null;             // 结束日（含）；null = 无限；非 null 时必须 >= startDay
+  frequency: RepeatFrequency;
+  intervalN: number;                // daily = 每 N 日；weekly = 每 N 周；必须是 >= 1 的整数
+  weekdays: number[];               // 仅 weekly 有效：0=周日、1=周一…6=周六（注意 0 是周日，不是 1），至少 1 个、去重升序；frequency==='daily' 时必须为空数组
+}
+
+export interface CreateRepeatInput {
+  title: string;                    // trim 后 1–200
+  bodyMd?: string;
+  priority?: number;                // 0=未设置、1=低、2=中、3=高（D-010）
+  estimateMin?: number | null;      // null = 未设置
+  rule: RepeatRuleDto;
+}
+
+export interface SeriesDto {
+  id: string;
+  kind: 'task';
+  rule: RepeatRuleDto;
+  ruleLabel: string;                // 规则标签，由 shared/repeat.ts 的 formatRepeatRule 生成：「每日」「每 2 天」「每周一」「每周一、三」；无法解释的规则为「自定义」
+  version: number;
+}
+
 export type AppErrorCode =
   | 'INVALID_INPUT' | 'STALE_VERSION' | 'REFERENCED' | 'BUSY' | 'IO_FAILED' | 'API_FAILED'
   | 'NOT_IMPLEMENTED';                       // 本轮 P0 桩用，P1 实现后不再返回
@@ -146,5 +173,9 @@ export interface AppApi {
     listTray(): Promise<Result<BookSummaryDto[]>>;
     detail(bookId: string): Promise<Result<BookDetailDto>>;
     confirmDone(input: ConfirmBookDoneInput): Promise<Result<BookSummaryDto>>;
+  };
+  series: {
+    create(input: CreateRepeatInput): Promise<Result<SeriesDto>>;
+    skip(input: { seriesId: string; originDay: Day }): Promise<Result<void>>;
   };
 }

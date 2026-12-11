@@ -156,10 +156,24 @@ app/
   对账都用它。由 P1e 实现、P2f 消费。
 - **`BoardItemDto.parentTitle`**（P0f 增补）：仅 `kind === 'child'` 有值，= 所属便签本的名字
   （`board.get` 读模型填充）；其它情况一律 `null`。
-- **`src/shared/channels.ts`**：16 个通道名常量（`app.today`、`item.createPlainNote`、
+- **重复任务契约（P0g 增补）**：新增 `series` 域两条命令——
+  `series.create(CreateRepeatInput) → SeriesDto`（`title` trim 1–200，可选正文 / 优先级 / 预计，
+  `rule: RepeatRuleDto`）、`series.skip({ seriesId, originDay }) → void`（删除该次实例并保留
+  屏蔽键，避免再生成；`originDay` 是该次实例的原始日期，不是「今天」）。
+  `RepeatRuleDto` 校验口径：`intervalN` 必须是 `>= 1` 的整数；`untilDay` 非 null 时必须
+  `>= startDay`；**`weekdays` 仅在 `frequency === 'weekly'` 时有效**——至少 1 个、去重、严格升序，
+  **取值 `0 = 周日`、`1 = 周一` … `6 = 周六`（不是 1 = 周日，注意别错一周）**；
+  `frequency === 'daily'` 时 `weekdays` 必须为空数组。以上是契约口径，p1f 在数据层做严格校验。
+  `BoardItemDto.repeatLabel` = 该实例的规则标签，仅 `kind === 'repeat'` 有值，其它 `null`。
+  **`ruleLabel` / `repeatLabel` 的唯一来源是 `src/shared/repeat.ts` 的纯函数
+  `formatRepeatRule(rule)`**（P0g 决定放在 shared）：p1f 在数据层算实例标签、p2g 在新建面板预览
+  标签都调它，避免「预览」和「板上」不一致；输出「每日」「每 2 天」「每周一」「每周一、三」
+  （weekly 且 `intervalN > 1` 时为「每 2 周的周一、周三」），无法解释的规则统一输出「自定义」。
+  由 P1f 实现、P2g 消费。
+- **`src/shared/channels.ts`**：18 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `board.get/place/move/remove`、`book.create/addChild/listTray/detail/confirmDone`）。
-  禁止手写通道名字符串。
+  `board.get/place/move/remove`、`book.create/addChild/listTray/detail/confirmDone`、
+  `series.create/skip`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
@@ -167,7 +181,7 @@ app/
   「只允许已注册通道 + 只信任主窗口主 frame + Zod 校验 + 任何 throw 变成 `{ ok:false, error }`」。
 - **`src/main/ipc/handlers/index.ts`**：`registerAllHandlers()` 登记点；
   **阶段 0 空实现**，P1 在此登记 `app.today` / `item.*` / `board.*` 的真实 handler。
-- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book }`，只桥接上述通道，
+- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series }`，只桥接上述通道，
   不做业务逻辑；渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
 
 ### 校验库选择：Zod

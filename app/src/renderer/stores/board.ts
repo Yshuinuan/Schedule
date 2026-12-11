@@ -175,11 +175,14 @@ export const useBoardStore = defineStore('board', () => {
     if (boardItem) return boardItem
     const loaded = detail.value
     if (loaded !== null) {
+      // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
+      // P2f 用真实规则标签后删除本行（p0g 兼容补丁）。
       return {
         ...loaded.item,
         statusOnDay: loaded.item.status,
         statusChangeDay: null,
         parentTitle: parentTitleFor(loaded.item),
+        repeatLabel: null,
       }
     }
     return null
@@ -223,6 +226,9 @@ export const useBoardStore = defineStore('board', () => {
               statusOnDay: item.status,
               statusChangeDay: null,
               parentTitle: parentTitleFor(item),
+              // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的；
+              // P2f 用真实规则标签后删除本行（p0g 兼容补丁）。
+              repeatLabel: null,
             }
     }
     itemsById.value = merged

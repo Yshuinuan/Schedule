@@ -13,6 +13,7 @@ import type {
   BookSummaryDto,
   ConfirmBookDoneInput,
   CreateBookInput,
+  CreateRepeatInput,
   CreateTaskInput,
   Day,
   ItemDetailDto,
@@ -30,6 +31,7 @@ import type {
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
 import type { BoardViewData } from '../../src/renderer/data/types'
+import { formatRepeatRule } from '../../src/shared/repeat'
 
 export const TEST_DAY: Day = '2026-12-10'
 
@@ -74,6 +76,9 @@ export function makeBoardItem(overrides: Partial<BoardItemDto> = {}): BoardItemD
     statusOnDay: 'pending',
     statusChangeDay: null,
     parentTitle: null,
+    // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
+    // P2f 在 mock 里用规则标签填充后删除本行（p0g 兼容补丁）。
+    repeatLabel: null,
     ...overrides,
   }
 }
@@ -114,6 +119,9 @@ export function makeSnapshot(
             statusChangeDay: null,
             // 普通 ItemDto 没有本名信息；需要子任务 parentTitle 的用例请直接传 BoardItemDto。
             parentTitle: null,
+            // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
+            // P2f 在 mock 里用规则标签填充后删除本行（p0g 兼容补丁）。
+            repeatLabel: null,
           },
     ),
   }
@@ -192,6 +200,7 @@ export function toItemDto(item: BoardItemDto): ItemDto {
   delete (copy as Partial<BoardItemDto>).statusOnDay
   delete (copy as Partial<BoardItemDto>).statusChangeDay
   delete (copy as Partial<BoardItemDto>).parentTitle
+  delete (copy as Partial<BoardItemDto>).repeatLabel
   return copy
 }
 
@@ -212,6 +221,8 @@ export interface MockApiCalls {
   bookListTray: number
   bookDetail: number
   bookConfirmDone: number
+  seriesCreate: number
+  seriesSkip: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -223,6 +234,8 @@ export interface MockApiState {
   lastAddChildInput: AddChildInput | null
   lastBookDetailId: string | null
   lastConfirmBookDoneInput: ConfirmBookDoneInput | null
+  lastCreateRepeatInput: CreateRepeatInput | null
+  lastSkipSeriesInput: { seriesId: string; originDay: Day } | null
 }
 
 /**
@@ -248,6 +261,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     bookListTray: 0,
     bookDetail: 0,
     bookConfirmDone: 0,
+    seriesCreate: 0,
+    seriesSkip: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -257,6 +272,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastAddChildInput: null,
     lastBookDetailId: null,
     lastConfirmBookDoneInput: null,
+    lastCreateRepeatInput: null,
+    lastSkipSeriesInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -451,6 +468,24 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         }
         book = { ...book, archived: true, version: book.version + 1 }
         return ok({ ...book })
+      },
+    },
+    series: {
+      create: async (input) => {
+        calls.seriesCreate += 1
+        state.lastCreateRepeatInput = input
+        return ok({
+          id: 'series-1',
+          kind: 'task',
+          rule: input.rule,
+          ruleLabel: formatRepeatRule(input.rule),
+          version: 1,
+        })
+      },
+      skip: async (input) => {
+        calls.seriesSkip += 1
+        state.lastSkipSeriesInput = input
+        return ok(undefined)
       },
     },
   }
@@ -726,5 +761,8 @@ export function makeBoardItemOnDay(
     statusOnDay,
     statusChangeDay,
     parentTitle: null,
+    // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
+    // P2f 在 mock 里用规则标签填充后删除本行（p0g 兼容补丁）。
+    repeatLabel: null,
   }
 }
