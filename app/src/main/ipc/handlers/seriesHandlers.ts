@@ -1,0 +1,12 @@
+import { CHANNELS } from '../../../shared/channels'
+import type { SeriesService } from '../../services/seriesService'
+import { registerHandler } from '../router'
+import { createRepeatSchema, seriesSkipSchema } from './inputSchemas'
+
+/** `series.*` 通道：重复任务规则与「跳过这一次」。 */
+export function registerSeriesHandlers(seriesService: SeriesService): void {
+  registerHandler(CHANNELS.series.create, createRepeatSchema, (input) =>
+    seriesService.create(input),
+  )
+  registerHandler(CHANNELS.series.skip, seriesSkipSchema, (input) => seriesService.skip(input))
+}

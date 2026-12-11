@@ -6,6 +6,7 @@ import {
   confirmBookDoneSchema,
   createBookSchema,
   createPlainNoteSchema,
+  createRepeatSchema,
   createTaskSchema,
   itemIdSchema,
   MAX_BODY_MD_LENGTH,
@@ -13,6 +14,7 @@ import {
   placeCardSchema,
   recordSchema,
   removeCardSchema,
+  seriesSkipSchema,
   transitionSchema,
 } from '../../../src/main/ipc/handlers/inputSchemas'
 
@@ -292,5 +294,73 @@ describe('addChildSchema / confirmBookDoneSchema / bookIdSchema', () => {
   it('bookIdSchema 要求非空字符串', () => {
     expect(bookIdSchema.safeParse('book-1').success).toBe(true)
     expect(bookIdSchema.safeParse('').success).toBe(false)
+  })
+})
+
+describe('createRepeatSchema / seriesSkipSchema', () => {
+  const dailyRule = {
+    startDay: '2026-12-10',
+    untilDay: null,
+    frequency: 'daily',
+    intervalN: 1,
+    weekdays: [],
+  } as const
+
+  it('接受 daily / weekly 合法规则与可选字段', () => {
+    expect(createRepeatSchema.safeParse({ title: '每日复习', rule: dailyRule }).success).toBe(true)
+    expect(
+      createRepeatSchema.safeParse({
+        title: '每周一三',
+        bodyMd: '正文',
+        priority: 2,
+        estimateMin: 30,
+        rule: { ...dailyRule, frequency: 'weekly', weekdays: [1, 3] },
+      }).success,
+    ).toBe(true)
+    expect(
+      createRepeatSchema.safeParse({ title: '有截止', rule: { ...dailyRule, untilDay: '2026-12-20' } })
+        .success,
+    ).toBe(true)
+  })
+
+  it('拒绝非法规则结构（intervalN 0、星期越界、缺 rule、结束日非法）', () => {
+    expect(
+      createRepeatSchema.safeParse({ title: 't', rule: { ...dailyRule, intervalN: 0 } }).success,
+    ).toBe(false)
+    expect(
+      createRepeatSchema.safeParse({ title: 't', rule: { ...dailyRule, intervalN: 1.5 } }).success,
+    ).toBe(false)
+    expect(
+      createRepeatSchema.safeParse({
+        title: 't',
+        rule: { ...dailyRule, frequency: 'weekly', weekdays: [7] },
+      }).success,
+    ).toBe(false)
+    expect(
+      createRepeatSchema.safeParse({
+        title: 't',
+        rule: { ...dailyRule, untilDay: '2026-02-30' },
+      }).success,
+    ).toBe(false)
+    expect(createRepeatSchema.safeParse({ title: 't' }).success).toBe(false)
+    expect(createRepeatSchema.safeParse({ title: '', rule: dailyRule }).success).toBe(false)
+    expect(
+      createRepeatSchema.safeParse({ title: 't', priority: 4, rule: dailyRule }).success,
+    ).toBe(false)
+    expect(
+      createRepeatSchema.safeParse({ title: 't', estimateMin: 0, rule: dailyRule }).success,
+    ).toBe(false)
+  })
+
+  it('seriesSkipSchema 要求非空 seriesId 与合法发生日', () => {
+    expect(
+      seriesSkipSchema.safeParse({ seriesId: 'series-1', originDay: '2026-12-10' }).success,
+    ).toBe(true)
+    expect(seriesSkipSchema.safeParse({ seriesId: '', originDay: '2026-12-10' }).success).toBe(
+      false,
+    )
+    expect(
+      seriesSkipSchema.safeParse({ seriesId: 'series-1', originDay: '2026-2-3' }).success,
+    ).toBe(false)
   })
 })

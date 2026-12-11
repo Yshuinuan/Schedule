@@ -204,3 +204,45 @@ export const confirmBookDoneSchema = z.object({
   expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
   confirmedRemaining: z.number().int().min(0, '确认的仍需执行数必须是非负整数'),
 })
+
+/**
+ * 重复规则 schema（结构校验；语义校验在 seriesService：daily 的 weekdays 必须空、
+ * weekly 必须非空去重升序等）。
+ * `weekdays` 取值与 `Date#getDay()` 一致：**0 = 周日**、1 = 周一 … 6 = 周六。
+ */
+const repeatRuleSchema = z.object({
+  startDay: daySchema,
+  untilDay: daySchema.nullable(),
+  frequency: z.enum(['daily', 'weekly']),
+  intervalN: z.number().int().min(1, '重复间隔必须是大于等于 1 的整数'),
+  weekdays: z.array(z.number().int().min(0).max(6)),
+})
+
+/** `series.create` 入参（标题/正文/优先级/预计规则沿用独立任务口径）。 */
+export const createRepeatSchema = z.object({
+  title: titleSchema('重复任务标题'),
+  bodyMd: z
+    .string()
+    .max(MAX_BODY_MD_LENGTH, `重复任务正文不能超过 ${MAX_BODY_MD_LENGTH} 字符`)
+    .optional(),
+  priority: z
+    .number()
+    .int()
+    .min(0, '优先级只能是 0（未设置）、1（低）、2（中）、3（高）')
+    .max(3, '优先级只能是 0（未设置）、1（低）、2（中）、3（高）')
+    .optional(),
+  estimateMin: z
+    .number()
+    .int()
+    .min(MIN_ESTIMATE_MIN, `预计工作量必须在 ${MIN_ESTIMATE_MIN}–${MAX_ESTIMATE_MIN} 分钟之间`)
+    .max(MAX_ESTIMATE_MIN, `预计工作量必须在 ${MIN_ESTIMATE_MIN}–${MAX_ESTIMATE_MIN} 分钟之间`)
+    .nullable()
+    .optional(),
+  rule: repeatRuleSchema,
+})
+
+/** `series.skip` 入参。 */
+export const seriesSkipSchema = z.object({
+  seriesId: idSchema,
+  originDay: daySchema,
+})

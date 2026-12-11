@@ -93,6 +93,14 @@ export function nextZOrder(db: SqliteDatabase, day: Day): number {
   return row.next_order
 }
 
+/** 该日已有卡片数量（重复任务瀑布布局的起始序号用）。 */
+export function countCardsOnBoard(db: SqliteDatabase, day: Day): number {
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM board_card WHERE board_day = ?')
+    .get(day) as { readonly count: number }
+  return row.count
+}
+
 export interface InsertCardParams {
   readonly id: string
   readonly day: Day

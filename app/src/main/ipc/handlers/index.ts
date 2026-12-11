@@ -2,12 +2,14 @@ import { getCurrentDatabase } from '../../db/connection'
 import { createBoardService } from '../../services/boardService'
 import { createBookService } from '../../services/bookService'
 import { createItemService } from '../../services/itemService'
+import { createSeriesService } from '../../services/seriesService'
 import { createSystemClock } from '../../services/clock'
 import { createItemActivityService } from '../../services/transitionService'
 import { registerAppHandlers } from './appHandlers'
 import { registerBoardHandlers } from './boardHandlers'
 import { registerBookHandlers } from './bookHandlers'
 import { registerItemHandlers } from './itemHandlers'
+import { registerSeriesHandlers } from './seriesHandlers'
 
 /**
  * IPC handler 登记点（阶段 1 由 P1 接管）。
@@ -27,9 +29,11 @@ export const registerAllHandlers = (): void => {
   const boardService = createBoardService({ db, clock })
   const activityService = createItemActivityService({ db, clock })
   const bookService = createBookService({ db, clock })
+  const seriesService = createSeriesService({ db, clock })
 
   registerAppHandlers(clock)
   registerItemHandlers(itemService, activityService)
   registerBoardHandlers(boardService)
   registerBookHandlers(bookService)
+  registerSeriesHandlers(seriesService)
 }

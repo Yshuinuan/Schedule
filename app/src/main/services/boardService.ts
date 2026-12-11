@@ -28,7 +28,10 @@ import {
   listStatusFoldsForBoardDay,
 } from '../db/repositories/changeRepository'
 import { findItemById, listItemsOnBoard, listParentTitlesForBoardDay, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
+import { listRepeatLabelsForBoardDay } from '../db/repositories/seriesRepository'
 import type { Clock } from './clock'
+import { clampCardRect } from './cardGeometry'
+import { materializeRepeatTasksForDay } from './seriesMaterializer'
 
 /**
  * 白板领域服务：按日读模型（board.get）与取放/移动/收纳写命令。
@@ -43,38 +46,8 @@ import type { Clock } from './clock'
  * - remove 只删该日摆放，事项本身与其它日期布局保留；收纳后重新排到框末。
  */
 
-/** 卡片最小相对宽高（约板面 2%）；小于该值按该值处理，避免不可见/零尺寸卡。 */
-export const MIN_CARD_W = 0.02
-export const MIN_CARD_H = 0.02
-
-/** 相对坐标矩形。 */
-export interface CardRect {
-  readonly x: number
-  readonly y: number
-  readonly w: number
-  readonly h: number
-}
-
-function clamp(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min
-  return Math.min(Math.max(value, min), max)
-}
-
-function round6(value: number): number {
-  return Math.round(value * 1e6) / 1e6
-}
-
-/**
- * 坐标夹紧：`x,y ∈ [0,1]`、`w,h > 0`、卡边不出板（x+w ≤ 1、y+h ≤ 1）。
- * 先定位到 `[0, 1-w]`，再确保宽高不超过剩余板面；结果保留 6 位小数。
- */
-export function clampCardRect(rect: CardRect): CardRect {
-  const w = round6(clamp(rect.w, MIN_CARD_W, 1))
-  const h = round6(clamp(rect.h, MIN_CARD_H, 1))
-  const x = round6(clamp(rect.x, 0, Math.max(0, 1 - w)))
-  const y = round6(clamp(rect.y, 0, Math.max(0, 1 - h)))
-  return { x, y, w, h }
-}
+export { clampCardRect, MIN_CARD_H, MIN_CARD_W } from './cardGeometry'
+export type { CardRect } from './cardGeometry'
 
 /** 白板服务对外接口。 */
 export interface BoardService {
@@ -98,6 +71,8 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
     get(day) {
       return withImmediateTransaction(db, () => {
         ensureBoardRow(db, day, clock.now().toISOString())
+        // 重复任务物化：与「首访建板」同一事务；幂等（已生成/被跳过的不再生成）。
+        materializeRepeatTasksForDay(db, day, clock.now().toISOString())
         // 一次查出卡片与卡片对应事项；items 与 cards 同序，只含当日已上板事项。
         const cards = listCards(db, day)
         const items = listItemsOnBoard(db, day)
@@ -119,11 +94,14 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
         const parentTitleByChildId = new Map(
           listParentTitlesForBoardDay(db, day).map((row) => [row.itemId, row.title]),
         )
-        // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
-        // P1f 在 board.get 用所属 series 的规则标签填充后删除本行（p0g 兼容补丁）。
+        // repeatLabel：仅 repeat 有值，规则标签唯一来源是 shared/repeat.ts 的纯函数
+        // （批量一次查询 series，与本日卡片数无关，无 N+1）。
+        const repeatLabelByItemId = listRepeatLabelsForBoardDay(db, day)
         const itemsWithDayStatus: BoardItemDto[] = items.map((item) => {
           const parentTitle =
             item.kind === 'child' ? (parentTitleByChildId.get(item.id) ?? null) : null
+          const repeatLabel =
+            item.kind === 'repeat' ? (repeatLabelByItemId.get(item.id) ?? null) : null
           const fold = foldByItemId.get(item.id)
           if (fold !== undefined) {
             return {
@@ -131,7 +109,7 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
               statusOnDay: fold.toState,
               statusChangeDay: fold.effectiveDay,
               parentTitle,
-              repeatLabel: null,
+              repeatLabel,
             }
           }
           return {
@@ -139,7 +117,7 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
             statusOnDay: baselineByItemId.get(item.id) ?? item.status,
             statusChangeDay: null,
             parentTitle,
-            repeatLabel: null,
+            repeatLabel,
           }
         })
         return { day, cards, items: itemsWithDayStatus }

@@ -35,8 +35,8 @@ function captureAppError(call: () => unknown): AppError {
   throw new Error('期望抛出 AppErrorException，但调用成功')
 }
 
-describe('迁移结论：0001 已有本/子任务约束与索引，无需 0003', () => {
-  it('idx_item_parent_id_child_order 存在；child 必有父、非 child 必无父由 CHECK 锁死', () => {
+describe('迁移结论：本/子任务结构无需额外迁移（0001 已有索引与 CHECK）', () => {
+  it('idx_item_parent_id_child_order 存在；child 必有父、非 child 必无父由 CHECK 锁死；0003 只补了重复任务的 series_skip', () => {
     const indexes = (
       temp.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")
@@ -61,10 +61,10 @@ describe('迁移结论：0001 已有本/子任务约束与索引，无需 0003',
         )
         .run(TEST_DAY),
     ).toThrowError(/CHECK constraint failed/)
-    // 只有 0001/0002 两个迁移登记。
+    // 迁移登记为 1/2/3（0002=状态/执行记录，0003=重复任务的 series_skip；本/子任务结构都在 0001）。
     expect(
       temp.db.prepare('SELECT version FROM schema_migration ORDER BY version').all(),
-    ).toEqual([{ version: 1 }, { version: 2 }])
+    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
   })
 })
 

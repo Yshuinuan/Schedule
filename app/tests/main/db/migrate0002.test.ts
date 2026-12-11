@@ -65,7 +65,7 @@ describe('迁移 0002：task_change 与 work_log', () => {
     const workspace = createWorkspace('schedule-p1-migrate0002-')
     const handle = trackHandle(workspace)
     const migrations = loadBundledMigrations()
-    expect(migrations.map((migration) => migration.version)).toEqual([1, 2])
+    expect(migrations.map((migration) => migration.version)).toEqual([1, 2, 3])
     const [realOne] = migrations
 
     const brokenTwo: Migration = {
@@ -98,13 +98,13 @@ describe('迁移 0002：task_change 与 work_log', () => {
     expect(tableNames(handle)).not.toContain('work_log')
     expect(tableNames(handle)).not.toContain('broken_probe')
 
-    // 用真 0002 恢复：只补应用 v2，数据库可用。
+    // 用真 0002/0003 恢复：只补应用 v2/v3，数据库可用。
     const recovered = await runMigrations(handle.db, {
       migrations,
       backupDir: workspace.backupDir,
     })
-    expect(recovered.appliedVersions).toEqual([2])
-    expect(recovered.currentVersion).toBe(2)
+    expect(recovered.appliedVersions).toEqual([2, 3])
+    expect(recovered.currentVersion).toBe(3)
     expect(tableNames(handle)).toEqual(expect.arrayContaining(['task_change', 'work_log']))
 
     // 失败那次与恢复那次各生成一份迁移前备份。

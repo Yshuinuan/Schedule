@@ -21,17 +21,19 @@ interface ItemRow {
   readonly archived: number
   readonly tray_order: number
   readonly parent_id: string | null
+  readonly series_id: string | null
 }
 
 const ITEM_COLUMNS = `
   id, kind, title, body_md, version, origin_day, due_day, priority, estimate_min,
-  status, archived, tray_order, parent_id
+  status, archived, tray_order, parent_id, series_id
 `
 
 /** 与 board_card JOIN 时使用限定列名，避免 id 等同名列歧义。 */
 const ITEM_COLUMNS_QUALIFIED = `
   item.id, item.kind, item.title, item.body_md, item.version, item.origin_day, item.due_day,
-  item.priority, item.estimate_min, item.status, item.archived, item.tray_order, item.parent_id
+  item.priority, item.estimate_min, item.status, item.archived, item.tray_order, item.parent_id,
+  item.series_id
 `
 
 function mapItemRow(row: ItemRow): ItemDto {
@@ -50,6 +52,8 @@ function mapItemRow(row: ItemRow): ItemDto {
     archived: row.archived === 1,
     trayOrder: row.tray_order,
     parentId: row.parent_id,
+    // 仅 kind='repeat' 有值；其它事项为 null。
+    seriesId: row.series_id,
   }
 }
 
@@ -126,14 +130,14 @@ export function insertTask(db: SqliteDatabase, params: InsertTaskParams): void {
 }
 
 /**
- * 便签框读取：排除便签本与子任务（子任务只属于本内）、已归档项，以及所选日期
- * 已在板上的事项。排序：tray_order, id（新收纳项排末）。
+ * 便签框读取：排除便签本与子任务（子任务只属于本内）、重复实例（只出现在板上）、
+ * 已归档项，以及所选日期已在板上的事项。排序：tray_order, id（新收纳项排末）。
  */
 export function listTrayItems(db: SqliteDatabase, day: Day): ItemDto[] {
   const rows = db
     .prepare(
       `SELECT ${ITEM_COLUMNS} FROM item
-       WHERE kind NOT IN ('book', 'child')
+       WHERE kind NOT IN ('book', 'child', 'repeat')
          AND archived = 0
          AND NOT EXISTS (
            SELECT 1 FROM board_card
@@ -265,6 +269,40 @@ export function listItemsOnBoard(db: SqliteDatabase, day: Day): ItemDto[] {
     )
     .all(day) as ItemRow[]
   return rows.map(mapItemRow)
+}
+
+export interface InsertRepeatInstanceParams {
+  readonly id: string
+  readonly seriesId: string
+  readonly originDay: Day
+  readonly title: string
+  readonly bodyMd: string
+  readonly priority: number
+  readonly estimateMin: number | null
+}
+
+/**
+ * 物化一条重复任务实例（kind='repeat'，origin_day=该次日期）。
+ * status/archived/version/tray_order 走迁移默认值（repeat 实例只出现在板上、不进框）。
+ */
+export function insertRepeatInstance(
+  db: SqliteDatabase,
+  params: InsertRepeatInstanceParams,
+): void {
+  db.prepare(
+    `INSERT INTO item
+       (id, kind, title, body_md, origin_day, priority, estimate_min, series_id)
+     VALUES
+       (@id, 'repeat', @title, @bodyMd, @originDay, @priority, @estimateMin, @seriesId)`,
+  ).run({
+    id: params.id,
+    title: params.title,
+    bodyMd: params.bodyMd,
+    originDay: params.originDay,
+    priority: params.priority,
+    estimateMin: params.estimateMin,
+    seriesId: params.seriesId,
+  })
 }
 
 /** 收纳（从白板移除）后把事项重新排到框末；返回受影响行数。 */
