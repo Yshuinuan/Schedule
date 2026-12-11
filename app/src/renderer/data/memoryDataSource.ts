@@ -344,7 +344,13 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       for (const card of cards) {
         const item = db.items.find((candidate) => candidate.id === card.itemId)
         if (!item) continue
-        itemsById[item.id] = clone({ ...item, ...statusOnDay(item.id, day) })
+        // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
+        // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
+        itemsById[item.id] = clone({
+          ...item,
+          ...statusOnDay(item.id, day),
+          parentTitle: null,
+        })
       }
       return clone({ day, cards, itemsById })
     },

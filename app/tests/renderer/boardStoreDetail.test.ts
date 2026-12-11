@@ -32,7 +32,13 @@ async function initWithTask(overrides: Partial<ItemDto> = {}): Promise<{
     version: 1,
     ...overrides,
   })
-  const boardItem: BoardItemDto = { ...item, statusOnDay: 'pending', statusChangeDay: null }
+  const boardItem: BoardItemDto = {
+    ...item,
+    statusOnDay: 'pending',
+    statusChangeDay: null,
+    // parentTitle 占位：null = 不属于任何本，对 child 卡是错的；P2f 补真实本名后删除本行（p0f 兼容补丁）。
+    parentTitle: null,
+  }
   context.source.board = {
     day: TEST_DAY,
     cards: [makeCard({ id: 'card-1', itemId: item.id, version: 1 })],

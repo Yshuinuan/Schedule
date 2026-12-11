@@ -115,15 +115,23 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
             row.baselineState,
           ]),
         )
+        // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
+        // P1e 在 board.get 填真实本名后删除本行（p0f 兼容补丁）。
         const itemsWithDayStatus: BoardItemDto[] = items.map((item) => {
           const fold = foldByItemId.get(item.id)
           if (fold !== undefined) {
-            return { ...item, statusOnDay: fold.toState, statusChangeDay: fold.effectiveDay }
+            return {
+              ...item,
+              statusOnDay: fold.toState,
+              statusChangeDay: fold.effectiveDay,
+              parentTitle: null,
+            }
           }
           return {
             ...item,
             statusOnDay: baselineByItemId.get(item.id) ?? item.status,
             statusChangeDay: null,
+            parentTitle: null,
           }
         })
         return { day, cards, items: itemsWithDayStatus }

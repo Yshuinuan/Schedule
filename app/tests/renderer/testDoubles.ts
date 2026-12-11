@@ -3,11 +3,15 @@
  * 只在 tests/renderer 下使用，不属于运行期代码。
  */
 import type {
+  AddChildInput,
   AppApi,
   AppError,
   BoardCardDto,
   BoardItemDto,
   BoardSnapshotDto,
+  BookSummaryDto,
+  ConfirmBookDoneInput,
+  CreateBookInput,
   CreateTaskInput,
   Day,
   ItemDetailDto,
@@ -67,6 +71,9 @@ export function makeBoardItem(overrides: Partial<BoardItemDto> = {}): BoardItemD
     ...makeItem(),
     statusOnDay: 'pending',
     statusChangeDay: null,
+    // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
+    // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
+    parentTitle: null,
     ...overrides,
   }
 }
@@ -101,7 +108,14 @@ export function makeSnapshot(
     items: items.map((item) =>
       'statusOnDay' in item
         ? item
-        : { ...item, statusOnDay: item.status, statusChangeDay: null },
+        : {
+            ...item,
+            statusOnDay: item.status,
+            statusChangeDay: null,
+            // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
+            // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
+            parentTitle: null,
+          },
     ),
   }
 }
@@ -152,6 +166,27 @@ export function makeDetail(
   }
 }
 
+/** 便签本汇总替身：默认空本（计数全 0、预计合计 null、投入合计 0）。 */
+export function makeBookSummary(overrides: Partial<BookSummaryDto> = {}): BookSummaryDto {
+  return {
+    id: 'book-1',
+    title: '替身便签本',
+    bodyMd: '',
+    version: 1,
+    trayOrder: 1,
+    dueDay: null,
+    priority: 0,
+    archived: false,
+    childCount: 0,
+    doneCount: 0,
+    cancelledCount: 0,
+    remainingCount: 0,
+    estimateMinTotal: null,
+    actualMinTotal: 0,
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -172,13 +207,22 @@ export interface MockApiCalls {
   place: number
   move: number
   remove: number
+  bookCreate: number
+  bookAddChild: number
+  bookListTray: number
+  bookDetail: number
+  bookConfirmDone: number
 }
 
-/** `makeMockApi` 的最近调用状态；用它断言 `createTask` / `transition` / `record` 的入参形状。 */
+/** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
 export interface MockApiState {
   lastCreateTaskInput: CreateTaskInput | null
   lastTransitionInput: TransitionInput | null
   lastRecordInput: WorkLogInput | null
+  lastCreateBookInput: CreateBookInput | null
+  lastAddChildInput: AddChildInput | null
+  lastBookDetailId: string | null
+  lastConfirmBookDoneInput: ConfirmBookDoneInput | null
 }
 
 /**
@@ -199,11 +243,20 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     place: 0,
     move: 0,
     remove: 0,
+    bookCreate: 0,
+    bookAddChild: 0,
+    bookListTray: 0,
+    bookDetail: 0,
+    bookConfirmDone: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
     lastTransitionInput: null,
     lastRecordInput: null,
+    lastCreateBookInput: null,
+    lastAddChildInput: null,
+    lastBookDetailId: null,
+    lastConfirmBookDoneInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -311,6 +364,32 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       remove: async () => {
         calls.remove += 1
         return ok(undefined)
+      },
+    },
+    book: {
+      create: async (input) => {
+        calls.bookCreate += 1
+        state.lastCreateBookInput = input
+        return ok(makeBookSummary())
+      },
+      addChild: async (input) => {
+        calls.bookAddChild += 1
+        state.lastAddChildInput = input
+        return ok(makeItem({ kind: 'child', title: input.title, parentId: input.bookId }))
+      },
+      listTray: async () => {
+        calls.bookListTray += 1
+        return ok([makeBookSummary()])
+      },
+      detail: async (bookId) => {
+        calls.bookDetail += 1
+        state.lastBookDetailId = bookId
+        return ok({ book: makeBookSummary(), children: [] })
+      },
+      confirmDone: async (input) => {
+        calls.bookConfirmDone += 1
+        state.lastConfirmBookDoneInput = input
+        return ok(makeBookSummary({ archived: true }))
       },
     },
   }
@@ -487,5 +566,12 @@ export function makeBoardItemOnDay(
   statusOnDay: TaskStatus,
   statusChangeDay: Day | null = day,
 ): BoardItemDto {
-  return { ...item, statusOnDay, statusChangeDay }
+  return {
+    ...item,
+    statusOnDay,
+    statusChangeDay,
+    // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
+    // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
+    parentTitle: null,
+  }
 }

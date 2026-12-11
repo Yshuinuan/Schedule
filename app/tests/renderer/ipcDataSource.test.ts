@@ -20,10 +20,10 @@ describe('ipcDataSource.getBoard 映射：items[] → itemsById', () => {
 
     expect(view.day).toBe(TEST_DAY)
     expect(view.cards).toEqual([card])
-    // board.get 的 items 是 BoardItemDto；makeSnapshot 未显式传按日状态时默认取 item.status。
-    // 这里保持精确相等，确认映射没有丢失 statusOnDay/statusChangeDay 之外的字段。
+    // board.get 的 items 是 BoardItemDto；makeSnapshot 未显式传按日状态/parentTitle 时用占位默认值。
+    // 这里保持精确相等，确认映射没有丢失 statusOnDay/statusChangeDay/parentTitle 之外的字段。
     expect(view.itemsById).toEqual({
-      'item-9': { ...item, statusOnDay: 'pending', statusChangeDay: null },
+      'item-9': { ...item, statusOnDay: 'pending', statusChangeDay: null, parentTitle: null },
     })
   })
 

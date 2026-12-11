@@ -138,7 +138,14 @@ export const useBoardStore = defineStore('board', () => {
     if (boardItem) return boardItem
     const loaded = detail.value
     if (loaded !== null) {
-      return { ...loaded.item, statusOnDay: loaded.item.status, statusChangeDay: null }
+      // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
+      // P2f 用真实本名后删除本行（p0f 兼容补丁）。
+      return {
+        ...loaded.item,
+        statusOnDay: loaded.item.status,
+        statusChangeDay: null,
+        parentTitle: null,
+      }
     }
     return null
   })
@@ -176,7 +183,14 @@ export const useBoardStore = defineStore('board', () => {
       merged[item.id] =
         'statusOnDay' in item
           ? (item as BoardItemDto)
-          : { ...item, statusOnDay: item.status, statusChangeDay: null }
+          : {
+              ...item,
+              statusOnDay: item.status,
+              statusChangeDay: null,
+              // parentTitle 占位：null = 不属于任何本，对 child 卡是错的；
+              // P2f 用真实本名后删除本行（p0f 兼容补丁）。
+              parentTitle: null,
+            }
     }
     itemsById.value = merged
   }

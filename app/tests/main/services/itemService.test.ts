@@ -151,8 +151,13 @@ describe('item.createTask', () => {
     boards.place({ day: TEST_DAY, itemId: created.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
     const snapshot = boards.get(TEST_DAY)
     expect(snapshot.items).toHaveLength(1)
-    // board.get 返回 BoardItemDto：按日状态字段由 P1d 实现折叠后填充；此处按占位契约精确相等。
-    expect(snapshot.items[0]).toEqual({ ...created, statusOnDay: 'pending', statusChangeDay: null })
+    // board.get 返回 BoardItemDto：按日状态与 parentTitle 由 P1e 填真实值；此处按占位契约精确相等。
+    expect(snapshot.items[0]).toEqual({
+      ...created,
+      statusOnDay: 'pending',
+      statusChangeDay: null,
+      parentTitle: null,
+    })
     expect(snapshot.items[0].estimateMin).toBe(60)
   })
 
