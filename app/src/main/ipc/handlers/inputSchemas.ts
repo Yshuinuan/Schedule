@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { daySchema } from '../../../shared/validation'
+import { MAX_BOOK_CHILDREN } from '../../services/bookService'
 import {
   MAX_BODY_MD_LENGTH,
   MAX_ESTIMATE_MIN,
@@ -149,4 +150,57 @@ export const recordSchema = z.object({
   outcome: workLogTextSchema('成果').optional(),
   difficulty: workLogTextSchema('困难').optional(),
   nextStep: workLogTextSchema('下一步').optional(),
+})
+
+/** 标题 schema：trim 后 1–200（不改写原值，trim 在服务层完成）。 */
+function titleSchema(label: string) {
+  return z
+    .string()
+    .refine((value) => value.trim().length >= MIN_TITLE_LENGTH, {
+      message: `${label}不能为空`,
+    })
+    .refine((value) => value.trim().length <= MAX_TITLE_LENGTH, {
+      message: `${label}不能超过 ${MAX_TITLE_LENGTH} 个字符`,
+    })
+}
+
+/**
+ * `book.create` 入参。
+ * - title：trim 后 1–200；
+ * - children：快速列表，上限 50 项，逐项 trim 1–200；
+ * - dueDay/priority 规则与独立任务一致。
+ */
+export const createBookSchema = z.object({
+  title: titleSchema('便签本名称'),
+  bodyMd: z
+    .string()
+    .max(MAX_BODY_MD_LENGTH, `便签本说明不能超过 ${MAX_BODY_MD_LENGTH} 字符`)
+    .optional(),
+  dueDay: daySchema.nullable().optional(),
+  priority: z
+    .number()
+    .int()
+    .min(0, '优先级只能是 0（未设置）、1（低）、2（中）、3（高）')
+    .max(3, '优先级只能是 0（未设置）、1（低）、2（中）、3（高）')
+    .optional(),
+  children: z
+    .array(titleSchema('子任务名称'))
+    .max(MAX_BOOK_CHILDREN, `快速列表最多 ${MAX_BOOK_CHILDREN} 项`)
+    .optional(),
+})
+
+/** `book.addChild` 入参。 */
+export const addChildSchema = z.object({
+  bookId: idSchema,
+  title: titleSchema('子任务名称'),
+})
+
+/** `book.detail` 入参（bookId 直接传字符串）。 */
+export const bookIdSchema = idSchema
+
+/** `book.confirmDone` 入参：confirmedRemaining 必须与服务端重算值一致。 */
+export const confirmBookDoneSchema = z.object({
+  bookId: idSchema,
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+  confirmedRemaining: z.number().int().min(0, '确认的仍需执行数必须是非负整数'),
 })

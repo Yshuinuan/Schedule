@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  addChildSchema,
+  bookIdSchema,
+  confirmBookDoneSchema,
+  createBookSchema,
   createPlainNoteSchema,
   createTaskSchema,
   itemIdSchema,
@@ -210,5 +214,83 @@ describe('itemIdSchema', () => {
     expect(itemIdSchema.safeParse('task-1').success).toBe(true)
     expect(itemIdSchema.safeParse('').success).toBe(false)
     expect(itemIdSchema.safeParse(123).success).toBe(false)
+  })
+})
+
+describe('createBookSchema', () => {
+  it('接受最小入参与完整入参（快速列表可省略/为空数组）', () => {
+    expect(createBookSchema.safeParse({ title: '数学复习' }).success).toBe(true)
+    expect(
+      createBookSchema.safeParse({
+        title: '数学复习',
+        bodyMd: '说明',
+        dueDay: '2026-02-28',
+        priority: 2,
+        children: ['第一章', '第二章'],
+      }).success,
+    ).toBe(true)
+    expect(createBookSchema.safeParse({ title: '空本', children: [] }).success).toBe(true)
+  })
+
+  it('拒绝空/超长标题、空子任务项、超 50 项与非法日期/优先级', () => {
+    expect(createBookSchema.safeParse({ title: '' }).success).toBe(false)
+    expect(createBookSchema.safeParse({ title: '   ' }).success).toBe(false)
+    expect(createBookSchema.safeParse({ title: '任'.repeat(201) }).success).toBe(false)
+    expect(createBookSchema.safeParse({ title: '本', children: ['第一章', ''] }).success).toBe(false)
+    expect(
+      createBookSchema.safeParse({ title: '本', children: ['   '] }).success,
+    ).toBe(false)
+    expect(
+      createBookSchema.safeParse({
+        title: '本',
+        children: Array.from({ length: 51 }, (_, index) => `第${index + 1}项`),
+      }).success,
+    ).toBe(false)
+    expect(createBookSchema.safeParse({ title: '本', dueDay: '2026-02-30' }).success).toBe(false)
+    expect(createBookSchema.safeParse({ title: '本', priority: 4 }).success).toBe(false)
+  })
+})
+
+describe('addChildSchema / confirmBookDoneSchema / bookIdSchema', () => {
+  it('addChild 要求非空 bookId 与 trim 后非空标题', () => {
+    expect(addChildSchema.safeParse({ bookId: 'book-1', title: '子任务' }).success).toBe(true)
+    expect(addChildSchema.safeParse({ bookId: '', title: '子任务' }).success).toBe(false)
+    expect(addChildSchema.safeParse({ bookId: 'book-1', title: '   ' }).success).toBe(false)
+  })
+
+  it('confirmDone 要求正版本号与非负整数 confirmedRemaining', () => {
+    expect(
+      confirmBookDoneSchema.safeParse({
+        bookId: 'book-1',
+        expectedVersion: 1,
+        confirmedRemaining: 0,
+      }).success,
+    ).toBe(true)
+    expect(
+      confirmBookDoneSchema.safeParse({
+        bookId: 'book-1',
+        expectedVersion: 0,
+        confirmedRemaining: 0,
+      }).success,
+    ).toBe(false)
+    expect(
+      confirmBookDoneSchema.safeParse({
+        bookId: 'book-1',
+        expectedVersion: 1,
+        confirmedRemaining: -1,
+      }).success,
+    ).toBe(false)
+    expect(
+      confirmBookDoneSchema.safeParse({
+        bookId: 'book-1',
+        expectedVersion: 1,
+        confirmedRemaining: 1.5,
+      }).success,
+    ).toBe(false)
+  })
+
+  it('bookIdSchema 要求非空字符串', () => {
+    expect(bookIdSchema.safeParse('book-1').success).toBe(true)
+    expect(bookIdSchema.safeParse('').success).toBe(false)
   })
 })

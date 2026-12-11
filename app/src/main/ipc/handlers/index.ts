@@ -1,10 +1,12 @@
 import { getCurrentDatabase } from '../../db/connection'
 import { createBoardService } from '../../services/boardService'
+import { createBookService } from '../../services/bookService'
 import { createItemService } from '../../services/itemService'
 import { createSystemClock } from '../../services/clock'
 import { createItemActivityService } from '../../services/transitionService'
 import { registerAppHandlers } from './appHandlers'
 import { registerBoardHandlers } from './boardHandlers'
+import { registerBookHandlers } from './bookHandlers'
 import { registerItemHandlers } from './itemHandlers'
 
 /**
@@ -24,8 +26,10 @@ export const registerAllHandlers = (): void => {
   const itemService = createItemService({ db, clock })
   const boardService = createBoardService({ db, clock })
   const activityService = createItemActivityService({ db, clock })
+  const bookService = createBookService({ db, clock })
 
   registerAppHandlers(clock)
   registerItemHandlers(itemService, activityService)
   registerBoardHandlers(boardService)
+  registerBookHandlers(bookService)
 }

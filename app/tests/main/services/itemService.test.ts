@@ -81,11 +81,16 @@ describe('item.listTray', () => {
     ])
   })
 
-  it('排除便签本（整本不上板、不进框）', () => {
+  it('排除便签本与子任务（本整本不上板、子任务只属于本内）', () => {
     const note = items.createPlainNote({ bodyMd: '普通便签' })
     temp.db
       .prepare(
         "INSERT INTO item (id, kind, body_md, origin_day) VALUES ('book-1', 'book', '数学复习', ?)",
+      )
+      .run(TEST_DAY)
+    temp.db
+      .prepare(
+        "INSERT INTO item (id, kind, title, origin_day, parent_id, child_order) VALUES ('child-1', 'child', '第三章习题', ?, 'book-1', 0)",
       )
       .run(TEST_DAY)
 

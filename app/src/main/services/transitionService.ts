@@ -118,12 +118,14 @@ export function createItemActivityService({
         if (!isTaskStatus(input.target)) {
           throwAppError('INVALID_INPUT', '目标状态不合法', false)
         }
-        if (item.kind !== 'task') {
+        if (item.kind !== 'task' && item.kind !== 'child') {
           throwAppError(
             'INVALID_INPUT',
             item.kind === 'plain'
               ? '普通便签没有任务状态，不能完成或取消'
-              : '当前阶段只支持独立任务的状态变更',
+              : item.kind === 'book'
+                ? '便签本请用整本确认完成，不能单独切换状态'
+                : '当前阶段只支持独立任务与子任务的状态变更',
             false,
           )
         }
@@ -138,11 +140,18 @@ export function createItemActivityService({
         const reason = reasonText.length > 0 ? reasonText : null
 
         // 撤销（target='pending'）指回被撤销的那条事件（最近登记的一条）。
-        // 独立任务完成自动归档；撤销回 pending 时重新回到活动集。
+        // 独立任务完成自动归档、撤销回活动集；子任务留在本内，不参与归档
+        // （整本归档只走 book.confirmDone）。
         const lastChange = findLastChangeByItem(db, item.id)
         const reversesId = input.target === 'pending' ? (lastChange?.id ?? null) : null
         const archived =
-          input.target === 'done' ? true : input.target === 'pending' ? false : item.archived
+          item.kind === 'task'
+            ? input.target === 'done'
+              ? true
+              : input.target === 'pending'
+                ? false
+                : item.archived
+            : item.archived
 
         const updatedRows = updateItemState(db, {
           itemId: item.id,
@@ -183,6 +192,9 @@ export function createItemActivityService({
     record(input) {
       return withImmediateTransaction(db, () => {
         const item = requireItem(db, input.itemId)
+        if (item.kind === 'book') {
+          throwAppError('INVALID_INPUT', '便签本不直接记投入，请记在具体子任务上', false)
+        }
         const today = clock.today()
         assertEffectiveDay(input.workDay, today, '发生日')
 

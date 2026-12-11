@@ -126,14 +126,14 @@ export function insertTask(db: SqliteDatabase, params: InsertTaskParams): void {
 }
 
 /**
- * 便签框读取：排除便签本（整本不上板）、已归档项，以及所选日期已在板上的事项。
- * 排序：tray_order, id（新收纳项排末）。
+ * 便签框读取：排除便签本与子任务（子任务只属于本内）、已归档项，以及所选日期
+ * 已在板上的事项。排序：tray_order, id（新收纳项排末）。
  */
 export function listTrayItems(db: SqliteDatabase, day: Day): ItemDto[] {
   const rows = db
     .prepare(
       `SELECT ${ITEM_COLUMNS} FROM item
-       WHERE kind <> 'book'
+       WHERE kind NOT IN ('book', 'child')
          AND archived = 0
          AND NOT EXISTS (
            SELECT 1 FROM board_card
@@ -143,6 +143,111 @@ export function listTrayItems(db: SqliteDatabase, day: Day): ItemDto[] {
     )
     .all({ day }) as ItemRow[]
   return rows.map(mapItemRow)
+}
+
+export interface InsertBookParams {
+  readonly id: string
+  readonly title: string
+  readonly bodyMd: string
+  readonly originDay: Day
+  readonly dueDay: Day | null
+  readonly priority: number
+  readonly trayOrder: number
+}
+
+/** 插入一个便签本（kind=book；status/archived/version 走迁移默认值）。 */
+export function insertBook(db: SqliteDatabase, params: InsertBookParams): void {
+  db.prepare(
+    `INSERT INTO item (id, kind, title, body_md, origin_day, due_day, priority, tray_order)
+     VALUES (@id, 'book', @title, @bodyMd, @originDay, @dueDay, @priority, @trayOrder)`,
+  ).run({
+    id: params.id,
+    title: params.title,
+    bodyMd: params.bodyMd,
+    originDay: params.originDay,
+    dueDay: params.dueDay,
+    priority: params.priority,
+    trayOrder: params.trayOrder,
+  })
+}
+
+export interface InsertChildParams {
+  readonly id: string
+  readonly title: string
+  readonly parentId: string
+  readonly originDay: Day
+  readonly childOrder: number
+}
+
+/** 插入一个子任务（kind=child，必有 parent_id；父必须是 book 由服务层保证）。 */
+export function insertChild(db: SqliteDatabase, params: InsertChildParams): void {
+  db.prepare(
+    `INSERT INTO item (id, kind, title, origin_day, parent_id, child_order)
+     VALUES (@id, 'child', @title, @originDay, @parentId, @childOrder)`,
+  ).run({
+    id: params.id,
+    title: params.title,
+    originDay: params.originDay,
+    parentId: params.parentId,
+    childOrder: params.childOrder,
+  })
+}
+
+/** 本内下一个子任务排序值 = MAX(child_order) + 1（空本从 0 开始）。 */
+export function nextChildOrder(db: SqliteDatabase, bookId: string): number {
+  const row = db
+    .prepare(
+      'SELECT COALESCE(MAX(child_order), -1) + 1 AS next_order FROM item WHERE parent_id = ?',
+    )
+    .get(bookId) as { readonly next_order: number }
+  return row.next_order
+}
+
+/** 某本的子任务，按 child_order, id 升序（本内叠放与翻页依赖该顺序）。 */
+export function listChildItems(db: SqliteDatabase, bookId: string): ItemDto[] {
+  const rows = db
+    .prepare(
+      `SELECT ${ITEM_COLUMNS} FROM item
+       WHERE parent_id = ?
+       ORDER BY child_order ASC, id ASC`,
+    )
+    .all(bookId) as ItemRow[]
+  return rows.map(mapItemRow)
+}
+
+/** 便签框里的本：未归档的 book，按 tray_order, id 排序。 */
+export function listBookItemsInTray(db: SqliteDatabase): ItemDto[] {
+  const rows = db
+    .prepare(
+      `SELECT ${ITEM_COLUMNS} FROM item
+       WHERE kind = 'book' AND archived = 0
+       ORDER BY tray_order ASC, id ASC`,
+    )
+    .all() as ItemRow[]
+  return rows.map(mapItemRow)
+}
+
+/** 某日板上子任务对应的本名（批量一次查询，供 BoardItemDto.parentTitle 用）。 */
+export interface ParentTitleRow {
+  readonly itemId: string
+  readonly title: string
+}
+
+export function listParentTitlesForBoardDay(
+  db: SqliteDatabase,
+  day: Day,
+): ParentTitleRow[] {
+  const rows = db
+    .prepare(
+      `SELECT child.id AS item_id, parent.title AS title
+       FROM board_card bc
+       JOIN item child ON child.id = bc.item_id
+       JOIN item parent ON parent.id = child.parent_id
+       WHERE bc.board_day = @day
+         AND child.kind = 'child'`,
+    )
+    .all({ day }) as Array<{ readonly item_id: string; readonly title: string }>
+  return rows.map((row) => ({ itemId: row.item_id, title: row.title }))
 }
 
 /**

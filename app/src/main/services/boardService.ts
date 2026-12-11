@@ -27,7 +27,7 @@ import {
   listBaselineFromStateForBoardDay,
   listStatusFoldsForBoardDay,
 } from '../db/repositories/changeRepository'
-import { findItemById, listItemsOnBoard, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
+import { findItemById, listItemsOnBoard, listParentTitlesForBoardDay, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
 import type { Clock } from './clock'
 
 /**
@@ -115,23 +115,27 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
             row.baselineState,
           ]),
         )
-        // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
-        // P1e 在 board.get 填真实本名后删除本行（p0f 兼容补丁）。
+        // parentTitle：仅 child 有值，取所属便签本标题（批量一次查询，无 N+1）。
+        const parentTitleByChildId = new Map(
+          listParentTitlesForBoardDay(db, day).map((row) => [row.itemId, row.title]),
+        )
         const itemsWithDayStatus: BoardItemDto[] = items.map((item) => {
+          const parentTitle =
+            item.kind === 'child' ? (parentTitleByChildId.get(item.id) ?? null) : null
           const fold = foldByItemId.get(item.id)
           if (fold !== undefined) {
             return {
               ...item,
               statusOnDay: fold.toState,
               statusChangeDay: fold.effectiveDay,
-              parentTitle: null,
+              parentTitle,
             }
           }
           return {
             ...item,
             statusOnDay: baselineByItemId.get(item.id) ?? item.status,
             statusChangeDay: null,
-            parentTitle: null,
+            parentTitle,
           }
         })
         return { day, cards, items: itemsWithDayStatus }
@@ -218,8 +222,11 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
       withImmediateTransaction(db, () => {
         const changes = deleteCardByDayAndItem(db, input.day, input.itemId)
         if (changes > 0) {
-          // R20：收纳后重新排到便签框末。
-          updateTrayOrder(db, input.itemId, nextTrayOrder(db))
+          // R20：收纳后重新排到便签框末。子任务属于本、不进框，不做框内排序。
+          const item = findItemById(db, input.itemId)
+          if (item !== null && item.kind !== 'child') {
+            updateTrayOrder(db, input.itemId, nextTrayOrder(db))
+          }
         }
       })
     },
