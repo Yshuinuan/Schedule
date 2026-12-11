@@ -168,3 +168,29 @@ export function updateTrayOrder(db: SqliteDatabase, itemId: string, trayOrder: n
     .prepare('UPDATE item SET tray_order = ? WHERE id = ?')
     .run(trayOrder, itemId).changes
 }
+
+export interface UpdateItemStateParams {
+  readonly itemId: string
+  readonly status: TaskStatus
+  readonly archived: boolean
+  readonly expectedVersion: number
+}
+
+/**
+ * 状态变更落库：同事务更新 status / archived 并 `version+1`。
+ * `WHERE id=? AND version=?` 做乐观并发（服务层先读校验，这里兜底）。
+ */
+export function updateItemState(db: SqliteDatabase, params: UpdateItemStateParams): number {
+  return db
+    .prepare(
+      `UPDATE item
+       SET status = @status, archived = @archived, version = version + 1
+       WHERE id = @itemId AND version = @expectedVersion`,
+    )
+    .run({
+      itemId: params.itemId,
+      status: params.status,
+      archived: params.archived ? 1 : 0,
+      expectedVersion: params.expectedVersion,
+    }).changes
+}

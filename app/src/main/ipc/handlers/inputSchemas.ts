@@ -8,6 +8,11 @@ import {
   MIN_ESTIMATE_MIN,
   MIN_TITLE_LENGTH,
 } from '../../services/itemService'
+import {
+  MAX_CHANGE_REASON_LENGTH,
+  MAX_WORK_LOG_MINUTES,
+  MAX_WORK_LOG_TEXT_LENGTH,
+} from '../../services/transitionService'
 
 /**
  * IPC 入参 schema（Zod）。
@@ -90,4 +95,58 @@ export const moveCardSchema = z.object({
 export const removeCardSchema = z.object({
   day: daySchema,
   itemId: idSchema,
+})
+
+/** 事项 id 入参（`item.detail` 直接传字符串）。 */
+export const itemIdSchema = idSchema
+
+const taskStatusSchema = z.enum(['pending', 'in_progress', 'done', 'cancelled'])
+
+function workLogTextSchema(label: string) {
+  return z
+    .string()
+    .refine((value) => value.trim().length <= MAX_WORK_LOG_TEXT_LENGTH, {
+      message: `${label}不能超过 ${MAX_WORK_LOG_TEXT_LENGTH} 个字符`,
+    })
+}
+
+/**
+ * `item.transition` 入参。
+ * - target：四态之一（pending = 撤销完成/取消）；
+ * - effectiveDay：发生日，可补记历史；是否 ≤ 今天由服务层按注入时钟判断；
+ * - expectedVersion：乐观并发版本。
+ */
+export const transitionSchema = z.object({
+  itemId: idSchema,
+  target: taskStatusSchema,
+  effectiveDay: daySchema,
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+  reason: z
+    .string()
+    .refine((value) => value.trim().length <= MAX_CHANGE_REASON_LENGTH, {
+      message: `原因不能超过 ${MAX_CHANGE_REASON_LENGTH} 个字符`,
+    })
+    .optional(),
+})
+
+/**
+ * `item.record` 入参。
+ * - workDay：发生日，是否 ≤ 今天由服务层判断；
+ * - minutes：null = 未填、0 = 明确填了零分钟，0–1440 整数；
+ * - 文本字段 trim 后保存，服务层再校验「至少一项内容」。
+ */
+export const recordSchema = z.object({
+  itemId: idSchema,
+  workDay: daySchema,
+  minutes: z
+    .number()
+    .int()
+    .min(0, `实际投入分钟必须在 0–${MAX_WORK_LOG_MINUTES} 之间`)
+    .max(MAX_WORK_LOG_MINUTES, `实际投入分钟必须在 0–${MAX_WORK_LOG_MINUTES} 之间`)
+    .nullable()
+    .optional(),
+  activity: workLogTextSchema('实际内容').optional(),
+  outcome: workLogTextSchema('成果').optional(),
+  difficulty: workLogTextSchema('困难').optional(),
+  nextStep: workLogTextSchema('下一步').optional(),
 })

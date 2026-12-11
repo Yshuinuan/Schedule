@@ -2,6 +2,7 @@ import { getCurrentDatabase } from '../../db/connection'
 import { createBoardService } from '../../services/boardService'
 import { createItemService } from '../../services/itemService'
 import { createSystemClock } from '../../services/clock'
+import { createItemActivityService } from '../../services/transitionService'
 import { registerAppHandlers } from './appHandlers'
 import { registerBoardHandlers } from './boardHandlers'
 import { registerItemHandlers } from './itemHandlers'
@@ -22,8 +23,9 @@ export const registerAllHandlers = (): void => {
 
   const itemService = createItemService({ db, clock })
   const boardService = createBoardService({ db, clock })
+  const activityService = createItemActivityService({ db, clock })
 
   registerAppHandlers(clock)
-  registerItemHandlers(itemService)
+  registerItemHandlers(itemService, activityService)
   registerBoardHandlers(boardService)
 }

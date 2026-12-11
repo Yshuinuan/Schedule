@@ -21,6 +21,8 @@ import { createFixedClock, type FixedClock } from '../../../src/main/services/cl
 
 /** 固定「现在」：2026-12-10 10:00 本地时间（对应本地日 2026-12-10）。 */
 export const TEST_NOW = new Date(2026, 11, 10, 10, 0, 0)
+/** 昨天的本地日（历史补记 / 按日状态测试用）。 */
+export const TEST_DAY_PREV: Day = '2026-12-09'
 export const TEST_DAY: Day = '2026-12-10'
 export const TEST_DAY_NEXT: Day = '2026-12-11'
 

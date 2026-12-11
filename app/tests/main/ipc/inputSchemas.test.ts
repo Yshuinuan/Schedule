@@ -3,10 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   createPlainNoteSchema,
   createTaskSchema,
+  itemIdSchema,
   MAX_BODY_MD_LENGTH,
   moveCardSchema,
   placeCardSchema,
+  recordSchema,
   removeCardSchema,
+  transitionSchema,
 } from '../../../src/main/ipc/handlers/inputSchemas'
 
 /**
@@ -130,5 +133,82 @@ describe('createTaskSchema', () => {
     expect(createTaskSchema.safeParse({ title: 't', priority: 3 }).success).toBe(true)
     expect(createTaskSchema.safeParse({ title: 't', estimateMin: 1 }).success).toBe(true)
     expect(createTaskSchema.safeParse({ title: 't', estimateMin: 10_000 }).success).toBe(true)
+  })
+})
+
+describe('transitionSchema', () => {
+  it('接受合法状态变更入参（reason 可省略）', () => {
+    expect(
+      transitionSchema.safeParse({
+        itemId: 'task-1',
+        target: 'done',
+        effectiveDay: '2026-12-10',
+        expectedVersion: 1,
+      }).success,
+    ).toBe(true)
+    expect(
+      transitionSchema.safeParse({
+        itemId: 'task-1',
+        target: 'pending',
+        effectiveDay: '2026-12-09',
+        expectedVersion: 2,
+        reason: '撤销完成',
+      }).success,
+    ).toBe(true)
+  })
+
+  it('拒绝非法 target / 日期 / 版本号 / 缺失 itemId', () => {
+    const base = {
+      itemId: 'task-1',
+      target: 'done',
+      effectiveDay: '2026-12-10',
+      expectedVersion: 1,
+    }
+    expect(transitionSchema.safeParse({ ...base, target: 'unknown' }).success).toBe(false)
+    expect(transitionSchema.safeParse({ ...base, effectiveDay: '2026-02-30' }).success).toBe(false)
+    expect(transitionSchema.safeParse({ ...base, effectiveDay: '2026-2-3' }).success).toBe(false)
+    expect(transitionSchema.safeParse({ ...base, expectedVersion: 0 }).success).toBe(false)
+    expect(transitionSchema.safeParse({ ...base, expectedVersion: 1.5 }).success).toBe(false)
+    expect(transitionSchema.safeParse({ ...base, itemId: '' }).success).toBe(false)
+  })
+})
+
+describe('recordSchema', () => {
+  it('接受 minutes 的 null / 0 / 1440 与可选文本', () => {
+    for (const minutes of [null, 0, 1440, undefined]) {
+      expect(
+        recordSchema.safeParse({ itemId: 'task-1', workDay: '2026-12-10', minutes }).success,
+      ).toBe(true)
+    }
+    expect(
+      recordSchema.safeParse({
+        itemId: 'task-1',
+        workDay: '2026-12-10',
+        minutes: 60,
+        activity: '刷题',
+        outcome: '掌握',
+        difficulty: '步骤易错',
+        nextStep: '下一章',
+      }).success,
+    ).toBe(true)
+  })
+
+  it('拒绝越界/非整数 minutes、非法 workDay 与超长文本', () => {
+    const base = { itemId: 'task-1', workDay: '2026-12-10' }
+    for (const minutes of [-1, 1441, 1.5]) {
+      expect(recordSchema.safeParse({ ...base, minutes }).success).toBe(false)
+    }
+    expect(recordSchema.safeParse({ ...base, workDay: '2026-02-30' }).success).toBe(false)
+    expect(recordSchema.safeParse({ ...base, workDay: '2026-2-3' }).success).toBe(false)
+    expect(recordSchema.safeParse({ ...base, activity: 'x'.repeat(2001) }).success).toBe(false)
+    expect(recordSchema.safeParse({ ...base, nextStep: 'x'.repeat(2001) }).success).toBe(false)
+  })
+})
+
+describe('itemIdSchema', () => {
+  it('detail 的 itemId 入参要求非空字符串', () => {
+    expect(itemIdSchema.safeParse('task-1').success).toBe(true)
+    expect(itemIdSchema.safeParse('').success).toBe(false)
+    expect(itemIdSchema.safeParse(123).success).toBe(false)
   })
 })

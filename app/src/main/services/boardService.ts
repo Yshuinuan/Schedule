@@ -4,6 +4,7 @@ import type { Database as SqliteDatabase } from 'better-sqlite3'
 
 import type {
   BoardCardDto,
+  BoardItemDto,
   BoardSnapshotDto,
   Day,
   MoveCardInput,
@@ -22,6 +23,10 @@ import {
   nextZOrder,
   updateCardPosition,
 } from '../db/repositories/boardRepository'
+import {
+  listBaselineFromStateForBoardDay,
+  listStatusFoldsForBoardDay,
+} from '../db/repositories/changeRepository'
 import { findItemById, listItemsOnBoard, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
 import type { Clock } from './clock'
 
@@ -94,13 +99,34 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
       return withImmediateTransaction(db, () => {
         ensureBoardRow(db, day, clock.now().toISOString())
         // 一次查出卡片与卡片对应事项；items 与 cards 同序，只含当日已上板事项。
-        // 语义占位，仅用于编译过渡；历史日会画错，必须由 P1d 改为按 effective_day 折叠后删除本占位。
-        const items = listItemsOnBoard(db, day).map((item) => ({
-          ...item,
-          statusOnDay: item.status,
-          statusChangeDay: null,
-        }))
-        return { day, cards: listCards(db, day), items }
+        const cards = listCards(db, day)
+        const items = listItemsOnBoard(db, day)
+        // 按日生效状态：一次批量折叠 effective_day <= day 的 task_change（无 N+1）。
+        // - 有该日及以前的变更：取 (effective_day DESC, seq DESC) 最后一条的 to_state；
+        // - 变更全部晚于该日（例如任务今天才完成）：回退到最早一条事件的 from_state，
+        //   不能把「现在已完成」倒推画到更早的历史板上；
+        // - 从未变更：回退当前 item.status 且 statusChangeDay=null。
+        const foldByItemId = new Map(
+          listStatusFoldsForBoardDay(db, day).map((fold) => [fold.itemId, fold]),
+        )
+        const baselineByItemId = new Map(
+          listBaselineFromStateForBoardDay(db, day).map((row) => [
+            row.itemId,
+            row.baselineState,
+          ]),
+        )
+        const itemsWithDayStatus: BoardItemDto[] = items.map((item) => {
+          const fold = foldByItemId.get(item.id)
+          if (fold !== undefined) {
+            return { ...item, statusOnDay: fold.toState, statusChangeDay: fold.effectiveDay }
+          }
+          return {
+            ...item,
+            statusOnDay: baselineByItemId.get(item.id) ?? item.status,
+            statusChangeDay: null,
+          }
+        })
+        return { day, cards, items: itemsWithDayStatus }
       })
     },
 
