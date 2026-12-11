@@ -10,11 +10,21 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import type { BoardCardDto, CreateTaskInput, Day, ItemDto } from '../../shared/api'
+import type {
+  BoardCardDto,
+  BoardItemDto,
+  CreateTaskInput,
+  Day,
+  ItemDetailDto,
+  ItemDto,
+  TaskStatus,
+  WorkLogInput,
+} from '../../shared/api'
 import type { BoardDataSource } from '../data/BoardDataSource'
 import { isBoardDataError, type BoardDataError } from '../data/errors'
 import { canStep, stepDay } from '../lib/dateNav'
 import type { Point, RelativePosition, RelativeSize, PixelSize } from '../lib/geometry'
+import { actionsForStatus, statusHint, type TaskAction, type TaskActionTarget } from '../lib/taskStatus'
 import { filterTrayItems } from '../lib/tray'
 
 /** STALE_VERSION 的固定提示（任务书要求文案）。 */
@@ -101,8 +111,15 @@ export const useBoardStore = defineStore('board', () => {
   const ready = ref(false)
   const lastError = ref<string | null>(null)
   const dragState = ref<DragState | null>(null)
-  /** 卡片引用的便签正文：来自 getBoard 的视图数据、框列表与新建/放置结果。 */
-  const itemsById = ref<Record<string, ItemDto>>({})
+  /** 卡片引用的事项（含按日状态）：来自 getBoard 的视图数据、框列表与新建/放置结果。 */
+  const itemsById = ref<Record<string, BoardItemDto>>({})
+  /** 详情面板状态（任务详情 / 执行记录）。 */
+  const detailOpen = ref(false)
+  const detailItemId = ref<string>('')
+  const detail = ref<ItemDetailDto | null>(null)
+  const detailLoading = ref(false)
+  const detailSaving = ref(false)
+  const detailError = ref<string | null>(null)
 
   const trayList = computed(() => filterTrayItems(trayItems.value, cards.value))
   const showTray = computed(() => trayOpen.value && dragState.value?.kind !== 'tray')
@@ -114,15 +131,53 @@ export const useBoardStore = defineStore('board', () => {
     () => currentDay.value !== '' && today.value !== '' && canStep(currentDay.value, today.value, 1),
   )
 
-  /** 板上卡片的正文（普通便签无标题，正文即内容）；缺项时页面画「正文缺失」错误态。 */
-  function itemFor(itemId: string): ItemDto | null {
+  /** 详情面板展示的事项：优先当日板面事项（含该日状态），其次详情读模型。 */
+  const detailItem = computed<BoardItemDto | null>(() => {
+    if (detailItemId.value === '') return null
+    const boardItem = itemsById.value[detailItemId.value]
+    if (boardItem) return boardItem
+    const loaded = detail.value
+    if (loaded !== null) {
+      return { ...loaded.item, statusOnDay: loaded.item.status, statusChangeDay: null }
+    }
+    return null
+  })
+  const detailStatus = computed<TaskStatus>(() => detailItem.value?.statusOnDay ?? 'pending')
+  /**
+   * 面板可用操作：按当日状态给候选，并剔除「目标状态等于当前整体状态」的项
+   * （后端会以 INVALID_INPUT「状态未变化」拒绝，历史板补记时尤其容易撞上）。
+   */
+  const detailActions = computed<TaskAction[]>(() => {
+    const currentStatus = detailItem.value?.status
+    return actionsForStatus(detailStatus.value).filter((action) => action.target !== currentStatus)
+  })
+  const detailHint = computed(() => statusHint(detailStatus.value))
+  /** 记录投入的默认发生日：当前板日；未来板回退到今天（且日期控件的 max 也是今天）。 */
+  const detailDefaultDay = computed<Day>(() => {
+    if (currentDay.value === '') return today.value
+    if (today.value !== '' && currentDay.value > today.value) return today.value
+    return currentDay.value
+  })
+
+  /** 板上事项（含该日生效状态）；缺项时页面画「正文缺失」错误态。 */
+  function itemFor(itemId: string): BoardItemDto | null {
     return itemsById.value[itemId] ?? null
   }
 
+  /**
+   * 合并事项正文。框列表/新建返回的是普通 `ItemDto`，没有按日状态：
+   * 补上「按当前状态、变更日 null」的兜底（新事项/框内事项都是未上板状态，安全）。
+   * 板上快照（BoardItemDto）原样保留其按日状态。
+   */
   function rememberItems(items: ItemDto[]): void {
     if (items.length === 0) return
-    const merged: Record<string, ItemDto> = { ...itemsById.value }
-    for (const item of items) merged[item.id] = item
+    const merged: Record<string, BoardItemDto> = { ...itemsById.value }
+    for (const item of items) {
+      merged[item.id] =
+        'statusOnDay' in item
+          ? (item as BoardItemDto)
+          : { ...item, statusOnDay: item.status, statusChangeDay: null }
+    }
     itemsById.value = merged
   }
 
@@ -183,6 +238,7 @@ export const useBoardStore = defineStore('board', () => {
   /** 昨日/今日/明日的三角切换；边界上不变化。 */
   async function switchDay(delta: -1 | 1): Promise<void> {
     if (!dataSource || today.value === '' || currentDay.value === '') return
+    if (detailOpen.value) closeDetail()
     const next = stepDay(currentDay.value, today.value, delta)
     if (next === currentDay.value) return
     const previous = currentDay.value
@@ -332,6 +388,111 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
+  /** 打开任务详情：先占位打开并拉 `item.detail`；失败在面板内就地显示原因。 */
+  async function openDetail(itemId: string): Promise<void> {
+    if (!dataSource) return
+    detailOpen.value = true
+    detailItemId.value = itemId
+    detail.value = null
+    detailError.value = null
+    detailLoading.value = true
+    try {
+      const next = await dataSource.detail(itemId)
+      if (detailItemId.value === itemId) detail.value = next
+    } catch (error) {
+      if (detailItemId.value === itemId) detailError.value = mapDataError(error)
+    } finally {
+      if (detailItemId.value === itemId) detailLoading.value = false
+    }
+  }
+
+  function closeDetail(): void {
+    detailOpen.value = false
+    detailItemId.value = ''
+    detail.value = null
+    detailError.value = null
+    detailLoading.value = false
+    detailSaving.value = false
+  }
+
+  /** 重新拉当前面板事项的读模型（写入成功后刷新汇总/复盘/版本号）。 */
+  async function refreshDetail(): Promise<void> {
+    if (!dataSource || detailItemId.value === '') return
+    const itemId = detailItemId.value
+    try {
+      const next = await dataSource.detail(itemId)
+      if (detailItemId.value === itemId) {
+        detail.value = next
+        detailError.value = null
+      }
+    } catch (error) {
+      if (detailItemId.value === itemId) detailError.value = mapDataError(error)
+    }
+  }
+
+  /** 状态变更成功后按契约重新拉当日快照，不在本地猜状态。 */
+  async function refreshBoardSnapshot(): Promise<void> {
+    if (currentDay.value === '') return
+    await loadDay(currentDay.value)
+  }
+
+  /** 完成／取消／撤销（按发生日 = 当前板日）；成功后重新拉快照并刷新面板。 */
+  async function transitionTask(target: TaskActionTarget): Promise<boolean> {
+    if (!dataSource || detailItemId.value === '' || detailItem.value === null) return false
+    if (currentDay.value === '') return false
+    if (today.value !== '' && currentDay.value > today.value) {
+      detailError.value = '未来日期不能修改任务状态'
+      return false
+    }
+    const itemId = detailItemId.value
+    detailSaving.value = true
+    detailError.value = null
+    try {
+      await dataSource.transition({
+        itemId,
+        target,
+        effectiveDay: currentDay.value,
+        expectedVersion: detailItem.value.version,
+      })
+      await refreshBoardSnapshot()
+      await refreshDetail()
+      return true
+    } catch (error) {
+      const message = mapDataError(error)
+      detailError.value = message
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        try {
+          await refreshBoardSnapshot()
+          await refreshDetail()
+        } catch {
+          // 刷新失败时保留原始错误提示；卡片仍显示刷新前状态，不静默丢弃。
+        }
+        // refreshDetail 成功会清空错误位，这里恢复本次操作的可读原因。
+        detailError.value = message
+      }
+      return false
+    } finally {
+      detailSaving.value = false
+    }
+  }
+
+  /** 记录一次实际投入；成功后刷新详情（汇总与复盘列表），不改白板状态。 */
+  async function recordWork(input: WorkLogInput): Promise<boolean> {
+    if (!dataSource) return false
+    detailSaving.value = true
+    detailError.value = null
+    try {
+      await dataSource.record(input)
+      await refreshDetail()
+      return true
+    } catch (error) {
+      detailError.value = mapDataError(error)
+      return false
+    } finally {
+      detailSaving.value = false
+    }
+  }
+
   function beginDrag(state: DragState): void {
     dragState.value = state
   }
@@ -386,6 +547,17 @@ export const useBoardStore = defineStore('board', () => {
     isDragging,
     canGoPrevious,
     canGoNext,
+    detailOpen,
+    detailItemId,
+    detail,
+    detailLoading,
+    detailSaving,
+    detailError,
+    detailItem,
+    detailStatus,
+    detailActions,
+    detailHint,
+    detailDefaultDay,
     itemFor,
     init,
     switchDay,
@@ -394,6 +566,11 @@ export const useBoardStore = defineStore('board', () => {
     placeCard,
     moveCard,
     recycleCard,
+    openDetail,
+    closeDetail,
+    refreshDetail,
+    transitionTask,
+    recordWork,
     beginDrag,
     updateDrag,
     endDrag,

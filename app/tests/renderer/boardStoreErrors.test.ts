@@ -8,7 +8,7 @@ import {
   STALE_VERSION_MESSAGE,
   useBoardStore,
 } from '../../src/renderer/stores/board'
-import { FakeBoardSource, TEST_DAY, makeCard, makeItem } from './testDoubles'
+import { FakeBoardSource, TEST_DAY, makeBoardItem, makeCard, makeItem } from './testDoubles'
 
 function dataError(error: AppError): BoardDataError {
   return new BoardDataError(error)
@@ -32,7 +32,11 @@ async function initWithCard() {
     x: 0.2,
     y: 0.3,
   })
-  context.source.board = { day: TEST_DAY, cards: [card], itemsById: { [item.id]: item } }
+  context.source.board = {
+    day: TEST_DAY,
+    cards: [card],
+    itemsById: { [item.id]: makeBoardItem(item) },
+  }
   await context.store.init(context.source)
   return { ...context, item, card }
 }

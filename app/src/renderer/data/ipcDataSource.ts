@@ -11,15 +11,21 @@
 import type {
   AppApi,
   BoardCardDto,
+  BoardItemDto,
   BoardSnapshotDto,
   CreatePlainNoteInput,
   CreateTaskInput,
   Day,
+  ItemDetailDto,
   ItemDto,
   MoveCardInput,
   PlaceCardInput,
+  RecordResult,
   RemoveCardInput,
   Result,
+  TransitionInput,
+  TransitionResult,
+  WorkLogInput,
 } from '../../shared/api'
 import type { BoardDataSource } from './BoardDataSource'
 import { BoardDataError } from './errors'
@@ -49,7 +55,7 @@ export function toBoardViewData(
     console.warn(message)
   },
 ): BoardViewData {
-  const itemsById: Record<string, ItemDto> = {}
+  const itemsById: Record<string, BoardItemDto> = {}
   const seen = new Set<string>()
   for (const item of snapshot.items) {
     if (seen.has(item.id)) {
@@ -101,6 +107,18 @@ export function createIpcDataSource(
 
     async remove(input: RemoveCardInput): Promise<void> {
       await unwrapResult(await api.board.remove(input))
+    },
+
+    async transition(input: TransitionInput): Promise<TransitionResult> {
+      return unwrapResult(await api.item.transition(input))
+    },
+
+    async record(input: WorkLogInput): Promise<RecordResult> {
+      return unwrapResult(await api.item.record(input))
+    },
+
+    async detail(itemId: string): Promise<ItemDetailDto> {
+      return unwrapResult(await api.item.detail(itemId))
     },
   }
 }

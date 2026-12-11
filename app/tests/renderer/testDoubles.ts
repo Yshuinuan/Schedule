@@ -6,13 +6,20 @@ import type {
   AppApi,
   AppError,
   BoardCardDto,
+  BoardItemDto,
   BoardSnapshotDto,
   CreateTaskInput,
   Day,
+  ItemDetailDto,
   ItemDto,
   MoveCardInput,
+  RecordResult,
   Result,
+  TaskChangeDto,
+  TaskStatus,
   TransitionInput,
+  TransitionResult,
+  WorkLogDto,
   WorkLogInput,
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
@@ -54,6 +61,16 @@ export function makeItem(overrides: Partial<ItemDto> = {}): ItemDto {
   }
 }
 
+/** 按日状态字段默认取当前状态、变更日为 null；测试可显式覆盖成两天不同的状态。 */
+export function makeBoardItem(overrides: Partial<BoardItemDto> = {}): BoardItemDto {
+  return {
+    ...makeItem(),
+    statusOnDay: 'pending',
+    statusChangeDay: null,
+    ...overrides,
+  }
+}
+
 export function makeCard(overrides: Partial<BoardCardDto> = {}): BoardCardDto {
   return {
     id: 'card-1',
@@ -69,17 +86,78 @@ export function makeCard(overrides: Partial<BoardCardDto> = {}): BoardCardDto {
   }
 }
 
+/**
+ * 构造 `board.get` 快照：item 可以显式传 `BoardItemDto`（带该日状态），
+ * 也可以传普通 `ItemDto`（此时按日状态默认取当前状态、变更日为 null）。
+ */
 export function makeSnapshot(
   day: Day,
   cards: BoardCardDto[],
-  items: ItemDto[],
+  items: Array<ItemDto | BoardItemDto>,
 ): BoardSnapshotDto {
-  // P2e 改为传真实按日状态；这里先做编译过渡占位（statusOnDay 取当前状态、statusChangeDay 置 null）。
   return {
     day,
     cards,
-    items: items.map((item) => ({ ...item, statusOnDay: item.status, statusChangeDay: null })),
+    items: items.map((item) =>
+      'statusOnDay' in item
+        ? item
+        : { ...item, statusOnDay: item.status, statusChangeDay: null },
+    ),
   }
+}
+
+export function makeWorkLog(overrides: Partial<WorkLogDto> = {}): WorkLogDto {
+  return {
+    id: 'work-log-1',
+    itemId: 'item-1',
+    workDay: TEST_DAY,
+    minutes: 30,
+    activity: '',
+    outcome: '',
+    difficulty: '',
+    nextStep: '',
+    createdAt: '2026-12-10T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+export function makeChange(overrides: Partial<TaskChangeDto> = {}): TaskChangeDto {
+  return {
+    id: 'change-1',
+    itemId: 'item-1',
+    effectiveDay: TEST_DAY,
+    recordedAt: '2026-12-10T00:00:00.000Z',
+    seq: 1,
+    fromState: 'pending',
+    toState: 'done',
+    reason: null,
+    reversesId: null,
+    ...overrides,
+  }
+}
+
+export function makeDetail(
+  item: ItemDto = makeItem(),
+  workLogs: WorkLogDto[] = [],
+  changes: TaskChangeDto[] = [],
+): ItemDetailDto {
+  return {
+    item,
+    changes,
+    workLogs,
+    totals: {
+      actualMin: workLogs.reduce((sum, workLog) => sum + (workLog.minutes ?? 0), 0),
+      workLogCount: workLogs.length,
+    },
+  }
+}
+
+/** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
+export function toItemDto(item: BoardItemDto): ItemDto {
+  const copy: BoardItemDto = { ...item }
+  delete (copy as Partial<BoardItemDto>).statusOnDay
+  delete (copy as Partial<BoardItemDto>).statusChangeDay
+  return copy
 }
 
 export interface MockApiCalls {
@@ -96,14 +174,18 @@ export interface MockApiCalls {
   remove: number
 }
 
-/** `makeMockApi` 的最近调用状态；p2c/p2e 用它断言 `createTask` / `transition` / `record` 的入参形状。 */
+/** `makeMockApi` 的最近调用状态；用它断言 `createTask` / `transition` / `record` 的入参形状。 */
 export interface MockApiState {
   lastCreateTaskInput: CreateTaskInput | null
   lastTransitionInput: TransitionInput | null
   lastRecordInput: WorkLogInput | null
 }
 
-/** 默认全部成功的 AppApi 替身；测试可按需替换单个方法并检查调用次数。 */
+/**
+ * 默认全部成功的 AppApi 替身。
+ * transition / record 会更新内部状态（item.status、changes、workLogs、totals），
+ * 这样经 ipcDataSource 的测试也能观察到“操作后重新查询”的变化。
+ */
 export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockApiState } {
   const calls: MockApiCalls = {
     today: 0,
@@ -125,6 +207,18 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
   }
   const item = makeItem()
   const card = makeCard()
+  const changes: TaskChangeDto[] = []
+  const workLogs: WorkLogDto[] = []
+  let changeSeq = 0
+  let workLogSeq = 0
+
+  function totals(): { actualMin: number; workLogCount: number } {
+    return {
+      actualMin: workLogs.reduce((sum, workLog) => sum + (workLog.minutes ?? 0), 0),
+      workLogCount: workLogs.length,
+    }
+  }
+
   const api: AppApi = {
     app: {
       today: async () => {
@@ -158,46 +252,46 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       transition: async (input) => {
         calls.transition += 1
         state.lastTransitionInput = input
-        return ok({
-          item: makeItem({ status: input.target }),
-          change: {
-            id: 'change-1',
-            itemId: input.itemId,
-            effectiveDay: input.effectiveDay,
-            recordedAt: '2026-12-12T00:00:00.000Z',
-            seq: 1,
-            fromState: 'pending',
-            toState: input.target,
-            reason: input.reason ?? null,
-            reversesId: null,
-          },
+        changeSeq += 1
+        const change = makeChange({
+          id: `change-${changeSeq}`,
+          itemId: input.itemId,
+          effectiveDay: input.effectiveDay,
+          seq: changeSeq,
+          fromState: item.status,
+          toState: input.target,
+          reason: input.reason ?? null,
         })
+        item.status = input.target
+        item.version = input.expectedVersion + 1
+        item.archived = input.target === 'done' || input.target === 'cancelled'
+        changes.push(change)
+        return ok({ item: { ...item }, change })
       },
       record: async (input) => {
         calls.record += 1
         state.lastRecordInput = input
-        return ok({
-          workLog: {
-            id: 'work-log-1',
-            itemId: input.itemId,
-            workDay: input.workDay,
-            minutes: input.minutes ?? null,
-            activity: input.activity ?? '',
-            outcome: input.outcome ?? '',
-            difficulty: input.difficulty ?? '',
-            nextStep: input.nextStep ?? '',
-            createdAt: '2026-12-12T00:00:00.000Z',
-          },
-          totals: { actualMin: input.minutes ?? 0, workLogCount: 1 },
+        workLogSeq += 1
+        const workLog = makeWorkLog({
+          id: `work-log-${workLogSeq}`,
+          itemId: input.itemId,
+          workDay: input.workDay,
+          minutes: input.minutes ?? null,
+          activity: input.activity ?? '',
+          outcome: input.outcome ?? '',
+          difficulty: input.difficulty ?? '',
+          nextStep: input.nextStep ?? '',
         })
+        workLogs.push(workLog)
+        return ok({ workLog, totals: totals() })
       },
-      detail: async () => {
+      detail: async (itemId) => {
         calls.detail += 1
         return ok({
-          item,
-          changes: [],
-          workLogs: [],
-          totals: { actualMin: 0, workLogCount: 0 },
+          item: { ...item, id: itemId },
+          changes: changes.map((change) => ({ ...change })),
+          workLogs: workLogs.map((workLog) => ({ ...workLog })),
+          totals: totals(),
         })
       },
     },
@@ -223,11 +317,12 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
   return { api, calls, state }
 }
 
-/** 可注入行为/结果的 BoardDataSource 替身；store 错误分支测试用。 */
+/** 可注入行为/结果的 BoardDataSource 替身；store 与详情面板测试用。 */
 export class FakeBoardSource implements BoardDataSource {
   todayValue: Day = TEST_DAY
   board: BoardViewData = { day: TEST_DAY, cards: [], itemsById: {} }
   tray: ItemDto[] = []
+  detailResult: ItemDetailDto = makeDetail()
   readonly calls = {
     today: 0,
     createPlainNote: 0,
@@ -237,16 +332,24 @@ export class FakeBoardSource implements BoardDataSource {
     place: 0,
     move: 0,
     remove: 0,
+    transition: 0,
+    record: 0,
+    detail: 0,
   }
   todayImpl: (() => Promise<Day>) | null = null
   createImpl: (() => Promise<ItemDto>) | null = null
   createTaskImpl: ((input: CreateTaskInput) => Promise<ItemDto>) | null = null
-  /** 最近一次 createTask 的入参；p2c 用来断言 payload 形状。 */
-  lastCreateTaskInput: CreateTaskInput | null = null
   getBoardImpl: (() => Promise<BoardViewData>) | null = null
   moveImpl: ((input: MoveCardInput) => Promise<BoardCardDto>) | null = null
   placeImpl: ((itemId: string) => Promise<BoardCardDto>) | null = null
   removeImpl: (() => Promise<void>) | null = null
+  transitionImpl: ((input: TransitionInput) => Promise<TransitionResult>) | null = null
+  recordImpl: ((input: WorkLogInput) => Promise<RecordResult>) | null = null
+  detailImpl: ((itemId: string) => Promise<ItemDetailDto>) | null = null
+  /** 最近一次 createTask / transition / record 的入参；用来断言 payload 形状。 */
+  lastCreateTaskInput: CreateTaskInput | null = null
+  lastTransitionInput: TransitionInput | null = null
+  lastRecordInput: WorkLogInput | null = null
 
   async today(): Promise<Day> {
     this.calls.today += 1
@@ -301,4 +404,88 @@ export class FakeBoardSource implements BoardDataSource {
     this.calls.remove += 1
     if (this.removeImpl) return this.removeImpl()
   }
+
+  /** 默认：写入一条 change 并把板面事项切到目标状态，便于断言“操作后重新拉快照”。 */
+  async transition(input: TransitionInput): Promise<TransitionResult> {
+    this.calls.transition += 1
+    this.lastTransitionInput = input
+    if (this.transitionImpl) return this.transitionImpl(input)
+
+    const current = this.board.itemsById[input.itemId]
+    const nextVersion = input.expectedVersion + 1
+    const change = makeChange({
+      id: `change-${this.calls.transition}`,
+      itemId: input.itemId,
+      effectiveDay: input.effectiveDay,
+      seq: this.calls.transition,
+      fromState: current?.statusOnDay ?? 'pending',
+      toState: input.target,
+      reversesId: input.target === 'pending' ? 'change-previous' : null,
+    })
+    if (current) {
+      this.board.itemsById[input.itemId] = {
+        ...current,
+        status: input.target,
+        statusOnDay: input.target,
+        statusChangeDay: input.effectiveDay,
+        archived: input.target === 'done' || input.target === 'cancelled',
+        version: nextVersion,
+      }
+    }
+    const item = toItemDto(
+      this.board.itemsById[input.itemId] ??
+        makeBoardItem({ id: input.itemId, status: input.target, statusOnDay: input.target }),
+    )
+    this.detailResult = {
+      ...this.detailResult,
+      item,
+      changes: [...this.detailResult.changes, change],
+    }
+    return { item, change }
+  }
+
+  /** 默认：追加一条投入并更新详情结果（totals 现算）。 */
+  async record(input: WorkLogInput): Promise<RecordResult> {
+    this.calls.record += 1
+    this.lastRecordInput = input
+    if (this.recordImpl) return this.recordImpl(input)
+
+    const workLog = makeWorkLog({
+      id: `work-log-${this.calls.record}`,
+      itemId: input.itemId,
+      workDay: input.workDay,
+      minutes: input.minutes ?? null,
+      activity: input.activity ?? '',
+      outcome: input.outcome ?? '',
+      difficulty: input.difficulty ?? '',
+      nextStep: input.nextStep ?? '',
+      createdAt: `2026-12-12T00:00:0${this.calls.record}.000Z`,
+    })
+    const workLogs = [...this.detailResult.workLogs, workLog]
+    const totals = {
+      actualMin: workLogs.reduce((sum, log) => sum + (log.minutes ?? 0), 0),
+      workLogCount: workLogs.length,
+    }
+    this.detailResult = { ...this.detailResult, workLogs, totals }
+    return { workLog, totals }
+  }
+
+  async detail(itemId: string): Promise<ItemDetailDto> {
+    this.calls.detail += 1
+    if (this.detailImpl) return this.detailImpl(itemId)
+    return {
+      ...this.detailResult,
+      item: { ...this.detailResult.item, id: itemId },
+    }
+  }
+}
+
+/** 便于测试构造某日状态不同的板面事项。 */
+export function makeBoardItemOnDay(
+  item: ItemDto,
+  day: Day,
+  statusOnDay: TaskStatus,
+  statusChangeDay: Day | null = day,
+): BoardItemDto {
+  return { ...item, statusOnDay, statusChangeDay }
 }

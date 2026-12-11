@@ -8,16 +8,18 @@
 import { computed, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import type { BoardCardDto, ItemDto } from '../../shared/api'
+import type { BoardCardDto, ItemDto, WorkLogInput } from '../../shared/api'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import DateNavigator from '../components/DateNavigator.vue'
 import NoteTray from '../components/NoteTray.vue'
 import StickyNoteCard from '../components/StickyNoteCard.vue'
+import TaskDetailPanel from '../components/TaskDetailPanel.vue'
 import ToolDock from '../components/ToolDock.vue'
 import { useCardDrag } from '../composables/useCardDrag'
 import { boardDataSource } from '../data'
 import { formatBoardDate } from '../lib/dateFormat'
 import type { CreateNotePayload } from '../lib/taskNote'
+import type { TaskActionTarget } from '../lib/taskStatus'
 import { useBoardStore } from '../stores/board'
 
 const store = useBoardStore()
@@ -77,6 +79,18 @@ function onCardPointerDown(card: BoardCardDto, event: PointerEvent): void {
 
 function onTrayDragStart(item: ItemDto, event: PointerEvent): void {
   drag.startTrayDrag(item, event)
+}
+
+function onOpenDetail(itemId: string): void {
+  void store.openDetail(itemId)
+}
+
+async function onTransitionTask(target: TaskActionTarget): Promise<void> {
+  await store.transitionTask(target)
+}
+
+async function onRecordWork(input: WorkLogInput): Promise<void> {
+  await store.recordWork(input)
 }
 
 async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
@@ -139,7 +153,11 @@ function onNext(): void {
           :style="cardStyle(card)"
           @pointerdown="onCardPointerDown(card, $event)"
         >
-          <StickyNoteCard :item="store.itemFor(card.itemId)" mode="board" />
+          <StickyNoteCard
+            :item="store.itemFor(card.itemId)"
+            mode="board"
+            @open-detail="onOpenDetail(card.itemId)"
+          />
         </div>
 
         <NoteTray
@@ -147,6 +165,22 @@ function onNext(): void {
           :visible="showTray"
           @start-drag="onTrayDragStart"
           @close="store.closeTray()"
+        />
+
+        <TaskDetailPanel
+          v-if="store.detailOpen"
+          :loading="store.detailLoading"
+          :saving="store.detailSaving"
+          :error="store.detailError"
+          :item="store.detailItem"
+          :detail="store.detail"
+          :default-day="store.detailDefaultDay"
+          :today="store.today"
+          :actions="store.detailActions"
+          :hint="store.detailHint"
+          @close="store.closeDetail()"
+          @transition="onTransitionTask"
+          @record="onRecordWork"
         />
       </div>
 

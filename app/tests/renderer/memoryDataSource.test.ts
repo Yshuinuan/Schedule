@@ -259,3 +259,234 @@ describe('memoryDataSource：localStorage 持久化（刷新恢复）', () => {
     localStorage.removeItem(storageKey)
   })
 })
+
+describe('memoryDataSource：按日状态 / transition / record / detail', () => {
+  const TOMORROW: Day = '2026-12-11'
+
+  it('完成后按日状态：今天 done、昨天 pending；statusChangeDay 为发生日', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '跨日任务' })
+    await source.place({ day: TODAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await source.place({ day: YESTERDAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+
+    const result = await source.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    expect(result.change).toMatchObject({
+      fromState: 'pending',
+      toState: 'done',
+      effectiveDay: TODAY,
+    })
+    expect(result.item).toMatchObject({ status: 'done', archived: true, version: 2 })
+
+    const todayView = await source.getBoard(TODAY)
+    const yesterdayView = await source.getBoard(YESTERDAY)
+    expect(todayView.itemsById[task.id]).toMatchObject({
+      statusOnDay: 'done',
+      statusChangeDay: TODAY,
+    })
+    expect(yesterdayView.itemsById[task.id]).toMatchObject({
+      statusOnDay: 'pending',
+      statusChangeDay: null,
+    })
+    // 完成后归档，便签框里不再出现。
+    expect(await source.listTray(TODAY)).toHaveLength(0)
+  })
+
+  it('记录投入：汇总为分钟和、次数正确；0 与 null 可区分；detail 按发生日升序', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '记投入' })
+    await source.record({ itemId: task.id, workDay: YESTERDAY, minutes: 60, outcome: '昨天做的' })
+    await source.record({ itemId: task.id, workDay: TODAY, minutes: 45, outcome: '今天做的' })
+    const third = await source.record({
+      itemId: task.id,
+      workDay: TODAY,
+      minutes: null,
+      outcome: '只写复盘',
+    })
+    expect(third.totals).toEqual({ actualMin: 105, workLogCount: 3 })
+
+    const detail = await source.detail(task.id)
+    expect(detail.totals).toEqual({ actualMin: 105, workLogCount: 3 })
+    expect(detail.workLogs.map((workLog) => workLog.workDay)).toEqual([YESTERDAY, TODAY, TODAY])
+    expect(detail.workLogs[1]?.minutes).toBe(45)
+    expect(detail.workLogs[2]?.minutes).toBeNull()
+
+    const zero = await source.record({ itemId: task.id, workDay: TODAY, minutes: 0 })
+    expect(zero.workLog.minutes).toBe(0)
+    expect(zero.totals.actualMin).toBe(105)
+  })
+
+  it('撤销完成：回 pending、取消归档、投入保留；reversesId 指向前一条变更', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '撤销' })
+    await source.place({ day: TODAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await source.record({ itemId: task.id, workDay: TODAY, minutes: 60 })
+    const done = await source.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    const undone = await source.transition({
+      itemId: task.id,
+      target: 'pending',
+      effectiveDay: TODAY,
+      expectedVersion: done.item.version,
+    })
+    expect(undone.change.reversesId).toBe(done.change.id)
+    expect(undone.item).toMatchObject({ status: 'pending', archived: false })
+
+    const detail = await source.detail(task.id)
+    expect(detail.item.status).toBe('pending')
+    expect(detail.totals).toEqual({ actualMin: 60, workLogCount: 1 })
+    expect(detail.changes.map((change) => change.toState)).toEqual(['done', 'pending'])
+    const view = await source.getBoard(TODAY)
+    expect(view.itemsById[task.id]?.statusOnDay).toBe('pending')
+  })
+
+  it('取消任务 → 当日 cancelled；恢复后回 pending', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '取消' })
+    await source.place({ day: TODAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    const cancelled = await source.transition({
+      itemId: task.id,
+      target: 'cancelled',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    let view = await source.getBoard(TODAY)
+    expect(view.itemsById[task.id]?.statusOnDay).toBe('cancelled')
+    const restored = await source.transition({
+      itemId: task.id,
+      target: 'pending',
+      effectiveDay: TODAY,
+      expectedVersion: cancelled.item.version,
+    })
+    expect(restored.item.status).toBe('pending')
+    view = await source.getBoard(TODAY)
+    expect(view.itemsById[task.id]?.statusOnDay).toBe('pending')
+  })
+
+  it('校验：未来发生日 / 状态未变化 / 版本过期 / 普通便签 / 记录全空或分钟非法', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '校验' })
+    await expect(
+      source.transition({
+        itemId: task.id,
+        target: 'done',
+        effectiveDay: TOMORROW,
+        expectedVersion: 1,
+      }),
+    ).rejects.toThrow('未来')
+    await expect(
+      source.transition({
+        itemId: task.id,
+        target: 'pending',
+        effectiveDay: TODAY,
+        expectedVersion: 1,
+      }),
+    ).rejects.toThrow('状态未变化')
+    await expect(
+      source.transition({
+        itemId: task.id,
+        target: 'done',
+        effectiveDay: TODAY,
+        expectedVersion: 99,
+      }),
+    ).rejects.toThrow('已在别处更新')
+
+    const plain = await source.createPlainNote({ bodyMd: '普通' })
+    await expect(
+      source.transition({
+        itemId: plain.id,
+        target: 'done',
+        effectiveDay: TODAY,
+        expectedVersion: 1,
+      }),
+    ).rejects.toThrow('独立任务')
+
+    await expect(
+      source.record({ itemId: task.id, workDay: TODAY, minutes: null, outcome: '   ' }),
+    ).rejects.toThrow('至少填写')
+    await expect(source.record({ itemId: task.id, workDay: TODAY, minutes: -1 })).rejects.toThrow(
+      '分钟',
+    )
+    await expect(source.record({ itemId: task.id, workDay: TOMORROW, minutes: 10 })).rejects.toThrow(
+      '未来',
+    )
+  })
+
+  it('历史补记 done：昨天与今天都是 done，statusChangeDay 都是昨天（P1d 折叠语义）', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '补记' })
+    await source.place({ day: TODAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await source.place({ day: YESTERDAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await source.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: YESTERDAY,
+      expectedVersion: task.version,
+    })
+    const todayView = await source.getBoard(TODAY)
+    const yesterdayView = await source.getBoard(YESTERDAY)
+    expect(yesterdayView.itemsById[task.id]).toMatchObject({
+      statusOnDay: 'done',
+      statusChangeDay: YESTERDAY,
+    })
+    // 折叠 effective_day <= 当日：昨天补记完成后，今天同样是 done。
+    expect(todayView.itemsById[task.id]).toMatchObject({
+      statusOnDay: 'done',
+      statusChangeDay: YESTERDAY,
+    })
+  })
+
+  it('事件全部晚于某日时回退到最早一条的 from_state（今天完成不倒推历史）', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '不倒推' })
+    await source.place({ day: YESTERDAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await source.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    const yesterdayView = await source.getBoard(YESTERDAY)
+    expect(yesterdayView.itemsById[task.id]).toMatchObject({
+      statusOnDay: 'pending',
+      statusChangeDay: null,
+    })
+  })
+
+  it('取消不改 archived：取消后仍在便签框；恢复后回 pending', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '不归档取消' })
+    const cancelled = await source.transition({
+      itemId: task.id,
+      target: 'cancelled',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    expect(cancelled.item).toMatchObject({ status: 'cancelled', archived: false })
+    // 未归档 → 未上板时仍会出现在便签框（与 P1d 字面语义一致）。
+    expect((await source.listTray(TODAY)).map((item) => item.id)).toContain(task.id)
+
+    await source.place({ day: TODAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    const restored = await source.transition({
+      itemId: task.id,
+      target: 'pending',
+      effectiveDay: TODAY,
+      expectedVersion: cancelled.item.version,
+    })
+    expect(restored.item).toMatchObject({ status: 'pending', archived: false })
+    expect((await source.getBoard(TODAY)).itemsById[task.id]?.statusOnDay).toBe('pending')
+  })
+
+  it('detail 读模型失败：事项不存在时 reject', async () => {
+    const source = makeSource()
+    await expect(source.detail('missing-item')).rejects.toThrow('事项不存在')
+  })
+})

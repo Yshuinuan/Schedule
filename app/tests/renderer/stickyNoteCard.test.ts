@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 
 import StickyNoteCard from '../../src/renderer/components/StickyNoteCard.vue'
 import type { ItemDto } from '../../src/shared/api'
+import { makeBoardItemOnDay } from './testDoubles'
 
 const ITEM: ItemDto = {
   id: 'item-1',
@@ -95,18 +96,70 @@ describe('StickyNoteCard：独立任务纸面（视觉 4.3）', () => {
     expect(wrapper.find('[data-task-attrs]').text()).toContain('预计工作量 · 30 分钟')
   })
 
-  it('展开三角本轮不展开，点击就地提示后续版本提供', async () => {
+  it('三角按钮发出 openDetail（详情面板由页面接线）', async () => {
     const wrapper = mount(StickyNoteCard, { props: { item: TASK } })
-    expect(wrapper.find('[data-task-detail-hint]').exists()).toBe(false)
-    await wrapper.find('[data-task-expand]').trigger('click')
-    expect(wrapper.find('[data-task-detail-hint]').text()).toContain('详情将在后续版本提供')
-    await wrapper.find('[data-task-expand]').trigger('click')
-    expect(wrapper.find('[data-task-detail-hint]').exists()).toBe(false)
+    const expand = wrapper.find('[data-task-expand]')
+    expect(expand.exists()).toBe(true)
+    await expand.trigger('click')
+    const emitted = wrapper.emitted('openDetail')
+    expect(emitted).toHaveLength(1)
+    expect(emitted?.[0]?.[0]).toMatchObject({ id: 'task-1' })
   })
 
   it('任务正文为空时不显示“空白便签”占位', () => {
     const wrapper = mount(StickyNoteCard, { props: { item: { ...TASK, bodyMd: '   ' } } })
     expect(wrapper.text()).not.toContain('空白便签')
     expect(wrapper.find('[data-task-attrs]').exists()).toBe(true)
+  })
+})
+
+describe('StickyNoteCard：按日完成/取消状态', () => {
+  it('statusOnDay=done：划线 class + 勾，且标题与正文仍在', () => {
+    const wrapper = mount(StickyNoteCard, {
+      props: { item: makeBoardItemOnDay(TASK, '2026-12-10', 'done') },
+    })
+    const note = wrapper.find('.note')
+    expect(note.classes()).toContain('note--done')
+    expect(note.attributes('data-status')).toBe('done')
+    expect(wrapper.find('[data-task-check]').exists()).toBe(true)
+    expect(wrapper.find('[data-note-title]').text()).toBe('整理 Java 错题')
+    expect(wrapper.find('.note__body').exists()).toBe(true)
+  })
+
+  it('statusOnDay=cancelled：降透明 class + 「已取消」标签', () => {
+    const wrapper = mount(StickyNoteCard, {
+      props: { item: makeBoardItemOnDay(TASK, '2026-12-10', 'cancelled') },
+    })
+    const note = wrapper.find('.note')
+    expect(note.classes()).toContain('note--cancelled')
+    expect(note.classes()).not.toContain('note--done')
+    expect(note.attributes('data-status')).toBe('cancelled')
+    expect(wrapper.find('[data-status-label]').text()).toBe('已取消')
+    expect(wrapper.find('[data-task-check]').exists()).toBe(false)
+  })
+
+  it('statusOnDay=pending：无划线、无勾、无取消标签', () => {
+    const wrapper = mount(StickyNoteCard, {
+      props: { item: makeBoardItemOnDay(TASK, '2026-12-10', 'pending') },
+    })
+    const note = wrapper.find('.note')
+    expect(note.classes()).not.toContain('note--done')
+    expect(note.classes()).not.toContain('note--cancelled')
+    expect(note.attributes('data-status')).toBe('pending')
+    expect(wrapper.find('[data-task-check]').exists()).toBe(false)
+    expect(wrapper.find('[data-status-label]').exists()).toBe(false)
+  })
+
+  it('同一事项在两天的按日状态不同时，两天各自渲染正确', () => {
+    const yesterday = mount(StickyNoteCard, {
+      props: { item: makeBoardItemOnDay(TASK, '2026-12-09', 'pending') },
+    })
+    const today = mount(StickyNoteCard, {
+      props: { item: makeBoardItemOnDay(TASK, '2026-12-10', 'done') },
+    })
+    expect(yesterday.find('.note').attributes('data-status')).toBe('pending')
+    expect(yesterday.find('.note').classes()).not.toContain('note--done')
+    expect(today.find('.note').attributes('data-status')).toBe('done')
+    expect(today.find('.note').classes()).toContain('note--done')
   })
 })

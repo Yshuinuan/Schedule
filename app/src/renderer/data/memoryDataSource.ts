@@ -1,20 +1,32 @@
 /**
- * `BoardDataSource` 的内存实现（波 2 用，波 3 换成 IPC 实现）。
+ * `BoardDataSource` 的内存实现（波 2 引入；P2e 起补上按日状态 / 状态变更 / 执行记录，
+ * 供单测与无 IPC 的浏览器预览）。真实运行时由 `ipcDataSource` 走 SQLite。
  *
- * - 数据在 `Map` 式结构（items + cards 两个数组）里维护，并整体写入 localStorage，
- *   刷新页面不丢；本文件不触碰 IPC / `window.api`。
- * - 方法返回已解包的 DTO 克隆，失败时 reject：错误展示由 store 统一处理。
- * - 便签框规则：该日板上已有卡片的事项不出现；新收纳项 `trayOrder` 取最大 +1 排末位。
+ * - 数据在内存结构里维护并整体写入 localStorage，刷新页面不丢；本文件不触碰 IPC；
+ * - 方法返回已解包的 DTO 克隆，失败时 reject：错误展示由 store 统一处理；
+ * - 便签框规则：该日板上已有卡片、或已归档的事项不出现；新收纳项排框末位；
+ * - 状态语义与 P1d 契约一致：`statusOnDay` 由 `effectiveDay <= 板日` 的 change 折叠而来，
+ *   `statusChangeDay` 是决定该状态的那条 change 的发生日；从未变更过为 null。
  */
 import type {
   BoardCardDto,
+  BoardItemDto,
   CreatePlainNoteInput,
   CreateTaskInput,
   Day,
+  ItemDetailDto,
   ItemDto,
   MoveCardInput,
   PlaceCardInput,
+  RecordResult,
   RemoveCardInput,
+  TaskChangeDto,
+  TaskStatus,
+  TransitionInput,
+  TransitionResult,
+  WorkLogDto,
+  WorkLogInput,
+  WorkTotalsDto,
 } from '../../shared/api'
 import { isValidDay, todayOf } from '../../shared/date'
 import { firstNonEmptyLine, stripInlineMarkdown } from '../lib/noteText'
@@ -27,8 +39,12 @@ interface MemoryDb {
   version: 1
   seq: number
   traySeq: number
+  changeSeq: number
+  workLogSeq: number
   items: ItemDto[]
   cards: BoardCardDto[]
+  changes: TaskChangeDto[]
+  workLogs: WorkLogDto[]
 }
 
 export interface MemoryDataSourceOptions {
@@ -38,10 +54,22 @@ export interface MemoryDataSourceOptions {
   storage?: Storage | null
   /** 覆盖「今天」的来源（单测固定日期用）。 */
   today?: () => Day
+  /** 覆盖「现在」的来源（单测固定 recordedAt 用）。 */
+  now?: () => Date
 }
 
 function emptyDb(): MemoryDb {
-  return { version: 1, seq: 0, traySeq: 0, items: [], cards: [] }
+  return {
+    version: 1,
+    seq: 0,
+    traySeq: 0,
+    changeSeq: 0,
+    workLogSeq: 0,
+    items: [],
+    cards: [],
+    changes: [],
+    workLogs: [],
+  }
 }
 
 function clone<T>(value: T): T {
@@ -56,7 +84,7 @@ function resolveStorage(): Storage | null {
   }
 }
 
-function isMemoryDb(value: unknown): value is MemoryDb {
+function isMemoryDb(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
   return (
@@ -66,6 +94,27 @@ function isMemoryDb(value: unknown): value is MemoryDb {
     Array.isArray(record.items) &&
     Array.isArray(record.cards)
   )
+}
+
+/** 兼容 P2c 之前写入的库：缺 change/workLog 字段时补空表与计数器。 */
+function normalizeDb(parsed: Record<string, unknown>): MemoryDb {
+  return {
+    version: 1,
+    seq: typeof parsed.seq === 'number' ? parsed.seq : 0,
+    traySeq: typeof parsed.traySeq === 'number' ? parsed.traySeq : 0,
+    changeSeq: typeof parsed.changeSeq === 'number' ? parsed.changeSeq : 0,
+    workLogSeq: typeof parsed.workLogSeq === 'number' ? parsed.workLogSeq : 0,
+    items: (parsed.items as ItemDto[]) ?? [],
+    cards: (parsed.cards as BoardCardDto[]) ?? [],
+    changes: Array.isArray(parsed.changes) ? (parsed.changes as TaskChangeDto[]) : [],
+    workLogs: Array.isArray(parsed.workLogs) ? (parsed.workLogs as WorkLogDto[]) : [],
+  }
+}
+
+const TASK_STATUSES: readonly TaskStatus[] = ['pending', 'in_progress', 'done', 'cancelled']
+
+function isTaskStatus(value: unknown): value is TaskStatus {
+  return typeof value === 'string' && (TASK_STATUSES as readonly string[]).includes(value)
 }
 
 function assertDay(day: Day): Day {
@@ -100,6 +149,10 @@ function titleFromBody(bodyMd: string): string {
   return stripInlineMarkdown(firstNonEmptyLine(bodyMd)).slice(0, 40)
 }
 
+function trimText(value: string | undefined): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 /** 独立任务入参校验（与 P1b 契约一致；UI 已先校验，这里再兜一层）。 */
 function normalizeCreateTaskInput(input: CreateTaskInput): {
   title: string
@@ -132,13 +185,14 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
   const storage = options.storage === undefined ? resolveStorage() : options.storage
   const storageKey = options.storageKey ?? MEMORY_STORAGE_KEY
   const readToday = options.today ?? (() => todayOf(new Date()))
+  const readNow = options.now ?? (() => new Date())
 
   let db: MemoryDb = emptyDb()
   if (storage) {
     try {
       const raw = storage.getItem(storageKey)
       const parsed: unknown = raw ? JSON.parse(raw) : null
-      if (isMemoryDb(parsed)) db = parsed
+      if (isMemoryDb(parsed)) db = normalizeDb(parsed as Record<string, unknown>)
     } catch {
       db = emptyDb()
     }
@@ -179,6 +233,45 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       if (a.trayOrder !== b.trayOrder) return a.trayOrder - b.trayOrder
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     })
+  }
+
+  function sortChanges(changes: TaskChangeDto[]): TaskChangeDto[] {
+    return [...changes].sort((a, b) => {
+      if (a.effectiveDay !== b.effectiveDay) return a.effectiveDay < b.effectiveDay ? -1 : 1
+      return a.seq - b.seq
+    })
+  }
+
+  function sortWorkLogs(workLogs: WorkLogDto[]): WorkLogDto[] {
+    return [...workLogs].sort((a, b) => {
+      if (a.workDay !== b.workDay) return a.workDay < b.workDay ? -1 : 1
+      return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0
+    })
+  }
+
+  /** 该日生效状态：折叠 `effectiveDay <= day` 的最后一条 change。
+   *  若该事项有变更但全部晚于该日，回退到最早一条变更的 `from_state`（P1d 语义）；
+   *  从未变更过按待处理。 */
+  function statusOnDay(itemId: string, day: Day): {
+    statusOnDay: TaskStatus
+    statusChangeDay: Day | null
+  } {
+    const allChanges = sortChanges(db.changes.filter((change) => change.itemId === itemId))
+    const applicable = allChanges.filter((change) => change.effectiveDay <= day)
+    const last = applicable[applicable.length - 1]
+    if (last) return { statusOnDay: last.toState, statusChangeDay: last.effectiveDay }
+    if (allChanges.length > 0) {
+      return { statusOnDay: allChanges[0].fromState, statusChangeDay: null }
+    }
+    return { statusOnDay: 'pending', statusChangeDay: null }
+  }
+
+  function totalsFor(itemId: string): WorkTotalsDto {
+    const workLogs = db.workLogs.filter((workLog) => workLog.itemId === itemId)
+    return {
+      actualMin: workLogs.reduce((sum, workLog) => sum + (workLog.minutes ?? 0), 0),
+      workLogCount: workLogs.length,
+    }
   }
 
   return {
@@ -247,10 +340,11 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     async getBoard(day: Day): Promise<BoardViewData> {
       assertDay(day)
       const cards = sortCards(db.cards.filter((card) => card.boardDay === day))
-      const itemsById: Record<string, ItemDto> = {}
+      const itemsById: Record<string, BoardItemDto> = {}
       for (const card of cards) {
         const item = db.items.find((candidate) => candidate.id === card.itemId)
-        if (item) itemsById[item.id] = clone(item)
+        if (!item) continue
+        itemsById[item.id] = clone({ ...item, ...statusOnDay(item.id, day) })
       }
       return clone({ day, cards, itemsById })
     },
@@ -316,6 +410,92 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       const item = db.items.find((candidate) => candidate.id === input.itemId)
       if (item) item.trayOrder = nextTrayOrder()
       persist()
+    },
+
+    async transition(input: TransitionInput): Promise<TransitionResult> {
+      const item = db.items.find((candidate) => candidate.id === input.itemId)
+      if (!item) throw new Error('事项不存在，可能已被删除')
+      if (item.kind !== 'task') throw new Error('只有独立任务可以标记完成或取消')
+      const effectiveDay = assertDay(input.effectiveDay)
+      if (effectiveDay > readToday()) throw new Error('不能对未来日期标记完成或取消')
+      if (!isTaskStatus(input.target)) throw new Error('目标状态不合法')
+      if (item.version !== input.expectedVersion) {
+        throw new Error('事项已在别处更新，请刷新后重试')
+      }
+      if (item.status === input.target) throw new Error('状态未变化，无需重复操作')
+
+      const itemChanges = sortChanges(db.changes.filter((change) => change.itemId === item.id))
+      const previous = itemChanges[itemChanges.length - 1]
+      db.changeSeq += 1
+      const change: TaskChangeDto = {
+        id: `change-${db.changeSeq}`,
+        itemId: item.id,
+        effectiveDay,
+        recordedAt: readNow().toISOString(),
+        seq: db.changeSeq,
+        fromState: item.status,
+        toState: input.target,
+        reason: trimText(input.reason) || null,
+        reversesId: input.target === 'pending' && previous ? previous.id : null,
+      }
+      db.changes.push(change)
+      item.status = input.target
+      // 与 P1d 对齐：只有 done 会归档；cancelled 不改 archived（仍会出现在便签框）。
+      if (input.target === 'done') item.archived = true
+      else if (input.target === 'pending') item.archived = false
+      item.version += 1
+      persist()
+      return clone({ item, change })
+    },
+
+    async record(input: WorkLogInput): Promise<RecordResult> {
+      const item = db.items.find((candidate) => candidate.id === input.itemId)
+      if (!item) throw new Error('事项不存在，可能已被删除')
+      const workDay = assertDay(input.workDay)
+      if (workDay > readToday()) throw new Error('不能记录未来日期的投入')
+      const minutes = input.minutes ?? null
+      if (
+        minutes !== null &&
+        (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440)
+      ) {
+        throw new Error('分钟需为 0–1440 的整数')
+      }
+      const activity = trimText(input.activity)
+      const outcome = trimText(input.outcome)
+      const difficulty = trimText(input.difficulty)
+      const nextStep = trimText(input.nextStep)
+      if ([activity, outcome, difficulty, nextStep].some((text) => text.length > 2000)) {
+        throw new Error('文字内容最多 2000 字')
+      }
+      if (minutes === null && activity === '' && outcome === '' && difficulty === '' && nextStep === '') {
+        throw new Error('至少填写分钟或一项复盘内容')
+      }
+      db.workLogSeq += 1
+      const workLog: WorkLogDto = {
+        id: `work-log-${db.workLogSeq}`,
+        itemId: item.id,
+        workDay,
+        minutes,
+        activity,
+        outcome,
+        difficulty,
+        nextStep,
+        createdAt: readNow().toISOString(),
+      }
+      db.workLogs.push(workLog)
+      persist()
+      return clone({ workLog, totals: totalsFor(item.id) })
+    },
+
+    async detail(itemId: string): Promise<ItemDetailDto> {
+      const item = db.items.find((candidate) => candidate.id === itemId)
+      if (!item) throw new Error('事项不存在，可能已被删除')
+      return clone({
+        item,
+        changes: sortChanges(db.changes.filter((change) => change.itemId === itemId)),
+        workLogs: sortWorkLogs(db.workLogs.filter((workLog) => workLog.itemId === itemId)),
+        totals: totalsFor(itemId),
+      })
     },
   }
 }

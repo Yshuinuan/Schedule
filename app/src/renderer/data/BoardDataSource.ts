@@ -14,10 +14,15 @@ import type {
   CreatePlainNoteInput,
   CreateTaskInput,
   Day,
+  ItemDetailDto,
   ItemDto,
   MoveCardInput,
   PlaceCardInput,
+  RecordResult,
   RemoveCardInput,
+  TransitionInput,
+  TransitionResult,
+  WorkLogInput,
 } from '../../shared/api'
 import type { BoardViewData } from './types'
 
@@ -30,7 +35,7 @@ export interface BoardDataSource {
   createTask(input: CreateTaskInput): Promise<ItemDto>
   /** 该日便签框内容：不在该日板上、未归档，按 trayOrder 排序。 */
   listTray(day: Day): Promise<ItemDto[]>
-  /** 该日白板视图数据：卡片（zOrder, id 排序）+ 卡片引用的正文。 */
+  /** 该日白板视图数据：卡片（zOrder, id 排序）+ 事项（含按日状态）。 */
   getBoard(day: Day): Promise<BoardViewData>
   /** 放置便签；同一日同一事项重复放置返回原卡。 */
   place(input: PlaceCardInput): Promise<BoardCardDto>
@@ -38,4 +43,10 @@ export interface BoardDataSource {
   move(input: MoveCardInput): Promise<BoardCardDto>
   /** 从该日板面收纳便签（事项本身保留，回到框末位）。 */
   remove(input: RemoveCardInput): Promise<void>
+  /** 按发生日完成／取消／撤销任务；版本不符时 reject。 */
+  transition(input: TransitionInput): Promise<TransitionResult>
+  /** 记录一次实际投入与复盘内容，返回新记录与最新汇总。 */
+  record(input: WorkLogInput): Promise<RecordResult>
+  /** 事项详情读模型：状态变更、复盘列表与实际投入汇总。 */
+  detail(itemId: string): Promise<ItemDetailDto>
 }

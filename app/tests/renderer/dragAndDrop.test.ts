@@ -55,6 +55,9 @@ function countingSource(source: BoardDataSource): { counts: CallCounts; source: 
       counts.remove += 1
       return source.remove(input)
     },
+    transition: (input) => source.transition(input),
+    record: (input) => source.record(input),
+    detail: (itemId) => source.detail(itemId),
   }
   return { counts, source: wrapped }
 }

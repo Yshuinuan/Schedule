@@ -1,16 +1,18 @@
 <script setup lang="ts">
 /**
  * 便签纸面：
- * - 普通便签：浅黄纸色，正文渲染 Markdown 子集（沿用 P2）。
- * - 独立任务：浅蓝纸色（视觉 4.3），任务名 + 正文 + 两行属性（截止/预计、优先级/关联资源）；
- *   纸面保留展开三角，但本轮不展开，点击就地提示「详情将在后续版本提供」。
- * `mode` 只影响纸张状态：board（板上）、tray（框内条目标题+摘要）、ghost（拖拽手指影子）。
+ * - 普通便签：浅黄纸色，正文渲染 Markdown 子集；无完成态与详情入口。
+ * - 独立任务：浅蓝纸色（视觉 4.3），任务名 + 正文 + 两行属性；按 `statusOnDay` 呈现
+ *   当日状态：done → 标题/正文划线 + 右上勾；cancelled → 整纸降透明 + 「已取消」标签。
+ *   右上三角点开详情面板（由页面接线），不再使用 P2c 的占位提示。
+ * `mode` 只影响纸张状态：board（板上）、tray（框内标题+摘要）、ghost（拖拽影子）。
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 
-import type { ItemDto } from '../../shared/api'
+import type { BoardItemDto, ItemDto, TaskStatus } from '../../shared/api'
 import { renderMarkdown } from '../lib/markdown'
 import { noteSummary } from '../lib/noteText'
+import { isCancelledStatus, isDoneStatus } from '../lib/taskStatus'
 import { taskAttributes } from '../lib/taskNote'
 
 interface Props {
@@ -23,24 +25,39 @@ const props = withDefaults(defineProps<Props>(), {
   mode: 'board',
 })
 
+const emit = defineEmits<{
+  openDetail: [item: ItemDto]
+}>()
+
 const isTask = computed(() => props.item?.kind === 'task')
+/** 板上事项带 `statusOnDay`；框内/新建返回的普通 DTO 回退到当前状态。 */
+const statusOnDay = computed<TaskStatus>(() => {
+  const item = props.item as (ItemDto & Partial<BoardItemDto>) | null
+  return item?.statusOnDay ?? item?.status ?? 'pending'
+})
+const isDone = computed(() => isTask.value && isDoneStatus(statusOnDay.value))
+const isCancelled = computed(() => isTask.value && isCancelledStatus(statusOnDay.value))
 const bodyHtml = computed(() => (props.item ? renderMarkdown(props.item.bodyMd) : ''))
 const bodyEmpty = computed(() => bodyHtml.value.trim() === '')
 const title = computed(() => props.item?.title ?? '')
 const summary = computed(() => (props.item ? noteSummary(props.item.bodyMd, 60) : ''))
 const attributes = computed(() => (props.item && isTask.value ? taskAttributes(props.item) : []))
-const detailHint = ref(false)
 
-function onExpandClick(): void {
-  detailHint.value = !detailHint.value
+function onOpenDetail(): void {
+  if (props.item !== null) emit('openDetail', props.item)
 }
 </script>
 
 <template>
   <div
     class="note"
-    :class="[`note--${mode}`, isTask ? 'note--task' : 'note--plain']"
+    :class="[
+      `note--${mode}`,
+      isTask ? 'note--task' : 'note--plain',
+      { 'note--done': isDone, 'note--cancelled': isCancelled },
+    ]"
     :data-item-kind="item === null ? 'missing' : item.kind"
+    :data-status="item === null ? 'missing' : statusOnDay"
   >
     <div class="note__paper">
       <p v-if="item === null" class="note__placeholder note__placeholder--missing" data-note-missing>
@@ -59,31 +76,33 @@ function onExpandClick(): void {
 
       <!-- 板上 / 拖拽影子：完整纸面。 -->
       <template v-else>
-        <p v-if="isTask" class="note__title" data-note-title>
-          {{ title === '' ? '（未命名任务）' : title }}
-        </p>
-        <div v-if="!bodyEmpty" class="note__body" v-html="bodyHtml"></div>
-        <p v-else-if="!isTask" class="note__placeholder">（空白便签）</p>
-
-        <template v-if="isTask">
-          <div class="note__attrs" data-task-attrs>
-            <span
-              v-for="attribute in attributes"
-              :key="attribute.key"
-              class="note__attr"
-              :data-attr="attribute.key"
-            >
-              {{ attribute.label }} · {{ attribute.value }}
-            </span>
-          </div>
+        <div v-if="isTask" class="note__corner">
+          <svg
+            v-if="isDone"
+            class="note__check"
+            data-task-check
+            viewBox="0 0 16 16"
+            aria-label="已完成"
+          >
+            <circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.4" />
+            <path
+              d="M5.1 8.2 7.1 10.2 11 6.2"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span v-if="isCancelled" class="note__status-chip" data-status-label>已取消</span>
           <button
             v-if="mode === 'board'"
             class="note__expand"
             data-task-expand
             type="button"
-            aria-label="展开任务详情（后续版本提供）"
+            aria-label="打开任务详情"
             @pointerdown.stop
-            @click.stop="onExpandClick"
+            @click.stop="onOpenDetail"
           >
             <svg viewBox="0 0 12 12" aria-hidden="true">
               <path
@@ -96,10 +115,24 @@ function onExpandClick(): void {
               />
             </svg>
           </button>
-          <p v-if="detailHint" class="note__detail-hint" data-task-detail-hint>
-            详情将在后续版本提供
-          </p>
-        </template>
+        </div>
+
+        <p v-if="isTask" class="note__title" data-note-title>
+          {{ title === '' ? '（未命名任务）' : title }}
+        </p>
+        <div v-if="!bodyEmpty" class="note__body" v-html="bodyHtml"></div>
+        <p v-else-if="!isTask" class="note__placeholder">（空白便签）</p>
+
+        <div v-if="isTask" class="note__attrs" data-task-attrs>
+          <span
+            v-for="attribute in attributes"
+            :key="attribute.key"
+            class="note__attr"
+            :data-attr="attribute.key"
+          >
+            {{ attribute.label }} · {{ attribute.value }}
+          </span>
+        </div>
       </template>
     </div>
   </div>
@@ -147,6 +180,17 @@ function onExpandClick(): void {
   background: var(--color-task-blue);
 }
 
+/* 完成态（视觉 08 节）：保留纸色与位置，标题与正文划线。 */
+.note--done .note__title,
+.note--done .note__body {
+  text-decoration: line-through;
+}
+
+/* 取消态：视觉稿未细化，取最轻的一种——整纸降透明 + 角落状态标签。 */
+.note--cancelled .note__paper {
+  opacity: 0.55;
+}
+
 .note--board .note__paper {
   transform: rotate(var(--note-rotate));
 }
@@ -170,6 +214,56 @@ function onExpandClick(): void {
   font-weight: var(--font-weight-semibold);
 }
 
+.note__corner {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.note__check {
+  width: 15px;
+  height: 15px;
+  color: var(--color-accent);
+}
+
+.note__status-chip {
+  padding: 0 5px;
+  border: 1px solid rgba(48, 66, 71, 0.2);
+  border-radius: 8px;
+  background: rgba(255, 253, 246, 0.72);
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.note__expand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(48, 66, 71, 0.55);
+  cursor: pointer;
+}
+
+.note__expand:hover {
+  background: rgba(48, 66, 71, 0.1);
+  color: var(--color-ink);
+}
+
+.note__expand svg {
+  width: 12px;
+  height: 12px;
+}
+
 .note__title {
   margin: 0 0 4px;
   font-size: 15px;
@@ -182,12 +276,21 @@ function onExpandClick(): void {
 }
 
 .note--task .note__title {
-  padding-right: 18px;
+  padding-right: 26px;
+}
+
+.note--task.note--done .note__title {
+  padding-right: 50px;
+}
+
+.note--task.note--cancelled .note__title {
+  padding-right: 76px;
 }
 
 .note--tray .note__title {
   display: block;
   margin-bottom: 2px;
+  padding-right: 0;
   overflow: hidden;
   font-size: 13px;
   line-height: 19px;
@@ -220,49 +323,6 @@ function onExpandClick(): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.note__expand {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: rgba(48, 66, 71, 0.55);
-  cursor: pointer;
-}
-
-.note__expand:hover {
-  background: rgba(48, 66, 71, 0.1);
-  color: var(--color-ink);
-}
-
-.note__expand svg {
-  width: 12px;
-  height: 12px;
-}
-
-.note__detail-hint {
-  position: absolute;
-  right: 8px;
-  bottom: 6px;
-  left: 8px;
-  margin: 0;
-  padding: 2px 6px;
-  border: 1px solid var(--color-line);
-  border-radius: 4px;
-  background: rgba(255, 253, 246, 0.94);
-  color: var(--color-muted);
-  font-size: 11px;
-  line-height: 16px;
-  text-align: center;
 }
 
 .note__body :deep(h1),

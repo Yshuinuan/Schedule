@@ -7,7 +7,7 @@ import {
   toBoardViewData,
   unwrapResult,
 } from '../../src/renderer/data/ipcDataSource'
-import { TEST_DAY, fail, makeCard, makeItem, makeMockApi, makeSnapshot, ok } from './testDoubles'
+import { TEST_DAY, fail, makeBoardItem, makeCard, makeItem, makeMockApi, makeSnapshot, ok } from './testDoubles'
 
 describe('ipcDataSource.getBoard 映射：items[] → itemsById', () => {
   it('按 itemId 建索引，day/cards 原样透传', async () => {
@@ -20,10 +20,29 @@ describe('ipcDataSource.getBoard 映射：items[] → itemsById', () => {
 
     expect(view.day).toBe(TEST_DAY)
     expect(view.cards).toEqual([card])
-    // board.get 的 items 是 BoardItemDto：按日状态字段由 P2e 改为真实按日状态；此处按占位契约精确相等。
+    // board.get 的 items 是 BoardItemDto；makeSnapshot 未显式传按日状态时默认取 item.status。
+    // 这里保持精确相等，确认映射没有丢失 statusOnDay/statusChangeDay 之外的字段。
     expect(view.itemsById).toEqual({
       'item-9': { ...item, statusOnDay: 'pending', statusChangeDay: null },
     })
+  })
+
+  it('按日状态字段原样保留：statusOnDay / statusChangeDay', async () => {
+    const { api } = makeMockApi()
+    const card = makeCard({ id: 'card-9', itemId: 'item-9' })
+    const boardItem = makeBoardItem({
+      id: 'item-9',
+      statusOnDay: 'done',
+      statusChangeDay: '2026-12-11',
+    })
+    api.board.get = async () => ok(makeSnapshot(TEST_DAY, [card], [boardItem]))
+
+    const view = await createIpcDataSource(api).getBoard(TEST_DAY)
+
+    // 精确相等（不退化 toMatchObject）：映射必须带上按日状态两个字段。
+    expect(view.itemsById).toEqual({ 'item-9': boardItem })
+    expect(view.itemsById['item-9']?.statusOnDay).toBe('done')
+    expect(view.itemsById['item-9']?.statusChangeDay).toBe('2026-12-11')
   })
 
   it('空 items 得到空 itemsById（不报错、不画假内容）', async () => {
@@ -71,7 +90,7 @@ describe('Result<T> 解包', () => {
     expect(() => unwrapResult(fail<number>('BUSY', '数据库忙', true))).toThrow(BoardDataError)
   })
 
-  it('8 个方法成功时都返回解包后的数据', async () => {
+  it('11 个方法成功时都返回解包后的数据', async () => {
     const { api, calls, state } = makeMockApi()
     const source = createIpcDataSource(api)
 
@@ -101,11 +120,44 @@ describe('Result<T> 解包', () => {
       estimateMin: 120,
     })
 
+    // transition / record / detail：入参透传、返回值解包。
+    const transition = await source.transition({
+      itemId: 'item-1',
+      target: 'done',
+      effectiveDay: TEST_DAY,
+      expectedVersion: 1,
+    })
+    expect(state.lastTransitionInput).toEqual({
+      itemId: 'item-1',
+      target: 'done',
+      effectiveDay: TEST_DAY,
+      expectedVersion: 1,
+    })
+    expect(transition.change.toState).toBe('done')
+    expect(transition.item.status).toBe('done')
+
+    const recorded = await source.record({
+      itemId: 'item-1',
+      workDay: TEST_DAY,
+      minutes: 45,
+      outcome: '完成第一章',
+    })
+    expect(state.lastRecordInput?.outcome).toBe('完成第一章')
+    expect(recorded.totals).toEqual({ actualMin: 45, workLogCount: 1 })
+
+    const detail = await source.detail('item-1')
+    expect(detail.item.id).toBe('item-1')
+    expect(detail.workLogs).toHaveLength(1)
+    expect(detail.totals.actualMin).toBe(45)
+
     expect(calls).toMatchObject({
       today: 1,
       createPlainNote: 1,
       createTask: 1,
       listTray: 1,
+      transition: 1,
+      record: 1,
+      detail: 1,
       getBoard: 1,
       place: 1,
       move: 1,
@@ -132,12 +184,15 @@ describe('Result<T> 解包', () => {
     expect(caught.conflict).toEqual(latest)
   })
 
-  it('八个方法都不吞错（每个都 reject BoardDataError）', async () => {
+  it('11 个方法都不吞错（每个都 reject BoardDataError）', async () => {
     const { api } = makeMockApi()
     api.app.today = async () => fail('IO_FAILED', '读失败')
     api.item.createPlainNote = async () => fail('IO_FAILED', '写失败')
     api.item.createTask = async () => fail('IO_FAILED', '写失败')
     api.item.listTray = async () => fail('IO_FAILED', '读失败')
+    api.item.transition = async () => fail('IO_FAILED', '写失败')
+    api.item.record = async () => fail('IO_FAILED', '写失败')
+    api.item.detail = async () => fail('IO_FAILED', '读失败')
     api.board.get = async () => fail('IO_FAILED', '读失败')
     api.board.place = async () => fail('IO_FAILED', '写失败')
     api.board.move = async () => fail('IO_FAILED', '写失败')
@@ -153,6 +208,9 @@ describe('Result<T> 解包', () => {
       source.place({ day: TEST_DAY, itemId: 'item-1', x: 0, y: 0, w: 0.2, h: 0.2 }),
       source.move({ cardId: 'card-1', x: 0, y: 0, expectedVersion: 1 }),
       source.remove({ day: TEST_DAY, itemId: 'item-1' }),
+      source.transition({ itemId: 'item-1', target: 'done', effectiveDay: TEST_DAY, expectedVersion: 1 }),
+      source.record({ itemId: 'item-1', workDay: TEST_DAY, minutes: 10 }),
+      source.detail('item-1'),
     ]
     for (const failure of failures) {
       await expect(failure).rejects.toBeInstanceOf(BoardDataError)

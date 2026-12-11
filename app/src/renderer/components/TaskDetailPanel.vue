@@ -1,0 +1,578 @@
+<script setup lang="ts">
+/**
+ * 任务详情面板（点击纸面三角打开；覆盖在白板右侧，尺寸不改变板面与卡片坐标）。
+ *
+ * 结构按任务书分区：顶部信息 → 实际投入汇总 → 复盘列表 → 记录投入表单 → 状态操作。
+ * 只负责展示与收集输入：状态操作/记录提交都 emit 给页面，由 store 走 BoardDataSource，
+ * 成功后由 store 重新拉快照（面板不自行猜状态）。
+ */
+import { computed, onMounted, onUnmounted, reactive, watch } from 'vue'
+
+import type { BoardItemDto, Day, ItemDetailDto, WorkLogInput } from '../../shared/api'
+import { statusLabel } from '../lib/taskStatus'
+import type { TaskAction, TaskActionTarget } from '../lib/taskStatus'
+import { formatDueDay, formatEstimateMin, formatPriority } from '../lib/taskNote'
+import { formatDuration, formatWorkDayLabel, validateRecordForm } from '../lib/workLog'
+
+interface Props {
+  loading: boolean
+  saving: boolean
+  error: string | null
+  item: BoardItemDto | null
+  detail: ItemDetailDto | null
+  /** 记录投入表单的默认发生日（当前板日，且 ≤ 今天）。 */
+  defaultDay: Day
+  today: Day
+  actions: TaskAction[]
+  hint: string
+}
+
+const props = defineProps<Props>()
+
+const emit = defineEmits<{
+  close: []
+  transition: [target: TaskActionTarget]
+  record: [input: WorkLogInput]
+}>()
+
+const form = reactive({
+  workDay: props.defaultDay,
+  minutes: '',
+  outcome: '',
+  difficulty: '',
+  nextStep: '',
+})
+
+function resetForm(): void {
+  form.workDay = props.defaultDay
+  form.minutes = ''
+  form.outcome = ''
+  form.difficulty = ''
+  form.nextStep = ''
+}
+
+watch(
+  () => [props.item?.id, props.defaultDay] as const,
+  () => resetForm(),
+)
+
+const itemId = computed(() => props.item?.id ?? '')
+const recordCheck = computed(() =>
+  validateRecordForm(
+    itemId.value,
+    {
+      workDay: form.workDay,
+      minutes: form.minutes,
+      outcome: form.outcome,
+      difficulty: form.difficulty,
+      nextStep: form.nextStep,
+    },
+    props.today,
+  ),
+)
+const canSubmitRecord = computed(() => recordCheck.value.canSubmit && !props.saving)
+
+const workLogs = computed(() => props.detail?.workLogs ?? [])
+const totals = computed(() => props.detail?.totals ?? { actualMin: 0, workLogCount: 0 })
+
+function submitRecord(): void {
+  const input = recordCheck.value.input
+  if (input === null || props.saving) return
+  emit('record', input)
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    emit('close')
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+})
+</script>
+
+<template>
+  <aside class="task-detail" data-detail-panel aria-label="任务详情">
+    <header class="task-detail__header">
+      <h2 class="task-detail__title" data-detail-title>
+        {{ item === null ? '任务详情' : item.title === '' ? '（未命名任务）' : item.title }}
+      </h2>
+      <button class="task-detail__close" data-detail-close type="button" aria-label="关闭详情" @click="emit('close')">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path
+            d="M6 6l8 8M14 6l-8 8"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </svg>
+      </button>
+    </header>
+
+    <div class="task-detail__body">
+      <p v-if="loading" class="task-detail__state" data-detail-loading>正在读取详情…</p>
+      <p v-if="error !== null" class="task-detail__error" data-detail-error>{{ error }}</p>
+      <p v-if="item === null && !loading && error === null" class="task-detail__state">
+        任务信息缺失，请关闭后重试。
+      </p>
+
+      <template v-if="item !== null">
+        <section class="task-detail__section">
+          <div class="task-detail__status-row">
+            <span
+              class="task-detail__status"
+              :class="`is-${item.statusOnDay}`"
+              data-detail-status
+            >
+              {{ statusLabel(item.statusOnDay) }}
+            </span>
+            <span v-if="item.statusChangeDay !== null" class="task-detail__status-day">
+              变更于 {{ formatWorkDayLabel(item.statusChangeDay) }}
+            </span>
+          </div>
+          <dl class="task-detail__meta">
+            <div class="task-detail__meta-row">
+              <dt>截止日期</dt>
+              <dd>{{ formatDueDay(item.dueDay) }}</dd>
+            </div>
+            <div class="task-detail__meta-row">
+              <dt>预计工作量</dt>
+              <dd>{{ formatEstimateMin(item.estimateMin) }}</dd>
+            </div>
+            <div class="task-detail__meta-row">
+              <dt>优先级</dt>
+              <dd>{{ formatPriority(item.priority) }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="task-detail__section">
+          <div class="task-detail__totals" data-detail-totals>
+            <span data-detail-total-min>实际投入 · {{ formatDuration(totals.actualMin) }}</span>
+            <span data-detail-total-count>投入次数 · {{ totals.workLogCount }}</span>
+          </div>
+        </section>
+
+        <section class="task-detail__section">
+          <h3 class="task-detail__section-title">复盘</h3>
+          <p v-if="workLogs.length === 0" class="task-detail__empty" data-work-logs-empty>
+            尚未复盘
+          </p>
+          <ul v-else class="task-detail__logs" data-work-logs>
+            <li v-for="workLog in workLogs" :key="workLog.id" class="task-detail__log" data-work-log>
+              <div class="task-detail__log-head">
+                <span>{{ formatWorkDayLabel(workLog.workDay) }}</span>
+                <span>{{ workLog.minutes === null ? '分钟未填' : formatDuration(workLog.minutes) }}</span>
+              </div>
+              <p v-if="workLog.outcome !== ''" class="task-detail__log-line">成果：{{ workLog.outcome }}</p>
+              <p v-if="workLog.difficulty !== ''" class="task-detail__log-line">
+                困难：{{ workLog.difficulty }}
+              </p>
+              <p v-if="workLog.nextStep !== ''" class="task-detail__log-line">
+                下一步：{{ workLog.nextStep }}
+              </p>
+            </li>
+          </ul>
+        </section>
+
+        <section class="task-detail__section">
+          <h3 class="task-detail__section-title">记录投入</h3>
+          <div class="task-detail__grid">
+            <div class="task-detail__field">
+              <label class="task-detail__label" for="detail-work-day">发生日</label>
+              <input
+                id="detail-work-day"
+                v-model="form.workDay"
+                class="task-detail__input"
+                type="date"
+                :max="today"
+                data-record-work-day
+              />
+              <p v-if="recordCheck.workDayError" class="task-detail__field-error" data-record-error="workDay">
+                {{ recordCheck.workDayError }}
+              </p>
+            </div>
+            <div class="task-detail__field">
+              <label class="task-detail__label" for="detail-minutes">分钟（可空）</label>
+              <input
+                id="detail-minutes"
+                v-model="form.minutes"
+                class="task-detail__input"
+                type="number"
+                min="0"
+                max="1440"
+                step="1"
+                placeholder="未填"
+                data-record-minutes
+              />
+              <p v-if="recordCheck.minutesError" class="task-detail__field-error" data-record-error="minutes">
+                {{ recordCheck.minutesError }}
+              </p>
+            </div>
+          </div>
+          <div class="task-detail__field">
+            <label class="task-detail__label" for="detail-outcome">成果</label>
+            <input
+              id="detail-outcome"
+              v-model="form.outcome"
+              class="task-detail__input"
+              type="text"
+              placeholder="做到了什么"
+              data-record-outcome
+            />
+          </div>
+          <div class="task-detail__field">
+            <label class="task-detail__label" for="detail-difficulty">困难</label>
+            <input
+              id="detail-difficulty"
+              v-model="form.difficulty"
+              class="task-detail__input"
+              type="text"
+              placeholder="卡在哪里"
+              data-record-difficulty
+            />
+          </div>
+          <div class="task-detail__field">
+            <label class="task-detail__label" for="detail-next-step">下一步</label>
+            <input
+              id="detail-next-step"
+              v-model="form.nextStep"
+              class="task-detail__input"
+              type="text"
+              placeholder="下次接着做什么"
+              data-record-next-step
+            />
+          </div>
+          <p v-if="recordCheck.contentError" class="task-detail__field-error" data-record-error="content">
+            {{ recordCheck.contentError }}
+          </p>
+          <button
+            class="task-detail__button task-detail__button--primary"
+            data-record-submit
+            type="button"
+            :disabled="!canSubmitRecord"
+            @click="submitRecord"
+          >
+            记录投入
+          </button>
+        </section>
+
+        <section class="task-detail__section">
+          <h3 class="task-detail__section-title">状态</h3>
+          <div class="task-detail__actions">
+            <button
+              v-for="action in actions"
+              :key="action.kind"
+              class="task-detail__button"
+              :data-action="action.kind"
+              type="button"
+              :disabled="saving"
+              @click="emit('transition', action.target)"
+            >
+              {{ action.label }}
+            </button>
+          </div>
+          <p class="task-detail__hint" data-detail-hint>{{ hint }}</p>
+        </section>
+      </template>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.task-detail {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, 92%);
+  border-left: 1px solid var(--color-glass-border);
+  border-radius: var(--radius-panel) 0 0 var(--radius-panel);
+  background: var(--color-glass-fill);
+  box-shadow: -2px 0 12px rgba(48, 66, 71, 0.1);
+  backdrop-filter: blur(6px);
+}
+
+.task-detail__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-control);
+  padding: 10px 12px 8px var(--space-panel);
+  border-bottom: 1px solid var(--color-line-soft);
+}
+
+.task-detail__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-panel-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-detail__close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit-area-min);
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.task-detail__close:hover {
+  background: var(--color-hover-fill);
+  color: var(--color-ink);
+}
+
+.task-detail__close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.task-detail__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px var(--space-panel) 20px;
+}
+
+.task-detail__state {
+  margin: 0 0 8px;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+}
+
+.task-detail__error {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(150, 63, 56, 0.4);
+  border-radius: 6px;
+  background: rgba(255, 247, 246, 0.94);
+  color: var(--color-error);
+  font-size: var(--text-aux);
+  line-height: 1.6;
+}
+
+.task-detail__section {
+  margin-bottom: var(--space-group);
+}
+
+.task-detail__section-title {
+  margin: 0 0 6px;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  font-weight: var(--font-weight-semibold);
+}
+
+.task-detail__status-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-control);
+  margin-bottom: 8px;
+}
+
+.task-detail__status {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: var(--text-aux);
+  line-height: 18px;
+}
+
+.task-detail__status.is-done {
+  background: rgba(53, 101, 89, 0.18);
+}
+
+.task-detail__status.is-cancelled {
+  background: rgba(48, 66, 71, 0.12);
+  color: var(--color-muted);
+}
+
+.task-detail__status-day {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.task-detail__meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px var(--space-control);
+  margin: 0;
+}
+
+.task-detail__meta-row {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-aux);
+  line-height: 18px;
+}
+
+.task-detail__meta-row dt {
+  flex: none;
+  color: var(--color-muted);
+}
+
+.task-detail__meta-row dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-detail__totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 8px;
+  background: rgba(250, 249, 244, 0.7);
+  font-size: var(--text-body);
+}
+
+.task-detail__empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+}
+
+.task-detail__logs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-detail__log {
+  padding: 6px 8px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.5);
+  font-size: var(--text-aux);
+  line-height: 1.6;
+}
+
+.task-detail__log-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-control);
+  color: var(--color-ink);
+  font-weight: var(--font-weight-semibold);
+}
+
+.task-detail__log-line {
+  margin: 2px 0 0;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.task-detail__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-control);
+}
+
+.task-detail__field {
+  margin-bottom: var(--space-control);
+}
+
+.task-detail__label {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+}
+
+.task-detail__input {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-paper-white);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+}
+
+.task-detail__input:focus {
+  border-color: var(--color-accent);
+  outline: 1px solid var(--color-accent);
+}
+
+.task-detail__field-error {
+  margin: 3px 0 0;
+  color: var(--color-error);
+  font-size: var(--text-aux);
+  line-height: 1.5;
+}
+
+.task-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.task-detail__button {
+  min-height: var(--hit-area-min);
+  padding: 0 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    opacity 120ms ease;
+}
+
+.task-detail__button:hover:not(:disabled) {
+  background: var(--color-hover-fill);
+}
+
+.task-detail__button--primary {
+  width: 100%;
+  margin-top: 2px;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #fffdf6;
+}
+
+.task-detail__button--primary:hover:not(:disabled) {
+  background: #2d564c;
+}
+
+.task-detail__button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.task-detail__hint {
+  margin: 6px 0 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+</style>
