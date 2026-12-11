@@ -3,12 +3,13 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import type { ComponentPublicInstance } from 'vue'
 
 import CreateNoteDialog from '../../src/renderer/components/CreateNoteDialog.vue'
+import { formatRepeatRule } from '../../src/shared/repeat'
 
 type DialogWrapper = VueWrapper<ComponentPublicInstance>
 
 function mountDialog(): DialogWrapper {
   return mount(CreateNoteDialog, {
-    props: { saving: false },
+    props: { saving: false, boardDay: '2026-12-10' },
   }) as unknown as DialogWrapper
 }
 
@@ -193,7 +194,9 @@ describe('CreateNoteDialog：提交载荷', () => {
     expect(wrapper.emitted('cancel')).toHaveLength(1)
     wrapper.unmount()
 
-    const savingWrapper = mount(CreateNoteDialog, { props: { saving: true } })
+    const savingWrapper = mount(CreateNoteDialog, {
+      props: { saving: true, boardDay: '2026-12-10' },
+    })
     expect(
       savingWrapper.find('.create-dialog__button--primary').attributes('disabled'),
     ).toBeDefined()
@@ -283,6 +286,119 @@ describe('CreateNoteDialog：便签本类型', () => {
         children: [],
       },
     })
+    wrapper.unmount()
+  })
+})
+
+describe('CreateNoteDialog：重复任务类型', () => {
+  async function switchToRepeat(wrapper: DialogWrapper): Promise<void> {
+    await wrapper.find('[data-note-type="repeat"]').trigger('click')
+  }
+
+  it('切到重复任务：出现频率/间隔/起始日/结束日与规则预览，默认起始日=板日', async () => {
+    const wrapper = mountDialog()
+    await switchToRepeat(wrapper)
+    expect(wrapper.find('[data-note-type="repeat"]').classes()).toContain('is-active')
+    expect(wrapper.find('[data-repeat-frequency="daily"]').classes()).toContain('is-active')
+    expect(wrapper.find('[data-repeat-interval]').exists()).toBe(true)
+    expect((wrapper.find('[data-repeat-start-day]').element as HTMLInputElement).value).toBe(
+      '2026-12-10',
+    )
+    expect(wrapper.find('[data-repeat-until-day]').exists()).toBe(true)
+    expect(wrapper.find('[data-repeat-preview]').exists()).toBe(true)
+    // 重复任务没有「截止日期」字段（截止由结束日期表达）。
+    expect(wrapper.find('#create-dialog-due').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('切到每周：默认选中当前板日对应星期（2026-12-10 是周四）', async () => {
+    const wrapper = mountDialog()
+    await switchToRepeat(wrapper)
+    await wrapper.find('[data-repeat-frequency="weekly"]').trigger('click')
+    expect(wrapper.find('[data-weekday="4"]').classes()).toContain('is-active')
+    expect(wrapper.findAll('.create-dialog__weekday.is-active')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('每日 payload：weekdays 为 []，intervalN 数字，优先级/预计进入 payload', async () => {
+    const wrapper = mountDialog()
+    await switchToRepeat(wrapper)
+    await fillTitle(wrapper, '整理错题')
+    await wrapper.find('#create-dialog-repeat-body').setValue('每天 10 分钟')
+    await wrapper.find('[data-repeat-interval]').setValue('2')
+    await expandMore(wrapper)
+    await wrapper.find('#create-dialog-estimate').setValue('15')
+    await wrapper.find('[data-priority="2"]').trigger('click')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'repeat',
+      input: {
+        title: '整理错题',
+        bodyMd: '每天 10 分钟',
+        priority: 2,
+        estimateMin: 15,
+        rule: {
+          startDay: '2026-12-10',
+          untilDay: null,
+          frequency: 'daily',
+          intervalN: 2,
+          weekdays: [],
+        },
+      },
+    })
+    wrapper.unmount()
+  })
+
+  it('每周 payload：weekdays 升序提交，预览文案与 formatRepeatRule 一致', async () => {
+    const wrapper = mountDialog()
+    await switchToRepeat(wrapper)
+    await fillTitle(wrapper, '周报')
+    await wrapper.find('[data-repeat-frequency="weekly"]').trigger('click')
+    // 默认选中周四（4）；改为选周一、周三。
+    await wrapper.find('[data-weekday="4"]').trigger('click')
+    await wrapper.find('[data-weekday="1"]').trigger('click')
+    await wrapper.find('[data-weekday="3"]').trigger('click')
+    const previewText = wrapper.find('[data-repeat-preview] .create-dialog__preview-text').text()
+    expect(previewText).toBe('每周一、三')
+    await createButton(wrapper).trigger('click')
+    const payload = wrapper.emitted('submit')?.[0]?.[0] as {
+      kind: string
+      input: { rule: Parameters<typeof formatRepeatRule>[0] }
+    }
+    expect(payload.kind).toBe('repeat')
+    expect(payload.input.rule).toMatchObject({
+      frequency: 'weekly',
+      intervalN: 1,
+      weekdays: [1, 3],
+    })
+    expect(previewText).toBe(formatRepeatRule(payload.input.rule))
+    wrapper.unmount()
+  })
+
+  it('校验：任务名为空、每周未选星期、间隔 0/31、结束日早于起始日 → 禁用并给原因', async () => {
+    const wrapper = mountDialog()
+    await switchToRepeat(wrapper)
+    expect(wrapper.find('[data-field-error="title"]').text()).toBe('任务名不能为空')
+    await fillTitle(wrapper, '周报')
+
+    await wrapper.find('[data-repeat-frequency="weekly"]').trigger('click')
+    await wrapper.find('[data-weekday="4"]').trigger('click')
+    expect(wrapper.find('[data-field-error="weekdays"]').text()).toBe('至少选择一个星期')
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-weekday="1"]').trigger('click')
+
+    await wrapper.find('[data-repeat-interval]').setValue('0')
+    expect(wrapper.find('[data-field-error="interval"]').exists()).toBe(true)
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-repeat-interval]').setValue('31')
+    expect(wrapper.find('[data-field-error="interval"]').exists()).toBe(true)
+    await wrapper.find('[data-repeat-interval]').setValue('1')
+
+    await wrapper.find('[data-repeat-until-day]').setValue('2026-12-09')
+    expect(wrapper.find('[data-field-error="untilDay"]').text()).toBe('结束日期不能早于起始日')
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-repeat-until-day]').setValue('2026-12-31')
+    expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 })

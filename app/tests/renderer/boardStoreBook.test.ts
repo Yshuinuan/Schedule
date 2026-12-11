@@ -270,7 +270,6 @@ describe('board store：子任务上板与收纳', () => {
           statusOnDay: 'pending',
           statusChangeDay: null,
           parentTitle: '数学复习',
-          // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的；P2f 补真实规则标签后删除本行（p0g 兼容补丁）。
           repeatLabel: null,
         },
       },

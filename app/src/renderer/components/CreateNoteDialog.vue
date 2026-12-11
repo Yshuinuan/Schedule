@@ -10,7 +10,14 @@
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
+import type { Day, RepeatFrequency } from '../../shared/api'
 import { parseQuickList, validateBookForm } from '../lib/book'
+import {
+  WEEKDAY_OPTIONS,
+  formatRepeatPreview,
+  validateRepeatForm,
+  weekdayOf,
+} from '../lib/repeatNote'
 import {
   ESTIMATE_MIN_MAX,
   ESTIMATE_MIN_MIN,
@@ -23,6 +30,8 @@ import {
 
 interface Props {
   saving: boolean
+  /** 当前板日：重复任务的起始日默认值。 */
+  boardDay: Day
 }
 
 const props = defineProps<Props>()
@@ -43,6 +52,13 @@ const moreOpen = ref(false)
 const bodyInput = ref<HTMLTextAreaElement | null>(null)
 const titleInput = ref<HTMLInputElement | null>(null)
 
+// 重复任务表单（切到「重复任务」时用板日初始化）。
+const frequency = ref<RepeatFrequency>('daily')
+const intervalN = ref<string | number>('1')
+const weekdays = ref<number[]>([])
+const startDay = ref('')
+const untilDay = ref('')
+
 const bodyEmpty = computed(() => body.value.trim() === '')
 const taskForm = computed(() =>
   validateTaskForm({
@@ -62,32 +78,86 @@ const bookForm = computed(() =>
     priority: priority.value,
   }),
 )
+const repeatForm = computed(() =>
+  validateRepeatForm({
+    title: title.value,
+    bodyMd: body.value,
+    priority: priority.value,
+    estimateMin: estimateMin.value,
+    frequency: frequency.value,
+    intervalN: intervalN.value,
+    weekdays: weekdays.value,
+    startDay: startDay.value,
+    untilDay: untilDay.value,
+  }),
+)
 const quickCount = computed(() => parseQuickList(quickList.value).length)
 const canCreate = computed(() => {
   if (props.saving) return false
   if (type.value === 'plain') return !bodyEmpty.value
   if (type.value === 'task') return taskForm.value.canCreate
-  return bookForm.value.canCreate
+  if (type.value === 'book') return bookForm.value.canCreate
+  return repeatForm.value.canCreate
 })
-const titleError = computed(() =>
-  type.value === 'task'
-    ? taskForm.value.titleError
-    : type.value === 'book'
-      ? bookForm.value.titleError
-      : null,
+const titleError = computed(() => {
+  if (type.value === 'task') return taskForm.value.titleError
+  if (type.value === 'book') return bookForm.value.titleError
+  if (type.value === 'repeat') return repeatForm.value.titleError
+  return null
+})
+const estimateError = computed(() =>
+  type.value === 'repeat' ? repeatForm.value.estimateError : taskForm.value.estimateError,
 )
+const dueDayError = computed(() =>
+  type.value === 'book' ? bookForm.value.dueDayError : taskForm.value.dueDayError,
+)
+const repeatPreview = computed(() => formatRepeatPreview({
+  title: title.value,
+  bodyMd: body.value,
+  priority: priority.value,
+  estimateMin: estimateMin.value,
+  frequency: frequency.value,
+  intervalN: intervalN.value,
+  weekdays: weekdays.value,
+  startDay: startDay.value,
+  untilDay: untilDay.value,
+}))
 const hasTaskAttributes = computed(
-  () => dueDay.value !== '' || (type.value === 'task' && estimateMin.value !== '') || priority.value !== 0,
+  () =>
+    dueDay.value !== '' ||
+    (type.value !== 'book' && estimateMin.value !== '') ||
+    priority.value !== 0,
 )
+
+function initRepeatDefaults(): void {
+  if (startDay.value === '') startDay.value = props.boardDay
+  if (weekdays.value.length === 0 && frequency.value === 'weekly') {
+    weekdays.value = [weekdayOf(startDay.value === '' ? props.boardDay : startDay.value)]
+  }
+}
+
+function toggleWeekday(value: number): void {
+  const current = new Set(weekdays.value)
+  if (current.has(value)) current.delete(value)
+  else current.add(value)
+  weekdays.value = [...current].sort((a, b) => a - b)
+}
 
 onMounted(() => {
   bodyInput.value?.focus()
 })
 
 watch(type, async (next) => {
+  if (next === 'repeat') initRepeatDefaults()
   await nextTick()
   if (next === 'plain') bodyInput.value?.focus()
   else titleInput.value?.focus()
+})
+
+watch(frequency, (next) => {
+  if (next === 'weekly' && weekdays.value.length === 0) {
+    weekdays.value = [weekdayOf(startDay.value === '' ? props.boardDay : startDay.value)]
+  }
 })
 
 function switchType(next: NoteType): void {
@@ -113,6 +183,12 @@ function submit(): void {
     const result = taskForm.value
     if (result.input === null) return
     emit('submit', { kind: 'task', input: result.input })
+    return
+  }
+  if (type.value === 'repeat') {
+    const result = repeatForm.value
+    if (result.input === null) return
+    emit('submit', { kind: 'repeat', input: result.input })
     return
   }
   const bookResult = bookForm.value
@@ -177,6 +253,16 @@ function onKeydown(event: KeyboardEvent): void {
         >
           便签本
         </button>
+        <button
+          class="create-dialog__type-option"
+          :class="{ 'is-active': type === 'repeat' }"
+          data-note-type="repeat"
+          type="button"
+          :aria-pressed="type === 'repeat'"
+          @click="switchType('repeat')"
+        >
+          重复任务
+        </button>
       </div>
 
       <template v-if="type === 'plain'">
@@ -197,7 +283,7 @@ function onKeydown(event: KeyboardEvent): void {
         <div class="create-dialog__field">
           <div class="create-dialog__label-row">
             <label class="create-dialog__label" for="create-dialog-title">
-              {{ type === 'task' ? '任务名' : '本名' }}
+              {{ type === 'book' ? '本名' : '任务名' }}
             </label>
             <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
           </div>
@@ -208,7 +294,7 @@ function onKeydown(event: KeyboardEvent): void {
             class="create-dialog__input create-dialog__input--single"
             type="text"
             maxlength="200"
-            :placeholder="type === 'task' ? '例如：整理 Java 笔试错题' : '例如：数学复习'"
+            :placeholder="type === 'book' ? '例如：数学复习' : '例如：整理 Java 笔试错题'"
           />
           <p v-if="titleError" class="create-dialog__field-error" data-field-error="title">
             {{ titleError }}
@@ -218,12 +304,24 @@ function onKeydown(event: KeyboardEvent): void {
         <div class="create-dialog__field">
           <label
             class="create-dialog__label"
-            :for="type === 'task' ? 'create-dialog-task-body' : 'create-dialog-book-body'"
+            :for="
+              type === 'task'
+                ? 'create-dialog-task-body'
+                : type === 'book'
+                  ? 'create-dialog-book-body'
+                  : 'create-dialog-repeat-body'
+            "
           >
-            {{ type === 'task' ? '正文（可选）' : '说明（可选）' }}
+            {{ type === 'book' ? '说明（可选）' : '正文（可选）' }}
           </label>
           <textarea
-            :id="type === 'task' ? 'create-dialog-task-body' : 'create-dialog-book-body'"
+            :id="
+              type === 'task'
+                ? 'create-dialog-task-body'
+                : type === 'book'
+                  ? 'create-dialog-book-body'
+                  : 'create-dialog-repeat-body'
+            "
             ref="bodyInput"
             v-model="body"
             class="create-dialog__input"
@@ -257,6 +355,119 @@ function onKeydown(event: KeyboardEvent): void {
           </div>
         </template>
 
+        <template v-if="type === 'repeat'">
+          <div class="create-dialog__field">
+            <span class="create-dialog__label">重复规则</span>
+            <div class="create-dialog__frequency" role="group" aria-label="重复频率">
+              <button
+                class="create-dialog__frequency-option"
+                :class="{ 'is-active': frequency === 'daily' }"
+                data-repeat-frequency="daily"
+                type="button"
+                @click="frequency = 'daily'"
+              >
+                每日
+              </button>
+              <button
+                class="create-dialog__frequency-option"
+                :class="{ 'is-active': frequency === 'weekly' }"
+                data-repeat-frequency="weekly"
+                type="button"
+                @click="frequency = 'weekly'"
+              >
+                每周
+              </button>
+            </div>
+            <div class="create-dialog__interval">
+              <span class="create-dialog__interval-prefix">每</span>
+              <input
+                id="create-dialog-interval"
+                v-model="intervalN"
+                class="create-dialog__input create-dialog__input--single create-dialog__input--compact"
+                data-repeat-interval
+                type="number"
+                min="1"
+                max="30"
+                step="1"
+              />
+              <span class="create-dialog__interval-unit">
+                {{ frequency === 'daily' ? '天' : '周' }}
+              </span>
+            </div>
+            <p
+              v-if="repeatForm.intervalError"
+              class="create-dialog__field-error"
+              data-field-error="interval"
+            >
+              {{ repeatForm.intervalError }}
+            </p>
+          </div>
+
+          <div v-if="frequency === 'weekly'" class="create-dialog__field">
+            <span class="create-dialog__label">星期（可多选）</span>
+            <div class="create-dialog__weekdays" role="group" aria-label="星期">
+              <button
+                v-for="option in WEEKDAY_OPTIONS"
+                :key="option.value"
+                class="create-dialog__weekday"
+                :class="{ 'is-active': weekdays.includes(option.value) }"
+                :data-weekday="option.value"
+                type="button"
+                :aria-pressed="weekdays.includes(option.value)"
+                @click="toggleWeekday(option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <p
+              v-if="repeatForm.weekdaysError"
+              class="create-dialog__field-error"
+              data-field-error="weekdays"
+            >
+              {{ repeatForm.weekdaysError }}
+            </p>
+          </div>
+
+          <div class="create-dialog__grid">
+            <div class="create-dialog__field">
+              <label class="create-dialog__label" for="create-dialog-start-day">起始日</label>
+              <input
+                id="create-dialog-start-day"
+                v-model="startDay"
+                class="create-dialog__input create-dialog__input--single"
+                data-repeat-start-day
+                type="date"
+              />
+              <p
+                v-if="repeatForm.startDayError"
+                class="create-dialog__field-error"
+                data-field-error="startDay"
+              >
+                {{ repeatForm.startDayError }}
+              </p>
+            </div>
+            <div class="create-dialog__field">
+              <label class="create-dialog__label" for="create-dialog-until-day">
+                结束日期（可选）
+              </label>
+              <input
+                id="create-dialog-until-day"
+                v-model="untilDay"
+                class="create-dialog__input create-dialog__input--single"
+                data-repeat-until-day
+                type="date"
+              />
+              <p
+                v-if="repeatForm.untilDayError"
+                class="create-dialog__field-error"
+                data-field-error="untilDay"
+              >
+                {{ repeatForm.untilDayError }}
+              </p>
+            </div>
+          </div>
+        </template>
+
         <button
           class="create-dialog__more"
           data-more-toggle
@@ -279,32 +490,38 @@ function onKeydown(event: KeyboardEvent): void {
         </button>
 
         <div v-if="moreOpen" class="create-dialog__more-panel">
-          <div :class="type === 'task' ? 'create-dialog__grid' : ''">
-            <div class="create-dialog__field">
-              <label class="create-dialog__label" for="create-dialog-due">截止日期</label>
-              <div class="create-dialog__inline">
-                <input
-                  id="create-dialog-due"
-                  v-model="dueDay"
-                  class="create-dialog__input create-dialog__input--single"
-                  type="date"
-                />
-                <button
-                  v-if="dueDay !== ''"
-                  class="create-dialog__clear"
-                  data-clear-due
-                  type="button"
-                  @click="dueDay = ''"
+          <div :class="type === 'task' || type === 'repeat' ? 'create-dialog__grid' : ''">
+            <template v-if="type !== 'repeat'">
+              <div class="create-dialog__field">
+                <label class="create-dialog__label" for="create-dialog-due">截止日期</label>
+                <div class="create-dialog__inline">
+                  <input
+                    id="create-dialog-due"
+                    v-model="dueDay"
+                    class="create-dialog__input create-dialog__input--single"
+                    type="date"
+                  />
+                  <button
+                    v-if="dueDay !== ''"
+                    class="create-dialog__clear"
+                    data-clear-due
+                    type="button"
+                    @click="dueDay = ''"
+                  >
+                    清空
+                  </button>
+                </div>
+                <p
+                  v-if="dueDayError"
+                  class="create-dialog__field-error"
+                  data-field-error="dueDay"
                 >
-                  清空
-                </button>
+                  {{ dueDayError }}
+                </p>
               </div>
-              <p v-if="bookForm.dueDayError" class="create-dialog__field-error" data-field-error="dueDay">
-                {{ bookForm.dueDayError }}
-              </p>
-            </div>
+            </template>
 
-            <div v-if="type === 'task'" class="create-dialog__field">
+            <div v-if="type === 'task' || type === 'repeat'" class="create-dialog__field">
               <label class="create-dialog__label" for="create-dialog-estimate">
                 预计工作量（分钟）
               </label>
@@ -332,11 +549,11 @@ function onKeydown(event: KeyboardEvent): void {
                 </button>
               </div>
               <p
-                v-if="taskForm.estimateError"
+                v-if="estimateError"
                 class="create-dialog__field-error"
                 data-field-error="estimateMin"
               >
-                {{ taskForm.estimateError }}
+                {{ estimateError }}
               </p>
             </div>
           </div>
@@ -360,10 +577,21 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
       </template>
 
+      <p
+        v-if="type === 'repeat'"
+        class="create-dialog__preview"
+        data-repeat-preview
+      >
+        <span class="create-dialog__preview-label">规则预览</span>
+        <span class="create-dialog__preview-text">{{ repeatPreview }}</span>
+      </p>
+
       <p class="create-dialog__hint" :class="{ 'is-warning': !canCreate && !saving }">
         <template v-if="saving">正在创建…</template>
         <template v-else-if="type === 'plain' && bodyEmpty">正文不能为空，填写内容后才能创建。</template>
-        <template v-else-if="titleError !== null">填写{{ type === 'task' ? '任务名' : '本名' }}后才能创建。</template>
+        <template v-else-if="titleError !== null">
+          填写{{ type === 'book' ? '本名' : '任务名' }}后才能创建。
+        </template>
         <template v-else>Ctrl + Enter 也可以创建。</template>
       </p>
 
@@ -428,8 +656,8 @@ function onKeydown(event: KeyboardEvent): void {
 
 .create-dialog__types {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
   margin-bottom: var(--space-group);
   padding: 3px;
   border: 1px solid var(--color-line);
@@ -439,12 +667,13 @@ function onKeydown(event: KeyboardEvent): void {
 
 .create-dialog__type-option {
   min-height: 34px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--color-muted);
-  font-size: var(--text-body);
+  font-size: 12.5px;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 120ms ease,
@@ -504,6 +733,106 @@ function onKeydown(event: KeyboardEvent): void {
   min-height: var(--hit-area-min);
   padding: 6px 10px;
   resize: none;
+}
+
+.create-dialog__input--compact {
+  width: 68px;
+  flex: none;
+}
+
+/* 重复任务：频率 / 间隔 / 星期 / 预览 */
+.create-dialog__frequency {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.create-dialog__frequency-option {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+
+.create-dialog__frequency-option:hover {
+  background: var(--color-hover-fill);
+}
+
+.create-dialog__frequency-option.is-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+.create-dialog__interval {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink);
+  font-size: var(--text-body);
+}
+
+.create-dialog__interval-prefix,
+.create-dialog__interval-unit {
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+}
+
+.create-dialog__weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.create-dialog__weekday {
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  cursor: pointer;
+}
+
+.create-dialog__weekday:hover {
+  background: var(--color-hover-fill);
+}
+
+.create-dialog__weekday.is-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+.create-dialog__preview {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--color-line);
+  border-radius: 6px;
+  background: rgba(250, 249, 244, 0.7);
+}
+
+.create-dialog__preview-label {
+  flex: none;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.create-dialog__preview-text {
+  color: var(--color-accent);
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
 }
 
 .create-dialog__input:focus {

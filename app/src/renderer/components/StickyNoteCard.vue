@@ -34,8 +34,9 @@ const emit = defineEmits<{
 
 const isTask = computed(() => props.item?.kind === 'task')
 const isChild = computed(() => props.item?.kind === 'child')
-/** 任务与子任务共用任务纸面布局（子任务多一行本名）。 */
-const isTaskLike = computed(() => isTask.value || isChild.value)
+const isRepeat = computed(() => props.item?.kind === 'repeat')
+/** 任务、子任务与重复任务共用任务纸面布局（子任务多一行本名，重复任务多一枚规则标签）。 */
+const isTaskLike = computed(() => isTask.value || isChild.value || isRepeat.value)
 /** 板上事项带 `statusOnDay`；框内/新建返回的普通 DTO 回退到当前状态。 */
 const statusOnDay = computed<TaskStatus>(() => {
   const item = props.item as (ItemDto & Partial<BoardItemDto>) | null
@@ -56,6 +57,12 @@ const parentBookTitle = computed<string | null>(() => {
   const item = props.item as (ItemDto & Partial<BoardItemDto>) | null
   return item?.parentTitle ?? null
 })
+/** 重复实例的规则标签（仅板上读模型带 repeatLabel；框内/影子没有则为 null）。 */
+const repeatLabel = computed<string | null>(() => {
+  if (!isRepeat.value) return null
+  const item = props.item as (ItemDto & Partial<BoardItemDto>) | null
+  return item?.repeatLabel ?? null
+})
 
 function onOpenDetail(): void {
   if (props.item !== null) emit('openDetail', props.item)
@@ -67,7 +74,7 @@ function onOpenDetail(): void {
     class="note"
     :class="[
       `note--${mode}`,
-      isTask ? 'note--task' : isChild ? 'note--child' : 'note--plain',
+      isTask ? 'note--task' : isChild ? 'note--child' : isRepeat ? 'note--repeat' : 'note--plain',
       { 'note--done': isDone, 'note--cancelled': isCancelled },
     ]"
     :data-item-kind="item === null ? 'missing' : item.kind"
@@ -131,6 +138,9 @@ function onOpenDetail(): void {
           </button>
         </div>
 
+        <p v-if="isRepeat && repeatLabel !== null" class="note__repeat" data-repeat-label>
+          {{ repeatLabel }}
+        </p>
         <p v-if="isChild && parentBookTitle !== null" class="note__parent-book" data-note-parent>
           {{ parentBookTitle }}
         </p>
@@ -192,9 +202,10 @@ function onOpenDetail(): void {
   clip-path: polygon(0 0.6%, 99.5% 0, 100% 99.4%, 0.4% 100%);
 }
 
-/* 独立任务 / 子任务纸色（视觉 4.3/4.4）：浅蓝 #E1EDF5。 */
+/* 独立任务 / 子任务 / 重复任务纸色（视觉 4.3/4.4）：浅蓝 #E1EDF5。 */
 .note--task .note__paper,
-.note--child .note__paper {
+.note--child .note__paper,
+.note--repeat .note__paper {
   background: var(--color-task-blue);
 }
 
@@ -294,18 +305,38 @@ function onOpenDetail(): void {
 }
 
 .note--task .note__title,
-.note--child .note__title {
+.note--child .note__title,
+.note--repeat .note__title {
   padding-right: 26px;
 }
 
 .note--task.note--done .note__title,
-.note--child.note--done .note__title {
+.note--child.note--done .note__title,
+.note--repeat.note--done .note__title {
   padding-right: 50px;
 }
 
 .note--task.note--cancelled .note__title,
-.note--child.note--cancelled .note__title {
+.note--child.note--cancelled .note__title,
+.note--repeat.note--cancelled .note__title {
   padding-right: 76px;
+}
+
+/* 重复任务规则标签：平面小标签，占一行（不绝对定位，避免遮挡正文首行）。 */
+.note__repeat {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0 0 4px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid rgba(53, 101, 89, 0.35);
+  border-radius: 4px;
+  background: rgba(53, 101, 89, 0.1);
+  color: var(--color-accent);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 子任务所属本名：小字弱化，单行省略。 */

@@ -22,6 +22,7 @@ import type {
   PlaceCardInput,
   RecordResult,
   Result,
+  SeriesDto,
   TaskChangeDto,
   TaskStatus,
   TransitionInput,
@@ -66,6 +67,7 @@ export function makeItem(overrides: Partial<ItemDto> = {}): ItemDto {
     trayOrder: 1,
     parentId: null,
     seriesId: null,
+    returnedFromDay: null,
     ...overrides,
   }
 }
@@ -77,8 +79,7 @@ export function makeBoardItem(overrides: Partial<BoardItemDto> = {}): BoardItemD
     statusOnDay: 'pending',
     statusChangeDay: null,
     parentTitle: null,
-    // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
-    // P2f 在 mock 里用规则标签填充后删除本行（p0g 兼容补丁）。
+    // 非重复实例没有规则标签；重复实例用例请显式传 repeatLabel。
     repeatLabel: null,
     ...overrides,
   }
@@ -120,8 +121,7 @@ export function makeSnapshot(
             statusChangeDay: null,
             // 普通 ItemDto 没有本名信息；需要子任务 parentTitle 的用例请直接传 BoardItemDto。
             parentTitle: null,
-            // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
-            // P2f 在 mock 里用规则标签填充后删除本行（p0g 兼容补丁）。
+            // 普通 ItemDto 也没有规则文案；重复实例用例请直接传 BoardItemDto。
             repeatLabel: null,
           },
     ),
@@ -224,6 +224,7 @@ export interface MockApiCalls {
   bookConfirmDone: number
   seriesCreate: number
   seriesSkip: number
+  listArchived: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -264,6 +265,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     bookConfirmDone: 0,
     seriesCreate: 0,
     seriesSkip: 0,
+    listArchived: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -389,6 +391,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
           workLogs: workLogs.map((workLog) => ({ ...workLog })),
           totals: totals(),
         })
+      },
+      listArchived: async () => {
+        calls.listArchived += 1
+        // 占位空归档：p2h 需要非空归档样本时直接覆盖此方法。
+        return ok({ items: [], books: [] })
       },
     },
     board: {
@@ -523,6 +530,8 @@ export class FakeBoardSource implements BoardDataSource {
     bookListTray: 0,
     bookDetail: 0,
     bookConfirmDone: 0,
+    seriesCreate: 0,
+    seriesSkip: 0,
   }
   todayImpl: (() => Promise<Day>) | null = null
   createImpl: (() => Promise<ItemDto>) | null = null
@@ -538,6 +547,8 @@ export class FakeBoardSource implements BoardDataSource {
   detailImpl: ((itemId: string) => Promise<ItemDetailDto>) | null = null
   bookDetailImpl: ((bookId: string) => Promise<BookDetailDto>) | null = null
   confirmBookDoneImpl: ((input: ConfirmBookDoneInput) => Promise<BookSummaryDto>) | null = null
+  createRepeatImpl: ((input: CreateRepeatInput) => Promise<SeriesDto>) | null = null
+  skipRepeatImpl: ((input: { seriesId: string; originDay: Day }) => Promise<void>) | null = null
   /** 最近一次 createTask / transition / record / book 命令的入参；用来断言 payload 形状。 */
   lastCreateTaskInput: CreateTaskInput | null = null
   lastTransitionInput: TransitionInput | null = null
@@ -546,6 +557,8 @@ export class FakeBoardSource implements BoardDataSource {
   lastAddChildInput: AddChildInput | null = null
   lastBookDetailId: string | null = null
   lastConfirmBookDoneInput: ConfirmBookDoneInput | null = null
+  lastCreateRepeatInput: CreateRepeatInput | null = null
+  lastSkipRepeatInput: { seriesId: string; originDay: Day } | null = null
 
   async today(): Promise<Day> {
     this.calls.today += 1
@@ -748,6 +761,27 @@ export class FakeBoardSource implements BoardDataSource {
     this.bookTray = this.bookTray.filter((book) => book.id !== input.bookId)
     return archived
   }
+
+  /** 默认：返回一条 series（规则标签用 shared 纯函数现算），不模拟物化。 */
+  async createRepeat(input: CreateRepeatInput): Promise<SeriesDto> {
+    this.calls.seriesCreate += 1
+    this.lastCreateRepeatInput = input
+    if (this.createRepeatImpl) return this.createRepeatImpl(input)
+    return {
+      id: 'series-1',
+      kind: 'task',
+      rule: input.rule,
+      ruleLabel: formatRepeatRule(input.rule),
+      version: 1,
+    }
+  }
+
+  /** 默认：跳过成功（记录入参即可）。 */
+  async skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void> {
+    this.calls.seriesSkip += 1
+    this.lastSkipRepeatInput = input
+    if (this.skipRepeatImpl) return this.skipRepeatImpl(input)
+  }
 }
 
 /** 便于测试构造某日状态不同的板面事项。 */
@@ -762,8 +796,7 @@ export function makeBoardItemOnDay(
     statusOnDay,
     statusChangeDay,
     parentTitle: null,
-    // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
-    // P2f 在 mock 里用规则标签填充后删除本行（p0g 兼容补丁）。
+    // 非重复实例没有规则标签；重复实例用例请显式传 repeatLabel。
     repeatLabel: null,
   }
 }

@@ -17,6 +17,7 @@ import type {
   ConfirmBookDoneInput,
   CreateBookInput,
   CreatePlainNoteInput,
+  CreateRepeatInput,
   CreateTaskInput,
   Day,
   ItemDetailDto,
@@ -25,6 +26,7 @@ import type {
   PlaceCardInput,
   RecordResult,
   RemoveCardInput,
+  SeriesDto,
   TransitionInput,
   TransitionResult,
   WorkLogInput,
@@ -64,4 +66,8 @@ export interface BoardDataSource {
   bookDetail(bookId: string): Promise<BookDetailDto>
   /** 整本确认归档；`confirmedRemaining` 与服务端重算不一致时按 STALE_VERSION 拒绝。 */
   confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto>
+  /** 新建重复规则；成功返回序列（含规则标签）。当天实例由数据层在访问板面时物化。 */
+  createRepeat(input: CreateRepeatInput): Promise<SeriesDto>
+  /** 删除某一次重复实例（保留屏蔽键，后续仍按规则出现）。 */
+  skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void>
 }

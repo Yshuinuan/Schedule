@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import StickyNoteCard from '../../src/renderer/components/StickyNoteCard.vue'
-import type { ItemDto } from '../../src/shared/api'
+import type { BoardItemDto, ItemDto } from '../../src/shared/api'
 import { makeBoardItem, makeBoardItemOnDay, makeChild } from './testDoubles'
 
 const ITEM: ItemDto = {
@@ -20,6 +20,7 @@ const ITEM: ItemDto = {
   trayOrder: 1,
   parentId: null,
   seriesId: null,
+  returnedFromDay: null,
 }
 
 const TASK: ItemDto = {
@@ -220,5 +221,47 @@ describe('StickyNoteCard：子任务纸面', () => {
       props: { item: child, mode: 'board', parentTitle: '数学复习' },
     })
     expect(wrapper.find('[data-note-parent]').text()).toBe('数学复习')
+  })
+})
+
+describe('StickyNoteCard：重复任务纸面', () => {
+  function makeRepeatCard(overrides: Partial<BoardItemDto> = {}): BoardItemDto {
+    return makeBoardItem({
+      id: 'repeat-1',
+      kind: 'repeat',
+      title: '每日整理错题',
+      bodyMd: '每天 10 分钟',
+      repeatLabel: '每日',
+      seriesId: 'series-1',
+      ...overrides,
+    })
+  }
+
+  it('repeatLabel 存在时左上角渲染规则标签，纸面沿用任务纸色', () => {
+    const wrapper = mount(StickyNoteCard, { props: { item: makeRepeatCard() } })
+    expect(wrapper.find('.note').classes()).toContain('note--repeat')
+    expect(wrapper.find('[data-repeat-label]').text()).toBe('每日')
+    // 标签在流内占一行（不是绝对定位），不会覆盖正文首行。
+    expect(wrapper.find('[data-repeat-label]').attributes('style') ?? '').not.toContain('absolute')
+    // 标签在标题之前（同一列流式排布，不覆盖正文）。
+    const label = wrapper.find('[data-repeat-label]').element
+    const title = wrapper.find('[data-note-title]').element
+    expect(label.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('普通任务/普通便签不显示规则标签', () => {
+    const task = mount(StickyNoteCard, { props: { item: TASK } })
+    expect(task.find('[data-repeat-label]').exists()).toBe(false)
+    const plain = mount(StickyNoteCard, { props: { item: ITEM } })
+    expect(plain.find('[data-repeat-label]').exists()).toBe(false)
+  })
+
+  it('重复实例可复用完成态（划线 + 勾）与详情入口', () => {
+    const wrapper = mount(StickyNoteCard, {
+      props: { item: makeRepeatCard({ status: 'done', statusOnDay: 'done' }) },
+    })
+    expect(wrapper.find('.note').classes()).toContain('note--done')
+    expect(wrapper.find('[data-task-check]').exists()).toBe(true)
+    expect(wrapper.find('[data-task-expand]').exists()).toBe(true)
   })
 })

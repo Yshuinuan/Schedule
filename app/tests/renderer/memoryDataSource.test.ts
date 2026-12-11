@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { Day } from '../../src/shared/api'
+import type { Day, RepeatRuleDto } from '../../src/shared/api'
 import { createMemoryDataSource } from '../../src/renderer/data/memoryDataSource'
 
 const TODAY: Day = '2026-12-10'
@@ -666,5 +666,162 @@ describe('memoryDataSource：便签本与子任务', () => {
     ).rejects.toThrow('50')
     const book = await source.createBook({ title: '数学复习' })
     await expect(source.addBookChild({ bookId: book.id, title: ' ' })).rejects.toThrow('不能为空')
+  })
+})
+
+describe('memoryDataSource：重复任务（物化 / skip）', () => {
+  function dailyRule(overrides: Partial<RepeatRuleDto> = {}): RepeatRuleDto {
+    return {
+      startDay: TODAY,
+      untilDay: null,
+      frequency: 'daily',
+      intervalN: 1,
+      weekdays: [],
+      ...overrides,
+    }
+  }
+
+  it('建每日规则：立刻物化起始日实例，getBoard 带 repeatLabel；不重复生成', async () => {
+    const source = makeSource()
+    const series = await source.createRepeat({
+      title: '整理错题',
+      bodyMd: '每天 10 分钟',
+      priority: 2,
+      estimateMin: 15,
+      rule: dailyRule(),
+    })
+    expect(series).toMatchObject({ kind: 'task', ruleLabel: '每日', version: 1 })
+    expect(series.rule).toMatchObject({ frequency: 'daily', intervalN: 1, weekdays: [] })
+
+    const first = await source.getBoard(TODAY)
+    const instances = Object.values(first.itemsById).filter((item) => item.kind === 'repeat')
+    expect(instances).toHaveLength(1)
+    expect(instances[0]).toMatchObject({
+      title: '整理错题',
+      seriesId: series.id,
+      originDay: TODAY,
+      repeatLabel: '每日',
+      priority: 2,
+      estimateMin: 15,
+    })
+    expect(first.cards).toHaveLength(1)
+
+    // 幂等：再访问三次仍只有一条实例。
+    await source.getBoard(TODAY)
+    await source.getBoard(TODAY)
+    const third = await source.getBoard(TODAY)
+    expect(Object.values(third.itemsById).filter((item) => item.kind === 'repeat')).toHaveLength(1)
+    expect(third.cards).toHaveLength(1)
+    // 重复实例不进便签框。
+    expect(await source.listTray(TODAY)).toHaveLength(0)
+  })
+
+  it('每 2 天：只在起始日、+2 天生成', async () => {
+    const source = makeSource()
+    await source.createRepeat({ title: '隔天', rule: dailyRule({ intervalN: 2 }) })
+    expect((await source.getBoard(TODAY)).cards).toHaveLength(1)
+    expect((await source.getBoard('2026-12-11')).cards).toHaveLength(0)
+    expect((await source.getBoard('2026-12-12')).cards).toHaveLength(1)
+    expect((await source.getBoard('2026-12-13')).cards).toHaveLength(0)
+  })
+
+  it('每周一、三：只在对应星期生成，规则标签为「每周一、三」', async () => {
+    const source = makeSource()
+    await source.createRepeat({
+      title: '周报',
+      rule: {
+        startDay: '2026-12-14',
+        untilDay: null,
+        frequency: 'weekly',
+        intervalN: 1,
+        weekdays: [1, 3],
+      },
+    })
+    // 起始日 12-14 是周一 → 当天到期；周二不到期；周三到期；下一周周一、周三仍到期。
+    const monday = await source.getBoard('2026-12-14')
+    expect(Object.values(monday.itemsById)[0]).toMatchObject({ repeatLabel: '每周一、三' })
+    expect((await source.getBoard('2026-12-15')).cards).toHaveLength(0)
+    expect((await source.getBoard('2026-12-16')).cards).toHaveLength(1)
+    expect((await source.getBoard('2026-12-21')).cards).toHaveLength(1)
+    expect((await source.getBoard('2026-12-23')).cards).toHaveLength(1)
+  })
+
+  it('skip：删除当天实例且不再生成；其它日期不受影响；重复 skip 幂等', async () => {
+    const source = makeSource()
+    const series = await source.createRepeat({ title: '每日', rule: dailyRule() })
+    const todayView = await source.getBoard(TODAY)
+    const instance = Object.values(todayView.itemsById)[0]
+    if (!instance) throw new Error('缺少实例')
+
+    await source.skipRepeat({ seriesId: series.id, originDay: TODAY })
+    expect((await source.getBoard(TODAY)).cards).toHaveLength(0)
+    expect((await source.getBoard('2026-12-11')).cards).toHaveLength(1)
+
+    // 幂等：再次跳过同一天仍成功。
+    await expect(
+      source.skipRepeat({ seriesId: series.id, originDay: TODAY }),
+    ).resolves.toBeUndefined()
+    expect((await source.getBoard(TODAY)).cards).toHaveLength(0)
+  })
+
+  it('untilDay 边界：结束日含、之后不再生成', async () => {
+    const source = makeSource()
+    await source.createRepeat({ title: '限时', rule: dailyRule({ untilDay: '2026-12-11' }) })
+    expect((await source.getBoard(TODAY)).cards).toHaveLength(1)
+    expect((await source.getBoard('2026-12-11')).cards).toHaveLength(1)
+    expect((await source.getBoard('2026-12-12')).cards).toHaveLength(0)
+  })
+
+  it('当前阶段不支持重复实例的状态变更（与主进程一致）', async () => {
+    const source = makeSource()
+    await source.createRepeat({ title: '每日', rule: dailyRule() })
+    const view = await source.getBoard(TODAY)
+    const instance = Object.values(view.itemsById)[0]
+    if (!instance) throw new Error('缺少实例')
+    await expect(
+      source.transition({
+        itemId: instance.id,
+        target: 'done',
+        effectiveDay: TODAY,
+        expectedVersion: instance.version,
+      }),
+    ).rejects.toThrow('只支持独立任务与子任务')
+  })
+
+  it('规则校验：间隔 0 / daily 带星期 / weekly 空星期 / 结束日早于起始日 / 星期越界或重复', async () => {
+    const source = makeSource()
+    await expect(
+      source.createRepeat({ title: 'x', rule: dailyRule({ intervalN: 0 }) }),
+    ).rejects.toThrow('间隔')
+    await expect(
+      source.createRepeat({ title: 'x', rule: dailyRule({ weekdays: [1] }) }),
+    ).rejects.toThrow('不能指定星期')
+    await expect(
+      source.createRepeat({
+        title: 'x',
+        rule: { ...dailyRule(), frequency: 'weekly', weekdays: [] },
+      }),
+    ).rejects.toThrow('至少选择')
+    await expect(
+      source.createRepeat({
+        title: 'x',
+        rule: { ...dailyRule(), untilDay: '2026-12-09' },
+      }),
+    ).rejects.toThrow('结束日期')
+    await expect(
+      source.createRepeat({
+        title: 'x',
+        rule: { ...dailyRule(), frequency: 'weekly', weekdays: [1, 1] },
+      }),
+    ).rejects.toThrow('重复')
+    await expect(
+      source.createRepeat({
+        title: 'x',
+        rule: { ...dailyRule(), frequency: 'weekly', weekdays: [7] },
+      }),
+    ).rejects.toThrow('0–6')
+    await expect(
+      source.createRepeat({ title: '   ', rule: dailyRule() }),
+    ).rejects.toThrow('任务名')
   })
 })

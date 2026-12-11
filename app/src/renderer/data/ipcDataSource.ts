@@ -19,6 +19,7 @@ import type {
   ConfirmBookDoneInput,
   CreateBookInput,
   CreatePlainNoteInput,
+  CreateRepeatInput,
   CreateTaskInput,
   Day,
   ItemDetailDto,
@@ -28,6 +29,7 @@ import type {
   RecordResult,
   RemoveCardInput,
   Result,
+  SeriesDto,
   TransitionInput,
   TransitionResult,
   WorkLogInput,
@@ -144,6 +146,14 @@ export function createIpcDataSource(
 
     async confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto> {
       return unwrapResult(await api.book.confirmDone(input))
+    },
+
+    async createRepeat(input: CreateRepeatInput): Promise<SeriesDto> {
+      return unwrapResult(await api.series.create(input))
+    },
+
+    async skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void> {
+      return unwrapResult(await api.series.skip(input))
     },
   }
 }

@@ -5,16 +5,23 @@
  * 规则来源：视觉 4.3 节（纸面两行属性）、P1b 契约（title 1–200、priority 0–3、
  * estimateMin 1–10000 的整数分钟、dueDay 合法本地日期或 null）。
  */
-import type { CreateBookInput, CreateTaskInput, Day, ItemDto } from '../../shared/api'
+import type {
+  CreateBookInput,
+  CreateRepeatInput,
+  CreateTaskInput,
+  Day,
+  ItemDto,
+} from '../../shared/api'
 import { isValidDay } from '../../shared/date'
 
-export type NoteType = 'plain' | 'task' | 'book'
+export type NoteType = 'plain' | 'task' | 'book' | 'repeat'
 
-/** 新建面板提交给页面的载荷：普通便签 / 独立任务 / 便签本三条路径不混用。 */
+/** 新建面板提交给页面的载荷：四条创建路径不混用。 */
 export type CreateNotePayload =
   | { kind: 'plain'; bodyMd: string }
   | { kind: 'task'; input: CreateTaskInput }
   | { kind: 'book'; input: CreateBookInput }
+  | { kind: 'repeat'; input: CreateRepeatInput }
 
 export const TASK_TITLE_MAX = 200
 export const ESTIMATE_MIN_MIN = 1

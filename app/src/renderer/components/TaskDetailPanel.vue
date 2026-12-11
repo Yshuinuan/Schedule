@@ -6,7 +6,7 @@
  * 只负责展示与收集输入：状态操作/记录提交都 emit 给页面，由 store 走 BoardDataSource，
  * 成功后由 store 重新拉快照（面板不自行猜状态）。
  */
-import { computed, onMounted, onUnmounted, reactive, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
 import type { BoardItemDto, Day, ItemDetailDto, WorkLogInput } from '../../shared/api'
 import { statusLabel } from '../lib/taskStatus'
@@ -25,15 +25,22 @@ interface Props {
   today: Day
   actions: TaskAction[]
   hint: string
+  /** 重复实例所属 seriesId（仅 kind==='repeat' 有值）：删除本次要用它。 */
+  seriesId?: string | null
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  seriesId: null,
+})
 
 const emit = defineEmits<{
   close: []
   transition: [target: TaskActionTarget]
   record: [input: WorkLogInput]
+  skip: []
 }>()
+
+const skipConfirmOpen = ref(false)
 
 const form = reactive({
   workDay: props.defaultDay,
@@ -53,7 +60,10 @@ function resetForm(): void {
 
 watch(
   () => [props.item?.id, props.defaultDay] as const,
-  () => resetForm(),
+  () => {
+    resetForm()
+    skipConfirmOpen.value = false
+  },
 )
 
 const itemId = computed(() => props.item?.id ?? '')
@@ -86,6 +96,12 @@ function onKeydown(event: KeyboardEvent): void {
     event.preventDefault()
     emit('close')
   }
+}
+
+function confirmSkip(): void {
+  if (props.seriesId === null || props.saving) return
+  skipConfirmOpen.value = false
+  emit('skip')
 }
 
 onMounted(() => {
@@ -137,6 +153,13 @@ onUnmounted(() => {
               变更于 {{ formatWorkDayLabel(item.statusChangeDay) }}
             </span>
           </div>
+          <p
+            v-if="item.kind === 'repeat'"
+            class="task-detail__rule"
+            data-detail-repeat-rule
+          >
+            重复规则 · {{ item.repeatLabel ?? '自定义' }}
+          </p>
           <dl class="task-detail__meta">
             <div class="task-detail__meta-row">
               <dt>截止日期</dt>
@@ -266,7 +289,7 @@ onUnmounted(() => {
 
         <section class="task-detail__section">
           <h3 class="task-detail__section-title">状态</h3>
-          <div class="task-detail__actions">
+          <div v-if="item.kind !== 'repeat'" class="task-detail__actions">
             <button
               v-for="action in actions"
               :key="action.kind"
@@ -280,6 +303,53 @@ onUnmounted(() => {
             </button>
           </div>
           <p class="task-detail__hint" data-detail-hint>{{ hint }}</p>
+          <p
+            v-if="item.kind === 'repeat'"
+            class="task-detail__hint"
+            data-repeat-action-hint
+          >
+            当前阶段重复任务只支持「删除本次」；完成与撤销将在后续版本提供。
+          </p>
+
+          <div v-if="item.kind === 'repeat'" class="task-detail__skip">
+            <button
+              v-if="!skipConfirmOpen"
+              class="task-detail__button task-detail__button--danger"
+              data-skip-button
+              type="button"
+              :disabled="saving || seriesId === null"
+              @click="skipConfirmOpen = true"
+            >
+              删除本次
+            </button>
+            <div v-else class="task-detail__confirm" data-skip-confirm>
+              <p class="task-detail__confirm-text" data-skip-confirm-text>
+                删除这一次？后续仍会按规则出现
+              </p>
+              <div class="task-detail__confirm-actions">
+                <button
+                  class="task-detail__button"
+                  data-skip-cancel
+                  type="button"
+                  @click="skipConfirmOpen = false"
+                >
+                  取消
+                </button>
+                <button
+                  class="task-detail__button task-detail__button--danger"
+                  data-skip-confirm-yes
+                  type="button"
+                  :disabled="saving || seriesId === null"
+                  @click="confirmSkip"
+                >
+                  删除本次
+                </button>
+              </div>
+            </div>
+            <p v-if="seriesId === null" class="task-detail__hint" data-skip-unavailable>
+              缺少重复规则信息，暂时无法删除本次。
+            </p>
+          </div>
         </section>
       </template>
     </div>
@@ -416,7 +486,7 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px var(--space-control);
-  margin: 0;
+  margin: 8px 0 0;
 }
 
 .task-detail__meta-row {
@@ -574,5 +644,53 @@ onUnmounted(() => {
   color: var(--color-muted);
   font-size: 11px;
   line-height: 1.6;
+}
+
+/* 重复任务：规则标签与「删除本次」二次确认 */
+.task-detail__rule {
+  margin: 6px 0 0;
+  padding: 3px 8px;
+  align-self: flex-start;
+  border: 1px solid rgba(53, 101, 89, 0.3);
+  border-radius: 4px;
+  background: rgba(53, 101, 89, 0.08);
+  color: var(--color-accent);
+  font-size: var(--text-aux);
+  line-height: 1.5;
+}
+
+.task-detail__skip {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--color-line);
+}
+
+.task-detail__button--danger {
+  border-color: rgba(150, 63, 56, 0.5);
+  color: var(--color-error);
+}
+
+.task-detail__button--danger:hover:not(:disabled) {
+  background: rgba(150, 63, 56, 0.08);
+}
+
+.task-detail__confirm {
+  padding: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: rgba(250, 249, 244, 0.85);
+}
+
+.task-detail__confirm-text {
+  margin: 0 0 8px;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  line-height: 1.6;
+}
+
+.task-detail__confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 </style>

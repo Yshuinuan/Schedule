@@ -17,6 +17,7 @@ import type {
   BookDetailDto,
   BookSummaryDto,
   CreateBookInput,
+  CreateRepeatInput,
   CreateTaskInput,
   Day,
   ItemDetailDto,
@@ -175,19 +176,25 @@ export const useBoardStore = defineStore('board', () => {
     if (boardItem) return boardItem
     const loaded = detail.value
     if (loaded !== null) {
-      // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的，会暂时不显示规则标签；
-      // P2f 用真实规则标签后删除本行（p0g 兼容补丁）。
       return {
         ...loaded.item,
         statusOnDay: loaded.item.status,
         statusChangeDay: null,
         parentTitle: parentTitleFor(loaded.item),
+        // ItemDetailDto 不带 repeatLabel：重复实例的详情面板都从板上卡打开，
+        // 走到这里时没有规则文案来源，保持 null 由面板显示「自定义」。
         repeatLabel: null,
       }
     }
     return null
   })
   const detailStatus = computed<TaskStatus>(() => detailItem.value?.statusOnDay ?? 'pending')
+  /** 重复实例所属 seriesId（仅 kind==='repeat' 有值；「删除本次」要用）。 */
+  const detailSeriesId = computed<string | null>(() => {
+    const item = detailItem.value
+    if (item === null || item.kind !== 'repeat') return null
+    return item.seriesId
+  })
   /**
    * 面板可用操作：按当日状态给候选，并剔除「目标状态等于当前整体状态」的项
    * （后端会以 INVALID_INPUT「状态未变化」拒绝，历史板补记时尤其容易撞上）。
@@ -226,8 +233,8 @@ export const useBoardStore = defineStore('board', () => {
               statusOnDay: item.status,
               statusChangeDay: null,
               parentTitle: parentTitleFor(item),
-              // repeatLabel 占位：null = 非重复实例，对 kind==='repeat' 的卡是错的；
-              // P2f 用真实规则标签后删除本行（p0g 兼容补丁）。
+              // 重复实例只由数据层物化到板上、不会出现在框/新建返回里；
+              // 若真走到这里（例如外部注入），没有规则文案来源，保持 null。
               repeatLabel: null,
             }
     }
@@ -559,6 +566,51 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
+  /** 新建重复规则：成功后数据层会物化起始日实例，重拉当前板面与框。 */
+  async function createRepeat(input: CreateRepeatInput): Promise<boolean> {
+    if (!dataSource) return false
+    saving.value = true
+    lastError.value = null
+    try {
+      await dataSource.createRepeat(input)
+      // 数据层在 board.get 时物化当天实例：整页重拉（板 + 框 + 本）。
+      await loadDay(currentDay.value)
+      return true
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /**
+   * 删除这一次（重复实例）：`series.skip({ seriesId, originDay })`，
+   * 成功后卡片从板面消失并重拉快照；listTray 不受影响（实例从不在框里）。
+   */
+  async function skipRepeatInstance(): Promise<boolean> {
+    if (!dataSource) return false
+    const item = detailItem.value
+    const seriesId = detailSeriesId.value
+    if (item === null || item.kind !== 'repeat' || seriesId === null) {
+      detailError.value = '缺少重复规则信息，暂时无法删除本次'
+      return false
+    }
+    detailSaving.value = true
+    detailError.value = null
+    try {
+      await dataSource.skipRepeat({ seriesId, originDay: item.originDay })
+      closeDetail()
+      await loadDay(currentDay.value)
+      return true
+    } catch (error) {
+      detailError.value = mapDataError(error)
+      return false
+    } finally {
+      detailSaving.value = false
+    }
+  }
+
   /** 新建便签本：成功后刷新框（本进框末位）。 */
   async function createBook(input: CreateBookInput): Promise<boolean> {
     if (!dataSource) return false
@@ -742,6 +794,7 @@ export const useBoardStore = defineStore('board', () => {
     detailStatus,
     detailActions,
     detailHint,
+    detailSeriesId,
     detailDefaultDay,
     bookOpen,
     openBookId,
@@ -764,6 +817,8 @@ export const useBoardStore = defineStore('board', () => {
     transitionTask,
     recordWork,
     createBook,
+    createRepeat,
+    skipRepeatInstance,
     openBook,
     closeBook,
     refreshBookDetail,

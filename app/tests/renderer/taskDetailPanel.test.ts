@@ -31,6 +31,7 @@ function mountPanel(options: {
   workLogs?: WorkLogDto[]
   error?: string | null
   loading?: boolean
+  seriesId?: string | null
 }): PanelWrapper {
   const item = options.item ?? baseItem({ statusOnDay: options.status ?? 'pending' })
   return mount(TaskDetailPanel, {
@@ -44,6 +45,7 @@ function mountPanel(options: {
       today: TODAY,
       actions: actionsForStatus(options.status ?? item.statusOnDay),
       hint: statusHint(options.status ?? item.statusOnDay),
+      seriesId: options.seriesId ?? null,
     },
   }) as unknown as PanelWrapper
 }
@@ -204,6 +206,81 @@ describe('TaskDetailPanel：状态操作按钮', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+})
+
+describe('TaskDetailPanel：重复任务与删除本次', () => {
+  function repeatItem(overrides: Partial<BoardItemDto> = {}): BoardItemDto {
+    return baseItem({
+      id: 'repeat-1',
+      kind: 'repeat',
+      title: '每周整理错题',
+      repeatLabel: '每周一、三',
+      seriesId: 'series-1',
+      ...overrides,
+    })
+  }
+
+  it('重复任务显示规则标签；普通任务不显示', () => {
+    const wrapper = mountPanel({ item: repeatItem(), seriesId: 'series-1' })
+    expect(wrapper.find('[data-detail-repeat-rule]').text()).toBe('重复规则 · 每周一、三')
+    wrapper.unmount()
+
+    const task = mountPanel({})
+    expect(task.find('[data-detail-repeat-rule]').exists()).toBe(false)
+    task.unmount()
+  })
+
+  it('repeatLabel 缺失时规则显示「自定义」且仍可删除', () => {
+    const wrapper = mountPanel({ item: repeatItem({ repeatLabel: null }), seriesId: 'series-1' })
+    expect(wrapper.find('[data-detail-repeat-rule]').text()).toBe('重复规则 · 自定义')
+    expect(wrapper.find('[data-skip-button]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('「删除本次」只在重复任务出现', () => {
+    const repeat = mountPanel({ item: repeatItem(), seriesId: 'series-1' })
+    expect(repeat.find('[data-skip-button]').exists()).toBe(true)
+    repeat.unmount()
+
+    const task = mountPanel({})
+    expect(task.find('[data-skip-button]').exists()).toBe(false)
+    task.unmount()
+  })
+
+  it('点击后二次确认「删除这一次？后续仍会按规则出现」；取消不调用 skip', async () => {
+    const wrapper = mountPanel({ item: repeatItem(), seriesId: 'series-1' })
+    await wrapper.find('[data-skip-button]').trigger('click')
+    expect(wrapper.find('[data-skip-confirm-text]').text()).toBe(
+      '删除这一次？后续仍会按规则出现',
+    )
+    await wrapper.find('[data-skip-cancel]').trigger('click')
+    expect(wrapper.find('[data-skip-confirm]').exists()).toBe(false)
+    expect(wrapper.emitted('skip')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('确认后发出 skip', async () => {
+    const wrapper = mountPanel({ item: repeatItem(), seriesId: 'series-1' })
+    await wrapper.find('[data-skip-button]').trigger('click')
+    await wrapper.find('[data-skip-confirm-yes]').trigger('click')
+    expect(wrapper.emitted('skip')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('重复任务不显示完成/取消按钮，改为说明当前阶段只支持删除本次', () => {
+    const wrapper = mountPanel({ item: repeatItem(), seriesId: 'series-1' })
+    expect(wrapper.find('[data-action]').exists()).toBe(false)
+    expect(wrapper.find('[data-repeat-action-hint]').text()).toContain('只支持「删除本次」')
+    expect(wrapper.find('[data-skip-button]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('缺少 seriesId 时按钮禁用并提示原因', () => {
+    const wrapper = mountPanel({ item: repeatItem(), seriesId: null })
+    expect(wrapper.find('[data-skip-button]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-skip-unavailable]').text()).toContain('缺少重复规则信息')
     wrapper.unmount()
   })
 })

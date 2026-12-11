@@ -20,7 +20,7 @@ describe('ipcDataSource.getBoard 映射：items[] → itemsById', () => {
 
     expect(view.day).toBe(TEST_DAY)
     expect(view.cards).toEqual([card])
-    // board.get 的 items 是 BoardItemDto；makeSnapshot 未显式传按日状态/parentTitle/repeatLabel 时用占位默认值。
+    // board.get 的 items 是 BoardItemDto；makeSnapshot 未显式传按日状态/parentTitle/repeatLabel 时用默认值。
     // 这里保持精确相等，确认映射没有丢失这些字段之外的字段。
     expect(view.itemsById).toEqual({
       'item-9': {
@@ -96,7 +96,7 @@ describe('Result<T> 解包', () => {
     expect(() => unwrapResult(fail<number>('BUSY', '数据库忙', true))).toThrow(BoardDataError)
   })
 
-  it('16 个方法成功时都返回解包后的数据', async () => {
+  it('18 个方法成功时都返回解包后的数据', async () => {
     const { api, calls, state } = makeMockApi()
     const source = createIpcDataSource(api)
 
@@ -198,6 +198,26 @@ describe('Result<T> 解包', () => {
     expect(archivedBook.archived).toBe(true)
     expect(await source.listBookTray()).toHaveLength(1) // mock 的 listTray 不联动 archived，这里只验解包
 
+    // series 域两条命令：入参透传、返回值解包。
+    const createRepeatInput = {
+      title: '整理错题',
+      priority: 2,
+      estimateMin: 15,
+      rule: {
+        startDay: TEST_DAY,
+        untilDay: null,
+        frequency: 'daily' as const,
+        intervalN: 2,
+        weekdays: [] as number[],
+      },
+    }
+    const series = await source.createRepeat(createRepeatInput)
+    expect(state.lastCreateRepeatInput).toEqual(createRepeatInput)
+    expect(series).toMatchObject({ id: 'series-1', ruleLabel: '每 2 天' })
+
+    await source.skipRepeat({ seriesId: series.id, originDay: TEST_DAY })
+    expect(state.lastSkipSeriesInput).toEqual({ seriesId: 'series-1', originDay: TEST_DAY })
+
     expect(calls).toMatchObject({
       today: 1,
       createPlainNote: 1,
@@ -215,6 +235,8 @@ describe('Result<T> 解包', () => {
       bookListTray: 2,
       bookDetail: 1,
       bookConfirmDone: 1,
+      seriesCreate: 1,
+      seriesSkip: 1,
     })
   })
 
@@ -237,7 +259,7 @@ describe('Result<T> 解包', () => {
     expect(caught.conflict).toEqual(latest)
   })
 
-  it('16 个方法都不吞错（每个都 reject BoardDataError）', async () => {
+  it('18 个方法都不吞错（每个都 reject BoardDataError）', async () => {
     const { api } = makeMockApi()
     api.app.today = async () => fail('IO_FAILED', '读失败')
     api.item.createPlainNote = async () => fail('IO_FAILED', '写失败')
@@ -255,6 +277,8 @@ describe('Result<T> 解包', () => {
     api.book.listTray = async () => fail('IO_FAILED', '读失败')
     api.book.detail = async () => fail('IO_FAILED', '读失败')
     api.book.confirmDone = async () => fail('IO_FAILED', '写失败')
+    api.series.create = async () => fail('IO_FAILED', '写失败')
+    api.series.skip = async () => fail('IO_FAILED', '写失败')
     const source = createIpcDataSource(api)
 
     const failures = [
@@ -274,6 +298,17 @@ describe('Result<T> 解包', () => {
       source.listBookTray(),
       source.bookDetail('book-1'),
       source.confirmBookDone({ bookId: 'book-1', expectedVersion: 1, confirmedRemaining: 0 }),
+      source.createRepeat({
+        title: '重复任务',
+        rule: {
+          startDay: TEST_DAY,
+          untilDay: null,
+          frequency: 'daily',
+          intervalN: 1,
+          weekdays: [],
+        },
+      }),
+      source.skipRepeat({ seriesId: 'series-1', originDay: TEST_DAY }),
     ]
     for (const failure of failures) {
       await expect(failure).rejects.toBeInstanceOf(BoardDataError)

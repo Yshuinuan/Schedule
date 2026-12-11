@@ -97,9 +97,14 @@ async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
   let created: boolean
   if (payload.kind === 'plain') created = await store.createPlainNote(payload.bodyMd)
   else if (payload.kind === 'task') created = await store.createTask(payload.input)
+  else if (payload.kind === 'repeat') created = await store.createRepeat(payload.input)
   else created = await store.createBook(payload.input)
   // 失败时保留面板与已填内容，原因由 store 的 lastError 就地显示。
   if (created) store.closeCreate()
+}
+
+function onSkipRepeat(): void {
+  void store.skipRepeatInstance()
 }
 
 function onOpenBook(bookId: string): void {
@@ -205,9 +210,11 @@ function onNext(): void {
           :today="store.today"
           :actions="store.detailActions"
           :hint="store.detailHint"
+          :series-id="store.detailSeriesId"
           @close="store.closeDetail()"
           @transition="onTransitionTask"
           @record="onRecordWork"
+          @skip="onSkipRepeat"
         />
       </div>
 
@@ -232,6 +239,7 @@ function onNext(): void {
       <CreateNoteDialog
         v-if="createOpen"
         :saving="saving"
+        :board-day="store.currentDay"
         @cancel="store.closeCreate()"
         @submit="onSubmitCreate"
       />
