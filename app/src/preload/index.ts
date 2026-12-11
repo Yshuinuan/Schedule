@@ -4,6 +4,8 @@ import type {
   AppApi,
   BoardCardDto,
   BoardSnapshotDto,
+  BookDetailDto,
+  BookSummaryDto,
   Day,
   ItemDetailDto,
   ItemDto,
@@ -44,6 +46,14 @@ const api: AppApi = {
     place: (input) => invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.place, input),
     move: (input) => invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.move, input),
     remove: (input) => invokeWithInput<void, typeof input>(CHANNELS.board.remove, input),
+  },
+  book: {
+    create: (input) => invokeWithInput<BookSummaryDto, typeof input>(CHANNELS.book.create, input),
+    addChild: (input) => invokeWithInput<ItemDto, typeof input>(CHANNELS.book.addChild, input),
+    listTray: () => invoke<BookSummaryDto[]>(CHANNELS.book.listTray),
+    detail: (bookId) => invokeWithInput<BookDetailDto, string>(CHANNELS.book.detail, bookId),
+    confirmDone: (input) =>
+      invokeWithInput<BookSummaryDto, typeof input>(CHANNELS.book.confirmDone, input),
   },
 }
 

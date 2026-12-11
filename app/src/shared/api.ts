@@ -33,6 +33,7 @@ export interface BoardCardDto {
 export interface BoardItemDto extends ItemDto {
   statusOnDay: TaskStatus;                   // 该日生效状态：历史板显示“当天那次完成”，不是“现在已完成”
   statusChangeDay: Day | null;               // 决定该状态的变更发生在哪一天（可补记历史）；从未变更为 null
+  parentTitle: string | null;                // 仅 kind==='child' 有值：所属便签本的名字；其它情况为 null
 }
 
 export interface BoardSnapshotDto {
@@ -81,6 +82,35 @@ export interface ItemDetailDto {
   totals: WorkTotalsDto;
 }
 
+export interface BookSummaryDto {
+  id: string; title: string; bodyMd: string; version: number; trayOrder: number;
+  dueDay: Day | null; priority: number; archived: boolean;
+  childCount: number;                        // 全部子任务数（含已取消）
+  doneCount: number;                         // status === 'done' 的子任务数
+  cancelledCount: number;                    // status === 'cancelled' 的子任务数；单独计数，不计入 remainingCount
+  remainingCount: number;                    // 仍需执行 = pending + in_progress（不含 cancelled 与 done）
+  estimateMinTotal: number | null;           // 子任务预计之和；全部未设预计（均为 null）时为 null，而不是 0
+  actualMinTotal: number;                    // 子任务实际投入分钟之和；必须先按子任务聚合 work_log 再求和，不得多表 join 直接 SUM（会把分钟重复累加）
+}
+
+export interface CreateBookInput {
+  title: string;                             // trim 后 1–200
+  bodyMd?: string;
+  dueDay?: Day | null;
+  priority?: number;
+  children?: string[];                       // 快速列表：每个子任务名；上限 50 项，逐项 trim 非空
+}
+export interface AddChildInput { bookId: string; title: string }
+export interface ConfirmBookDoneInput {
+  bookId: string;
+  expectedVersion: number;
+  confirmedRemaining: number;                // 用户在确认框里看到的「仍需执行数」（即当时的 remainingCount）；与服务端重算不一致 → STALE_VERSION，防“看到 2 项未完成、实际已变 0 项”的陈旧确认
+}
+export interface BookDetailDto {
+  book: BookSummaryDto;
+  children: ItemDto[];                       // 按 childOrder, id 升序（本内叠放顺序与点标题翻页都依赖该顺序）
+}
+
 export type AppErrorCode =
   | 'INVALID_INPUT' | 'STALE_VERSION' | 'REFERENCED' | 'BUSY' | 'IO_FAILED' | 'API_FAILED'
   | 'NOT_IMPLEMENTED';                       // 本轮 P0 桩用，P1 实现后不再返回
@@ -109,5 +139,12 @@ export interface AppApi {
     place(input: PlaceCardInput): Promise<Result<BoardCardDto>>;
     move(input: MoveCardInput): Promise<Result<BoardCardDto>>;
     remove(input: RemoveCardInput): Promise<Result<void>>;
+  };
+  book: {
+    create(input: CreateBookInput): Promise<Result<BookSummaryDto>>;
+    addChild(input: AddChildInput): Promise<Result<ItemDto>>;
+    listTray(): Promise<Result<BookSummaryDto[]>>;
+    detail(bookId: string): Promise<Result<BookDetailDto>>;
+    confirmDone(input: ConfirmBookDoneInput): Promise<Result<BookSummaryDto>>;
   };
 }

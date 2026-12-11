@@ -137,9 +137,29 @@ app/
   读模型必须能区分（数据库规范要求），不得把未填归一成 0。**
   `target` 直接用 `TaskStatus` 联合类型，`pending` 即「撤销完成 / 撤销取消」，
   没有独立的 `undo` 枚举。由 P1d 实现、P2e 消费。
-- **`src/shared/channels.ts`**：11 个通道名常量（`app.today`、`item.createPlainNote`、
+- **便签本契约（P0f 增补）**：新增 `book` 域五条命令——
+  `book.create(CreateBookInput) → BookSummaryDto`（标题 trim 1–200，可选正文 / 截止 / 优先级，
+  可带 `children: string[]` 快速列表，上限 50 项逐项 trim 非空）、`book.addChild({ bookId, title }) →
+  ItemDto`、`book.listTray() → BookSummaryDto[]`（**无参数**：本不按日，不要为对称塞 `day`）、
+  `book.detail(bookId) → BookDetailDto { book, children }`、`book.confirmDone(ConfirmBookDoneInput)
+  → BookSummaryDto`。
+  `BookDetailDto.children` 是 `ItemDto[]`，**按 `childOrder, id` 升序**——本内叠放顺序与点标题
+  翻页都依赖它，读模型不要重排。
+  `BookSummaryDto` 计数口径：`childCount` = 全部子任务（含已取消）；`doneCount` =
+  `status === 'done'`；`cancelledCount` 单独计数；**`remainingCount` = `pending` + `in_progress`
+  （不含 `cancelled` 与 `done`）**。`estimateMinTotal` = 子任务预计之和，**全部未设预计时为 `null`
+  而不是 0**；`actualMinTotal` = 子任务实际投入之和，必须**先按子任务聚合 `work_log` 再求和**
+  （不得多表 join 直接 `SUM`，否则分钟被重复累加）。
+  `ConfirmBookDoneInput.confirmedRemaining` = 用户在确认框里看到的「仍需执行数」（即当时的
+  `remainingCount`）；服务端重算与它不一致 → `STALE_VERSION`，用于拦住「看到 2 项未完成、
+  实际已变 0 项」的陈旧确认。`BookDetailDto.book` 同样带 `remainingCount`，确认框展示与
+  对账都用它。由 P1e 实现、P2f 消费。
+- **`BoardItemDto.parentTitle`**（P0f 增补）：仅 `kind === 'child'` 有值，= 所属便签本的名字
+  （`board.get` 读模型填充）；其它情况一律 `null`。
+- **`src/shared/channels.ts`**：16 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `board.get/place/move/remove`）。禁止手写通道名字符串。
+  `board.get/place/move/remove`、`book.create/addChild/listTray/detail/confirmDone`）。
+  禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
@@ -147,7 +167,7 @@ app/
   「只允许已注册通道 + 只信任主窗口主 frame + Zod 校验 + 任何 throw 变成 `{ ok:false, error }`」。
 - **`src/main/ipc/handlers/index.ts`**：`registerAllHandlers()` 登记点；
   **阶段 0 空实现**，P1 在此登记 `app.today` / `item.*` / `board.*` 的真实 handler。
-- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board }`，只桥接上述通道，
+- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book }`，只桥接上述通道，
   不做业务逻辑；渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
 
 ### 校验库选择：Zod
