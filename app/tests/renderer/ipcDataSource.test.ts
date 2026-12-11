@@ -20,7 +20,10 @@ describe('ipcDataSource.getBoard 映射：items[] → itemsById', () => {
 
     expect(view.day).toBe(TEST_DAY)
     expect(view.cards).toEqual([card])
-    expect(view.itemsById).toEqual({ 'item-9': item })
+    // board.get 的 items 是 BoardItemDto：按日状态字段由 P2e 改为真实按日状态；此处按占位契约精确相等。
+    expect(view.itemsById).toEqual({
+      'item-9': { ...item, statusOnDay: 'pending', statusChangeDay: null },
+    })
   })
 
   it('空 items 得到空 itemsById（不报错、不画假内容）', async () => {

@@ -12,6 +12,8 @@ import type {
   ItemDto,
   MoveCardInput,
   Result,
+  TransitionInput,
+  WorkLogInput,
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
 import type { BoardViewData } from '../../src/renderer/data/types'
@@ -72,7 +74,12 @@ export function makeSnapshot(
   cards: BoardCardDto[],
   items: ItemDto[],
 ): BoardSnapshotDto {
-  return { day, cards, items }
+  // P2e 改为传真实按日状态；这里先做编译过渡占位（statusOnDay 取当前状态、statusChangeDay 置 null）。
+  return {
+    day,
+    cards,
+    items: items.map((item) => ({ ...item, statusOnDay: item.status, statusChangeDay: null })),
+  }
 }
 
 export interface MockApiCalls {
@@ -80,15 +87,20 @@ export interface MockApiCalls {
   createPlainNote: number
   createTask: number
   listTray: number
+  transition: number
+  record: number
+  detail: number
   getBoard: number
   place: number
   move: number
   remove: number
 }
 
-/** `makeMockApi` 的最近调用状态；p2c 用它断言 `createTask` 的入参形状。 */
+/** `makeMockApi` 的最近调用状态；p2c/p2e 用它断言 `createTask` / `transition` / `record` 的入参形状。 */
 export interface MockApiState {
   lastCreateTaskInput: CreateTaskInput | null
+  lastTransitionInput: TransitionInput | null
+  lastRecordInput: WorkLogInput | null
 }
 
 /** 默认全部成功的 AppApi 替身；测试可按需替换单个方法并检查调用次数。 */
@@ -98,12 +110,19 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     createPlainNote: 0,
     createTask: 0,
     listTray: 0,
+    transition: 0,
+    record: 0,
+    detail: 0,
     getBoard: 0,
     place: 0,
     move: 0,
     remove: 0,
   }
-  const state: MockApiState = { lastCreateTaskInput: null }
+  const state: MockApiState = {
+    lastCreateTaskInput: null,
+    lastTransitionInput: null,
+    lastRecordInput: null,
+  }
   const item = makeItem()
   const card = makeCard()
   const api: AppApi = {
@@ -135,6 +154,51 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       listTray: async () => {
         calls.listTray += 1
         return ok([item])
+      },
+      transition: async (input) => {
+        calls.transition += 1
+        state.lastTransitionInput = input
+        return ok({
+          item: makeItem({ status: input.target }),
+          change: {
+            id: 'change-1',
+            itemId: input.itemId,
+            effectiveDay: input.effectiveDay,
+            recordedAt: '2026-12-12T00:00:00.000Z',
+            seq: 1,
+            fromState: 'pending',
+            toState: input.target,
+            reason: input.reason ?? null,
+            reversesId: null,
+          },
+        })
+      },
+      record: async (input) => {
+        calls.record += 1
+        state.lastRecordInput = input
+        return ok({
+          workLog: {
+            id: 'work-log-1',
+            itemId: input.itemId,
+            workDay: input.workDay,
+            minutes: input.minutes ?? null,
+            activity: input.activity ?? '',
+            outcome: input.outcome ?? '',
+            difficulty: input.difficulty ?? '',
+            nextStep: input.nextStep ?? '',
+            createdAt: '2026-12-12T00:00:00.000Z',
+          },
+          totals: { actualMin: input.minutes ?? 0, workLogCount: 1 },
+        })
+      },
+      detail: async () => {
+        calls.detail += 1
+        return ok({
+          item,
+          changes: [],
+          workLogs: [],
+          totals: { actualMin: 0, workLogCount: 0 },
+        })
       },
     },
     board: {

@@ -94,7 +94,13 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
       return withImmediateTransaction(db, () => {
         ensureBoardRow(db, day, clock.now().toISOString())
         // 一次查出卡片与卡片对应事项；items 与 cards 同序，只含当日已上板事项。
-        return { day, cards: listCards(db, day), items: listItemsOnBoard(db, day) }
+        // 语义占位，仅用于编译过渡；历史日会画错，必须由 P1d 改为按 effective_day 折叠后删除本占位。
+        const items = listItemsOnBoard(db, day).map((item) => ({
+          ...item,
+          statusOnDay: item.status,
+          statusChangeDay: null,
+        }))
+        return { day, cards: listCards(db, day), items }
       })
     },
 
