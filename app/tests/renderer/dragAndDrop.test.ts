@@ -34,6 +34,7 @@ function countingSource(source: BoardDataSource): { counts: CallCounts; source: 
       counts.create += 1
       return source.createPlainNote(input)
     },
+    createTask: (input) => source.createTask(input),
     listTray: (day) => {
       counts.listTray += 1
       return source.listTray(day)

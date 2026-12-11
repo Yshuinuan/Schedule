@@ -167,6 +167,23 @@ describe('BUSY / IO_FAILED / 其它错误码文案', () => {
     expect(store.saving).toBe(false)
   })
 
+  it('创建任务失败原样显示后端可读 message（INVALID_INPUT，不改写）', async () => {
+    const { store, source } = setup()
+    await store.init(source)
+    source.createTaskImpl = async () => {
+      throw dataError({
+        code: 'INVALID_INPUT',
+        message: 'title：任务名最多 200 字',
+        retryable: false,
+      })
+    }
+    const created = await store.createTask({ title: '任务' })
+    expect(created).toBe(false)
+    expect(store.lastError).toBe('title：任务名最多 200 字')
+    expect(source.calls.createTask).toBe(1)
+    expect(store.saving).toBe(false)
+  })
+
   it('初始化读失败时显示映射后文案（IO_FAILED）', async () => {
     const { store, source } = setup()
     source.todayImpl = async () => {

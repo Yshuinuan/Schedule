@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import type { ComponentPublicInstance } from 'vue'
+
+import CreateNoteDialog from '../../src/renderer/components/CreateNoteDialog.vue'
+
+type DialogWrapper = VueWrapper<ComponentPublicInstance>
+
+function mountDialog(): DialogWrapper {
+  return mount(CreateNoteDialog, {
+    props: { saving: false },
+  }) as unknown as DialogWrapper
+}
+
+function createButton(wrapper: DialogWrapper) {
+  return wrapper.find('.create-dialog__button--primary')
+}
+
+async function switchToTask(wrapper: DialogWrapper): Promise<void> {
+  await wrapper.find('[data-note-type="task"]').trigger('click')
+}
+
+async function fillTitle(wrapper: DialogWrapper, title: string): Promise<void> {
+  await wrapper.find('#create-dialog-title').setValue(title)
+}
+
+async function expandMore(wrapper: DialogWrapper): Promise<void> {
+  await wrapper.find('[data-more-toggle]').trigger('click')
+}
+
+function inputValue(wrapper: DialogWrapper, selector: string): string {
+  const element = wrapper.find(selector).element as HTMLInputElement | HTMLTextAreaElement
+  return element.value
+}
+
+describe('CreateNoteDialog：类型选择与字段', () => {
+  it('默认是普通便签，正文为空时禁用创建并说明原因', () => {
+    const wrapper = mountDialog()
+    expect(wrapper.find('[data-note-type="plain"]').classes()).toContain('is-active')
+    expect(wrapper.find('#create-dialog-body').exists()).toBe(true)
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('正文不能为空')
+    wrapper.unmount()
+  })
+
+  it('切到独立任务出现任务名/正文/更多属性；切回普通便签不误用任务名', async () => {
+    const wrapper = mountDialog()
+    await wrapper.find('#create-dialog-body').setValue('共同正文')
+    await switchToTask(wrapper)
+    expect(wrapper.find('[data-note-type="task"]').classes()).toContain('is-active')
+    expect(wrapper.find('#create-dialog-title').exists()).toBe(true)
+    expect(inputValue(wrapper, '#create-dialog-task-body')).toBe('共同正文')
+    await fillTitle(wrapper, '任务A')
+
+    await wrapper.find('[data-note-type="plain"]').trigger('click')
+    expect(inputValue(wrapper, '#create-dialog-body')).toBe('共同正文')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'plain',
+      bodyMd: '共同正文',
+    })
+    wrapper.unmount()
+  })
+
+  it('任务名为空/纯空格禁用创建并就地给原因；填写后可用', async () => {
+    const wrapper = mountDialog()
+    await switchToTask(wrapper)
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-field-error="title"]').text()).toBe('任务名不能为空')
+
+    await fillTitle(wrapper, '   ')
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+
+    await fillTitle(wrapper, '整理错题')
+    expect(wrapper.find('[data-field-error="title"]').exists()).toBe(false)
+    expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('超过 200 字的任务名被就地拦住', async () => {
+    const wrapper = mountDialog()
+    await switchToTask(wrapper)
+    await fillTitle(wrapper, '字'.repeat(201))
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-field-error="title"]').text()).toContain('200')
+    wrapper.unmount()
+  })
+
+  it('更多属性默认收起，展开后出现截止/预计/优先级', async () => {
+    const wrapper = mountDialog()
+    await switchToTask(wrapper)
+    expect(wrapper.find('#create-dialog-due').exists()).toBe(false)
+    await expandMore(wrapper)
+    expect(wrapper.find('#create-dialog-due').exists()).toBe(true)
+    expect(wrapper.find('#create-dialog-estimate').exists()).toBe(true)
+    expect(wrapper.find('[data-priority="3"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('CreateNoteDialog：非法预计工作量就地拦截', () => {
+  it('0/负数/非整数给出原因并禁用创建，改成合法值后恢复', async () => {
+    const wrapper = mountDialog()
+    await switchToTask(wrapper)
+    await fillTitle(wrapper, '整理错题')
+    await expandMore(wrapper)
+
+    for (const [value, expected] of [
+      ['0', '大于 0'],
+      ['-5', '大于 0'],
+      ['1.5', '整数分钟'],
+    ] as const) {
+      await wrapper.find('#create-dialog-estimate').setValue(value)
+      expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+      expect(wrapper.find('[data-field-error="estimateMin"]').text()).toContain(expected)
+    }
+
+    await wrapper.find('#create-dialog-estimate').setValue('120')
+    expect(wrapper.find('[data-field-error="estimateMin"]').exists()).toBe(false)
+    expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('快捷按钮设置预计工作量', async () => {
+    const wrapper = mountDialog()
+    await switchToTask(wrapper)
+    await expandMore(wrapper)
+    await wrapper.find('[data-quick-estimate="60"]').trigger('click')
+    expect(inputValue(wrapper, '#create-dialog-estimate')).toBe('60')
+    expect(wrapper.find('[data-quick-estimate="60"]').classes()).toContain('is-active')
+    wrapper.unmount()
+  })
+})
+
+describe('CreateNoteDialog：提交载荷', () => {
+  it('普通便签走 { kind: plain, bodyMd }', async () => {
+    const wrapper = mountDialog()
+    await wrapper.find('#create-dialog-body').setValue('# 今日重点')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'plain',
+      bodyMd: '# 今日重点',
+    })
+    wrapper.unmount()
+  })
+
+  it('独立任务提交规范化后的 createTask 入参', async () => {
+    const wrapper = mountDialog()
+    await switchToTask(wrapper)
+    await fillTitle(wrapper, '  整理 Java 错题  ')
+    await wrapper.find('#create-dialog-task-body').setValue('# 第一章')
+    await expandMore(wrapper)
+    await wrapper.find('#create-dialog-due').setValue('2026-12-15')
+    await wrapper.find('#create-dialog-estimate').setValue('120')
+    await wrapper.find('[data-priority="3"]').trigger('click')
+    await createButton(wrapper).trigger('click')
+
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'task',
+      input: {
+        title: '整理 Java 错题',
+        bodyMd: '# 第一章',
+        dueDay: '2026-12-15',
+        priority: 3,
+        estimateMin: 120,
+      },
+    })
+    wrapper.unmount()
+  })
+
+  it('任务只填任务名时可选字段为 null/0', async () => {
+    const wrapper = mountDialog()
+    await switchToTask(wrapper)
+    await fillTitle(wrapper, '只填任务名')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'task',
+      input: {
+        title: '只填任务名',
+        bodyMd: '',
+        dueDay: null,
+        priority: 0,
+        estimateMin: null,
+      },
+    })
+    wrapper.unmount()
+  })
+
+  it('Esc 关闭发出 cancel；saving 时禁用创建', async () => {
+    const wrapper = mountDialog()
+    await wrapper.find('#create-dialog-body').setValue('正文')
+    await wrapper.find('#create-dialog-body').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
+    wrapper.unmount()
+
+    const savingWrapper = mount(CreateNoteDialog, { props: { saving: true } })
+    expect(
+      savingWrapper.find('.create-dialog__button--primary').attributes('disabled'),
+    ).toBeDefined()
+    savingWrapper.unmount()
+  })
+})

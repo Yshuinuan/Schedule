@@ -9,6 +9,7 @@
 import type {
   BoardCardDto,
   CreatePlainNoteInput,
+  CreateTaskInput,
   Day,
   ItemDto,
   MoveCardInput,
@@ -16,6 +17,7 @@ import type {
   RemoveCardInput,
 } from '../../shared/api'
 import { isValidDay, todayOf } from '../../shared/date'
+import { firstNonEmptyLine, stripInlineMarkdown } from '../lib/noteText'
 import type { BoardDataSource } from './BoardDataSource'
 import type { BoardViewData } from './types'
 
@@ -95,18 +97,35 @@ function clampPosition(x: number, y: number, w: number, h: number): { x: number;
 
 /** 普通便签没有单独标题：取正文第一行去掉标记后截 40 字。 */
 function titleFromBody(bodyMd: string): string {
-  const firstLine =
-    bodyMd
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0) ?? ''
-  const plain = firstLine
-    .replace(/^#{1,3}\s+/, '')
-    .replace(/^-\s+/, '')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/~~([^~]+)~~/g, '$1')
-  return plain.slice(0, 40)
+  return stripInlineMarkdown(firstNonEmptyLine(bodyMd)).slice(0, 40)
+}
+
+/** 独立任务入参校验（与 P1b 契约一致；UI 已先校验，这里再兜一层）。 */
+function normalizeCreateTaskInput(input: CreateTaskInput): {
+  title: string
+  bodyMd: string
+  dueDay: Day | null
+  priority: number
+  estimateMin: number | null
+} {
+  const title = typeof input.title === 'string' ? input.title.trim() : ''
+  if (title.length === 0) throw new Error('任务名不能为空')
+  if (title.length > 200) throw new Error('任务名最多 200 字')
+  const bodyMd = typeof input.bodyMd === 'string' ? input.bodyMd : ''
+  const dueDay = input.dueDay ?? null
+  if (dueDay !== null && !isValidDay(dueDay)) throw new Error('截止日期不合法')
+  const priority = input.priority ?? 0
+  if (!Number.isInteger(priority) || priority < 0 || priority > 3) {
+    throw new Error('优先级取值不合法')
+  }
+  const estimateMin = input.estimateMin ?? null
+  if (
+    estimateMin !== null &&
+    (!Number.isInteger(estimateMin) || estimateMin < 1 || estimateMin > 10000)
+  ) {
+    throw new Error('预计工作量需为 1–10000 的整数分钟')
+  }
+  return { title, bodyMd, dueDay, priority, estimateMin }
 }
 
 export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): BoardDataSource {
@@ -181,7 +200,29 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         originDay: readToday(),
         dueDay: null,
         priority: 0,
-        estimateMin: null, // P2c 用真实输入值（p0c 兼容补丁，总控授权）
+        estimateMin: null,
+        status: 'pending',
+        archived: false,
+        trayOrder: nextTrayOrder(),
+        parentId: null,
+      }
+      db.items.push(item)
+      persist()
+      return clone(item)
+    },
+
+    async createTask(input: CreateTaskInput): Promise<ItemDto> {
+      const normalized = normalizeCreateTaskInput(input)
+      const item: ItemDto = {
+        id: nextId('item'),
+        kind: 'task',
+        title: normalized.title,
+        bodyMd: normalized.bodyMd,
+        version: 1,
+        originDay: readToday(),
+        dueDay: normalized.dueDay,
+        priority: normalized.priority,
+        estimateMin: normalized.estimateMin,
         status: 'pending',
         archived: false,
         trayOrder: nextTrayOrder(),

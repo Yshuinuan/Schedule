@@ -13,6 +13,7 @@ import type {
   BoardCardDto,
   BoardSnapshotDto,
   CreatePlainNoteInput,
+  CreateTaskInput,
   Day,
   ItemDto,
   MoveCardInput,
@@ -75,6 +76,10 @@ export function createIpcDataSource(
 
     async createPlainNote(input: CreatePlainNoteInput): Promise<ItemDto> {
       return unwrapResult(await api.item.createPlainNote(input))
+    },
+
+    async createTask(input: CreateTaskInput): Promise<ItemDto> {
+      return unwrapResult(await api.item.createTask(input))
     },
 
     async listTray(day: Day): Promise<ItemDto[]> {

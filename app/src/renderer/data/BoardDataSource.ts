@@ -12,6 +12,7 @@
 import type {
   BoardCardDto,
   CreatePlainNoteInput,
+  CreateTaskInput,
   Day,
   ItemDto,
   MoveCardInput,
@@ -25,6 +26,8 @@ export interface BoardDataSource {
   today(): Promise<Day>
   /** 新建普通便签，返回事项；新事项进入当前日便签框。 */
   createPlainNote(input: CreatePlainNoteInput): Promise<ItemDto>
+  /** 新建独立任务（kind='task'），返回事项；新事项进入当前日便签框末位。 */
+  createTask(input: CreateTaskInput): Promise<ItemDto>
   /** 该日便签框内容：不在该日板上、未归档，按 trayOrder 排序。 */
   listTray(day: Day): Promise<ItemDto[]>
   /** 该日白板视图数据：卡片（zOrder, id 排序）+ 卡片引用的正文。 */

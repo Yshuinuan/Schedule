@@ -40,6 +40,87 @@ describe('memoryDataSource：today / createPlainNote / listTray', () => {
   })
 })
 
+describe('memoryDataSource：createTask（独立任务）', () => {
+  it('任务字段完整落库：kind/title/body/due/priority/estimate/trayOrder', async () => {
+    const source = makeSource()
+    const item = await source.createTask({
+      title: '  整理 Java 错题  ',
+      bodyMd: '# 第一章',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    })
+    expect(item.kind).toBe('task')
+    expect(item.title).toBe('整理 Java 错题')
+    expect(item.bodyMd).toBe('# 第一章')
+    expect(item.dueDay).toBe('2026-12-15')
+    expect(item.priority).toBe(3)
+    expect(item.estimateMin).toBe(120)
+    expect(item.status).toBe('pending')
+    expect(item.archived).toBe(false)
+    expect(item.originDay).toBe(TODAY)
+    expect(item.trayOrder).toBe(1)
+
+    const tray = await source.listTray(TODAY)
+    expect(tray.map((entry) => entry.id)).toEqual([item.id])
+  })
+
+  it('可选字段缺省：body 空串、dueDay null、priority 0、estimateMin null', async () => {
+    const source = makeSource()
+    const item = await source.createTask({ title: '只填任务名' })
+    expect(item.bodyMd).toBe('')
+    expect(item.dueDay).toBeNull()
+    expect(item.priority).toBe(0)
+    expect(item.estimateMin).toBeNull()
+  })
+
+  it('任务与普通便签混排时按 trayOrder 递增', async () => {
+    const source = makeSource()
+    const plain = await source.createPlainNote({ bodyMd: '普通' })
+    const task = await source.createTask({ title: '任务' })
+    expect(plain.trayOrder).toBe(1)
+    expect(task.trayOrder).toBe(2)
+    expect((await source.listTray(TODAY)).map((entry) => entry.id)).toEqual([plain.id, task.id])
+  })
+
+  it('任务上板后从框消失，getBoard 带回 estimateMin 等属性', async () => {
+    const source = makeSource()
+    const task = await source.createTask({
+      title: '上板任务',
+      dueDay: '2026-12-20',
+      priority: 2,
+      estimateMin: 30,
+    })
+    await source.place({ day: TODAY, itemId: task.id, x: 0.2, y: 0.2, w: 0.24, h: 0.28 })
+    expect(await source.listTray(TODAY)).toHaveLength(0)
+    const view = await source.getBoard(TODAY)
+    expect(view.itemsById[task.id]).toMatchObject({
+      kind: 'task',
+      title: '上板任务',
+      dueDay: '2026-12-20',
+      priority: 2,
+      estimateMin: 30,
+    })
+  })
+
+  it('任务名空/超 200 字拒绝', async () => {
+    const source = makeSource()
+    await expect(source.createTask({ title: '   ' })).rejects.toThrow('任务名不能为空')
+    await expect(source.createTask({ title: '字'.repeat(201) })).rejects.toThrow('任务名最多 200 字')
+  })
+
+  it('截止/优先级/预计非法值拒绝', async () => {
+    const source = makeSource()
+    await expect(source.createTask({ title: 'a', dueDay: '2026-02-30' })).rejects.toThrow(
+      '截止日期不合法',
+    )
+    await expect(source.createTask({ title: 'a', priority: 4 })).rejects.toThrow('优先级取值不合法')
+    await expect(source.createTask({ title: 'a', estimateMin: 0 })).rejects.toThrow('预计工作量')
+    await expect(source.createTask({ title: 'a', estimateMin: 1.5 })).rejects.toThrow('预计工作量')
+    await expect(source.createTask({ title: 'a', estimateMin: -5 })).rejects.toThrow('预计工作量')
+  })
+})
+
 describe('memoryDataSource：place / move / remove', () => {
   it('放置后从框消失、进入板面；重复放置命中原卡', async () => {
     const source = makeSource()
@@ -146,6 +227,34 @@ describe('memoryDataSource：localStorage 持久化（刷新恢复）', () => {
     expect(view.cards[0].version).toBe(2)
     expect(view.itemsById[item.id]?.bodyMd).toBe('刷新后仍在')
     expect(await second.listTray(TODAY)).toHaveLength(0)
+
+    localStorage.removeItem(storageKey)
+  })
+
+  it('独立任务的属性与正文在新实例中读回一致', async () => {
+    const storageKey = 'test.board.stage1.persist-task'
+    localStorage.removeItem(storageKey)
+    const first = createMemoryDataSource({ storageKey, today: () => TODAY })
+    const task = await first.createTask({
+      title: '重启后仍在',
+      bodyMd: '任务正文',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    })
+    await first.place({ day: TODAY, itemId: task.id, x: 0.3, y: 0.3, w: 0.2, h: 0.25 })
+
+    const second = createMemoryDataSource({ storageKey, today: () => TODAY })
+    const view = await second.getBoard(TODAY)
+    expect(view.cards).toHaveLength(1)
+    expect(view.itemsById[task.id]).toMatchObject({
+      kind: 'task',
+      title: '重启后仍在',
+      bodyMd: '任务正文',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    })
 
     localStorage.removeItem(storageKey)
   })

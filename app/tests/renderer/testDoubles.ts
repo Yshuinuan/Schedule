@@ -167,6 +167,7 @@ export class FakeBoardSource implements BoardDataSource {
   readonly calls = {
     today: 0,
     createPlainNote: 0,
+    createTask: 0,
     listTray: 0,
     getBoard: 0,
     place: 0,
@@ -175,6 +176,9 @@ export class FakeBoardSource implements BoardDataSource {
   }
   todayImpl: (() => Promise<Day>) | null = null
   createImpl: (() => Promise<ItemDto>) | null = null
+  createTaskImpl: ((input: CreateTaskInput) => Promise<ItemDto>) | null = null
+  /** 最近一次 createTask 的入参；p2c 用来断言 payload 形状。 */
+  lastCreateTaskInput: CreateTaskInput | null = null
   getBoardImpl: (() => Promise<BoardViewData>) | null = null
   moveImpl: ((input: MoveCardInput) => Promise<BoardCardDto>) | null = null
   placeImpl: ((itemId: string) => Promise<BoardCardDto>) | null = null
@@ -190,6 +194,20 @@ export class FakeBoardSource implements BoardDataSource {
     this.calls.createPlainNote += 1
     if (this.createImpl) return this.createImpl()
     return makeItem()
+  }
+
+  async createTask(input: CreateTaskInput): Promise<ItemDto> {
+    this.calls.createTask += 1
+    this.lastCreateTaskInput = input
+    if (this.createTaskImpl) return this.createTaskImpl(input)
+    return makeItem({
+      kind: 'task',
+      title: input.title,
+      bodyMd: input.bodyMd ?? '',
+      dueDay: input.dueDay ?? null,
+      priority: input.priority ?? 0,
+      estimateMin: input.estimateMin ?? null,
+    })
   }
 
   async listTray(): Promise<ItemDto[]> {

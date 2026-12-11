@@ -68,8 +68,8 @@ describe('Result<T> 解包', () => {
     expect(() => unwrapResult(fail<number>('BUSY', '数据库忙', true))).toThrow(BoardDataError)
   })
 
-  it('7 个方法成功时都返回解包后的数据', async () => {
-    const { api, calls } = makeMockApi()
+  it('8 个方法成功时都返回解包后的数据', async () => {
+    const { api, calls, state } = makeMockApi()
     const source = createIpcDataSource(api)
 
     expect(await source.today()).toBe(TEST_DAY)
@@ -81,9 +81,27 @@ describe('Result<T> 解包', () => {
     expect((await source.move({ cardId: 'card-1', x: 0.4, y: 0.4, expectedVersion: 1 })).version).toBe(2)
     await source.remove({ day: TEST_DAY, itemId: 'item-1' })
 
+    // createTask 原样透传入参并把任务 DTO 解包回来。
+    const createdTask = await source.createTask({
+      title: '整理错题',
+      bodyMd: '正文',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    })
+    expect(createdTask.kind).toBe('task')
+    expect(state.lastCreateTaskInput).toEqual({
+      title: '整理错题',
+      bodyMd: '正文',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    })
+
     expect(calls).toMatchObject({
       today: 1,
       createPlainNote: 1,
+      createTask: 1,
       listTray: 1,
       getBoard: 1,
       place: 1,
@@ -111,10 +129,11 @@ describe('Result<T> 解包', () => {
     expect(caught.conflict).toEqual(latest)
   })
 
-  it('七个方法都不吞错（每个都 reject BoardDataError）', async () => {
+  it('八个方法都不吞错（每个都 reject BoardDataError）', async () => {
     const { api } = makeMockApi()
     api.app.today = async () => fail('IO_FAILED', '读失败')
     api.item.createPlainNote = async () => fail('IO_FAILED', '写失败')
+    api.item.createTask = async () => fail('IO_FAILED', '写失败')
     api.item.listTray = async () => fail('IO_FAILED', '读失败')
     api.board.get = async () => fail('IO_FAILED', '读失败')
     api.board.place = async () => fail('IO_FAILED', '写失败')
@@ -125,6 +144,7 @@ describe('Result<T> 解包', () => {
     const failures = [
       source.today(),
       source.createPlainNote({ bodyMd: 'x' }),
+      source.createTask({ title: '任务' }),
       source.listTray(TEST_DAY),
       source.getBoard(TEST_DAY),
       source.place({ day: TEST_DAY, itemId: 'item-1', x: 0, y: 0, w: 0.2, h: 0.2 }),

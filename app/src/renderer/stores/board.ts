@@ -10,7 +10,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import type { BoardCardDto, Day, ItemDto } from '../../shared/api'
+import type { BoardCardDto, CreateTaskInput, Day, ItemDto } from '../../shared/api'
 import type { BoardDataSource } from '../data/BoardDataSource'
 import { isBoardDataError, type BoardDataError } from '../data/errors'
 import { canStep, stepDay } from '../lib/dateNav'
@@ -227,6 +227,28 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
+  /** 新建独立任务（kind='task'）：入框末位；失败时保留面板已填内容并显示原因。 */
+  async function createTask(input: CreateTaskInput): Promise<boolean> {
+    if (!dataSource) return false
+    if (input.title.trim() === '') {
+      lastError.value = '任务名不能为空，请填写任务名后再创建'
+      return false
+    }
+    saving.value = true
+    lastError.value = null
+    try {
+      const item = await dataSource.createTask(input)
+      rememberItems([item])
+      await refreshTray()
+      return true
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
   /** 从便签框拖出并放置到板上；成功后框自动重新展开。 */
   async function placeCard(
     item: ItemDto,
@@ -368,6 +390,7 @@ export const useBoardStore = defineStore('board', () => {
     init,
     switchDay,
     createPlainNote,
+    createTask,
     placeCard,
     moveCard,
     recycleCard,

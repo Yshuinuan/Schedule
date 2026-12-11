@@ -17,6 +17,7 @@ import ToolDock from '../components/ToolDock.vue'
 import { useCardDrag } from '../composables/useCardDrag'
 import { boardDataSource } from '../data'
 import { formatBoardDate } from '../lib/dateFormat'
+import type { CreateNotePayload } from '../lib/taskNote'
 import { useBoardStore } from '../stores/board'
 
 const store = useBoardStore()
@@ -78,8 +79,12 @@ function onTrayDragStart(item: ItemDto, event: PointerEvent): void {
   drag.startTrayDrag(item, event)
 }
 
-async function onSubmitCreate(bodyMd: string): Promise<void> {
-  const created = await store.createPlainNote(bodyMd)
+async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
+  const created =
+    payload.kind === 'plain'
+      ? await store.createPlainNote(payload.bodyMd)
+      : await store.createTask(payload.input)
+  // 失败时保留面板与已填内容，原因由 store 的 lastError 就地显示。
   if (created) store.closeCreate()
 }
 
@@ -167,7 +172,7 @@ function onNext(): void {
         v-if="createOpen"
         :saving="saving"
         @cancel="store.closeCreate()"
-        @create="onSubmitCreate"
+        @submit="onSubmitCreate"
       />
 
       <div v-if="dragState" class="board__drag-layer" aria-hidden="true">

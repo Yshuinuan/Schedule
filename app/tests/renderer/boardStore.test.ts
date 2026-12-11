@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
 import { createMemoryDataSource } from '../../src/renderer/data/memoryDataSource'
 import { useBoardStore } from '../../src/renderer/stores/board'
+import { FakeBoardSource } from './testDoubles'
 
 const TODAY = '2026-12-10'
 const YESTERDAY = '2026-12-09'
@@ -148,6 +149,90 @@ describe('board store：放置、移动、收纳', () => {
     await store.recycleCard(store.cards[0])
     expect(store.cards).toHaveLength(0)
     expect(store.trayList.map((entry) => entry.id)).toEqual([itemB.id, itemA.id])
+  })
+})
+
+describe('board store：独立任务（与普通便签两条创建路径不串）', () => {
+  it('createTask 入框并带全部任务属性', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    const created = await store.createTask({
+      title: '  整理错题  ',
+      bodyMd: '# 第一章',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    })
+    expect(created).toBe(true)
+    expect(store.lastError).toBeNull()
+    expect(store.trayList).toHaveLength(1)
+    expect(store.trayList[0]).toMatchObject({
+      kind: 'task',
+      title: '整理错题',
+      bodyMd: '# 第一章',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    })
+    expect(store.itemFor(store.trayList[0].id)?.kind).toBe('task')
+  })
+
+  it('普通便签仍走 createPlainNote，不产生 kind=task 或任务属性', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createPlainNote('普通正文')
+    expect(store.trayList).toHaveLength(1)
+    expect(store.trayList[0]).toMatchObject({
+      kind: 'plain',
+      dueDay: null,
+      priority: 0,
+      estimateMin: null,
+    })
+  })
+
+  it('mock 数据源断言 createTask payload 形状，且只调用 createTask', async () => {
+    setActivePinia(createPinia())
+    const store = useBoardStore()
+    const source = new FakeBoardSource()
+    await store.init(source)
+    const payload = {
+      title: '整理 Java 错题',
+      bodyMd: '第一章',
+      dueDay: '2026-12-15',
+      priority: 3,
+      estimateMin: 120,
+    }
+    const created = await store.createTask(payload)
+    expect(created).toBe(true)
+    expect(source.calls.createTask).toBe(1)
+    expect(source.calls.createPlainNote).toBe(0)
+    expect(source.lastCreateTaskInput).toEqual(payload)
+  })
+
+  it('普通便签路径不调用 createTask', async () => {
+    setActivePinia(createPinia())
+    const store = useBoardStore()
+    const source = new FakeBoardSource()
+    await store.init(source)
+    await store.createPlainNote('普通')
+    expect(source.calls.createPlainNote).toBe(1)
+    expect(source.calls.createTask).toBe(0)
+  })
+
+  it('空任务名不调用数据源、给出原因', async () => {
+    const { store, source } = makeStore()
+    let calls = 0
+    const originalCreateTask = source.createTask.bind(source)
+    source.createTask = (input) => {
+      calls += 1
+      return originalCreateTask(input)
+    }
+    await store.init(source)
+    const created = await store.createTask({ title: '   ' })
+    expect(created).toBe(false)
+    expect(calls).toBe(0)
+    expect(store.lastError).toContain('任务名不能为空')
+    expect(store.trayList).toHaveLength(0)
   })
 })
 
