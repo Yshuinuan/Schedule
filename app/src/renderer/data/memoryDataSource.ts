@@ -9,8 +9,13 @@
  *   `statusChangeDay` 是决定该状态的那条 change 的发生日；从未变更过为 null。
  */
 import type {
+  AddChildInput,
   BoardCardDto,
   BoardItemDto,
+  BookDetailDto,
+  BookSummaryDto,
+  ConfirmBookDoneInput,
+  CreateBookInput,
   CreatePlainNoteInput,
   CreateTaskInput,
   Day,
@@ -274,6 +279,66 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     }
   }
 
+  /** 本内子任务（按插入顺序 = childOrder 升序；本内叠放/翻页依赖该顺序）。 */
+  function childrenOf(bookId: string): ItemDto[] {
+    return db.items.filter((item) => item.kind === 'child' && item.parentId === bookId)
+  }
+
+  /** 便签本汇总（计数口径同 P0f/P1e：remaining = pending + in_progress）。 */
+  function bookSummary(book: ItemDto): BookSummaryDto {
+    const children = childrenOf(book.id)
+    const doneCount = children.filter((child) => child.status === 'done').length
+    const cancelledCount = children.filter((child) => child.status === 'cancelled').length
+    const remainingCount = children.filter(
+      (child) => child.status === 'pending' || child.status === 'in_progress',
+    ).length
+    const estimates = children
+      .map((child) => child.estimateMin)
+      .filter((estimate): estimate is number => estimate !== null)
+    const actualMinTotal = children.reduce(
+      (sum, child) => sum + totalsFor(child.id).actualMin,
+      0,
+    )
+    return {
+      id: book.id,
+      title: book.title,
+      bodyMd: book.bodyMd,
+      version: book.version,
+      trayOrder: book.trayOrder,
+      dueDay: book.dueDay,
+      priority: book.priority,
+      archived: book.archived,
+      childCount: children.length,
+      doneCount,
+      cancelledCount,
+      remainingCount,
+      estimateMinTotal: estimates.length === 0 ? null : estimates.reduce((sum, n) => sum + n, 0),
+      actualMinTotal,
+    }
+  }
+
+  /** 子任务所属本名；其它事项为 null（`BoardItemDto.parentTitle` 语义）。 */
+  function parentTitleOf(item: ItemDto): string | null {
+    if (item.kind !== 'child' || item.parentId === null) return null
+    const book = db.items.find(
+      (candidate) => candidate.id === item.parentId && candidate.kind === 'book',
+    )
+    return book ? book.title : null
+  }
+
+  function findBook(bookId: string): ItemDto {
+    const book = db.items.find((item) => item.id === bookId && item.kind === 'book')
+    if (!book) throw new Error('便签本不存在，可能已被删除')
+    return book
+  }
+
+  function assertChildTitle(raw: string, label: string): string {
+    const title = typeof raw === 'string' ? raw.trim() : ''
+    if (title.length === 0) throw new Error(`${label}不能为空`)
+    if (title.length > 200) throw new Error(`${label}最多 200 字`)
+    return title
+  }
+
   return {
     async today(): Promise<Day> {
       return readToday()
@@ -332,7 +397,11 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         db.cards.filter((card) => card.boardDay === day).map((card) => card.itemId),
       )
       const visible = db.items.filter(
-        (item) => !item.archived && item.kind !== 'book' && !placed.has(item.id),
+        (item) =>
+          !item.archived &&
+          item.kind !== 'book' &&
+          item.kind !== 'child' &&
+          !placed.has(item.id),
       )
       return clone(sortTray(visible))
     },
@@ -344,12 +413,10 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       for (const card of cards) {
         const item = db.items.find((candidate) => candidate.id === card.itemId)
         if (!item) continue
-        // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
-        // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
         itemsById[item.id] = clone({
           ...item,
           ...statusOnDay(item.id, day),
-          parentTitle: null,
+          parentTitle: parentTitleOf(item),
         })
       }
       return clone({ day, cards, itemsById })
@@ -359,6 +426,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       const day = assertDay(input.day)
       const item = db.items.find((candidate) => candidate.id === input.itemId)
       if (!item) throw new Error('便签不存在，无法放置')
+      if (item.kind === 'book') throw new Error('便签本不能整体放到白板上')
       const existing = findByItem(day, input.itemId)
       // 契约：同一日同一事项重复摆放命中原卡并返回原卡。
       if (existing) return clone(existing)
@@ -414,14 +482,18 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       if (index === -1) return
       db.cards.splice(index, 1)
       const item = db.items.find((candidate) => candidate.id === input.itemId)
-      if (item) item.trayOrder = nextTrayOrder()
+      // 子任务回本（不属于框的平铺区），不参与 trayOrder；其它事项回到框末位。
+      if (item && item.kind !== 'child') item.trayOrder = nextTrayOrder()
       persist()
     },
 
     async transition(input: TransitionInput): Promise<TransitionResult> {
       const item = db.items.find((candidate) => candidate.id === input.itemId)
       if (!item) throw new Error('事项不存在，可能已被删除')
-      if (item.kind !== 'task') throw new Error('只有独立任务可以标记完成或取消')
+      if (item.kind === 'book') throw new Error('便签本只能整本确认完成，不能单独改状态')
+      if (item.kind !== 'task' && item.kind !== 'child') {
+        throw new Error('只有独立任务或子任务可以标记完成或取消')
+      }
       const effectiveDay = assertDay(input.effectiveDay)
       if (effectiveDay > readToday()) throw new Error('不能对未来日期标记完成或取消')
       if (!isTaskStatus(input.target)) throw new Error('目标状态不合法')
@@ -502,6 +574,118 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         workLogs: sortWorkLogs(db.workLogs.filter((workLog) => workLog.itemId === itemId)),
         totals: totalsFor(itemId),
       })
+    },
+
+    async createBook(input: CreateBookInput): Promise<BookSummaryDto> {
+      const title = typeof input.title === 'string' ? input.title.trim() : ''
+      if (title.length === 0) throw new Error('本名不能为空')
+      if (title.length > 200) throw new Error('本名最多 200 字')
+      const bodyMd = typeof input.bodyMd === 'string' ? input.bodyMd : ''
+      const dueDay = input.dueDay ?? null
+      if (dueDay !== null && !isValidDay(dueDay)) throw new Error('截止日期不合法')
+      const priority = input.priority ?? 0
+      if (!Number.isInteger(priority) || priority < 0 || priority > 3) {
+        throw new Error('优先级取值不合法')
+      }
+      const rawChildren = input.children ?? []
+      if (rawChildren.length > 50) throw new Error('快速列表最多 50 项')
+      const childTitles = rawChildren.map((raw, index) =>
+        assertChildTitle(raw, `第 ${index + 1} 项子任务名`),
+      )
+
+      const book: ItemDto = {
+        id: nextId('item'),
+        kind: 'book',
+        title,
+        bodyMd,
+        version: 1,
+        originDay: readToday(),
+        dueDay,
+        priority,
+        estimateMin: null,
+        status: 'pending',
+        archived: false,
+        trayOrder: nextTrayOrder(),
+        parentId: null,
+      }
+      db.items.push(book)
+      for (const childTitle of childTitles) {
+        db.items.push({
+          id: nextId('item'),
+          kind: 'child',
+          title: childTitle,
+          bodyMd: '',
+          version: 1,
+          originDay: readToday(),
+          dueDay: null,
+          priority: 0,
+          estimateMin: null,
+          status: 'pending',
+          archived: false,
+          trayOrder: 0,
+          parentId: book.id,
+        })
+      }
+      persist()
+      return clone(bookSummary(book))
+    },
+
+    async addBookChild(input: AddChildInput): Promise<ItemDto> {
+      const book = findBook(input.bookId)
+      if (book.archived) throw new Error('本已归档，不能再添加子任务')
+      const title = assertChildTitle(input.title, '子任务名')
+      const child: ItemDto = {
+        id: nextId('item'),
+        kind: 'child',
+        title,
+        bodyMd: '',
+        version: 1,
+        originDay: readToday(),
+        dueDay: null,
+        priority: 0,
+        estimateMin: null,
+        status: 'pending',
+        archived: false,
+        trayOrder: 0,
+        parentId: book.id,
+      }
+      db.items.push(child)
+      persist()
+      return clone(child)
+    },
+
+    async listBookTray(): Promise<BookSummaryDto[]> {
+      const books = db.items
+        .filter((item) => item.kind === 'book' && !item.archived)
+        .sort((a, b) => {
+          if (a.trayOrder !== b.trayOrder) return a.trayOrder - b.trayOrder
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+        })
+      return books.map((book) => clone(bookSummary(book)))
+    },
+
+    async bookDetail(bookId: string): Promise<BookDetailDto> {
+      const book = findBook(bookId)
+      return clone({
+        book: bookSummary(book),
+        children: childrenOf(book.id),
+      })
+    },
+
+    async confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto> {
+      const book = findBook(input.bookId)
+      if (book.archived) throw new Error('本已归档，无需重复确认')
+      if (book.version !== input.expectedVersion) {
+        throw new Error('本的完成情况已变化，请刷新后重试')
+      }
+      const remainingCount = bookSummary(book).remainingCount
+      if (remainingCount !== input.confirmedRemaining) {
+        throw new Error('本的完成情况已变化，请刷新后重试')
+      }
+      book.archived = true
+      book.version += 1
+      persist()
+      return clone(bookSummary(book))
     },
   }
 }

@@ -200,3 +200,89 @@ describe('CreateNoteDialog：提交载荷', () => {
     savingWrapper.unmount()
   })
 })
+
+describe('CreateNoteDialog：便签本类型', () => {
+  async function switchToBook(wrapper: DialogWrapper): Promise<void> {
+    await wrapper.find('[data-note-type="book"]').trigger('click')
+  }
+
+  it('切到便签本出现本名/说明/快速列表/更多属性，没有预计工作量输入', async () => {
+    const wrapper = mountDialog()
+    await switchToBook(wrapper)
+    expect(wrapper.find('[data-note-type="book"]').classes()).toContain('is-active')
+    expect(wrapper.find('#create-dialog-title').exists()).toBe(true)
+    expect(wrapper.find('#create-dialog-book-body').exists()).toBe(true)
+    expect(wrapper.find('#create-dialog-quick-list').exists()).toBe(true)
+    await expandMore(wrapper)
+    expect(wrapper.find('#create-dialog-due').exists()).toBe(true)
+    expect(wrapper.find('#create-dialog-estimate').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('本名为空/纯空格禁用创建并就地给原因', async () => {
+    const wrapper = mountDialog()
+    await switchToBook(wrapper)
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-field-error="title"]').text()).toBe('本名不能为空')
+
+    await fillTitle(wrapper, '   ')
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+
+    await fillTitle(wrapper, '数学复习')
+    expect(wrapper.find('[data-field-error="title"]').exists()).toBe(false)
+    expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('快速列表 3 行（含空行/前后空格）→ payload children 为 trim 后的 3 项', async () => {
+    const wrapper = mountDialog()
+    await switchToBook(wrapper)
+    await fillTitle(wrapper, '数学复习')
+    await wrapper.find('#create-dialog-book-body').setValue('期末复习')
+    await wrapper.find('#create-dialog-quick-list').setValue(' 第一章 \n\n第二章\n   \n第三章 ')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'book',
+      input: {
+        title: '数学复习',
+        bodyMd: '期末复习',
+        dueDay: null,
+        priority: 0,
+        children: ['第一章', '第二章', '第三章'],
+      },
+    })
+    wrapper.unmount()
+  })
+
+  it('快速列表超过 50 项就地给原因并禁用创建', async () => {
+    const wrapper = mountDialog()
+    await switchToBook(wrapper)
+    await fillTitle(wrapper, '数学复习')
+    const sixty = Array.from({ length: 51 }, (_, index) => `子任务${index}`).join('\n')
+    await wrapper.find('#create-dialog-quick-list').setValue(sixty)
+    expect(wrapper.find('[data-field-error="quickList"]').text()).toContain('50')
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('更多属性里的截止与优先级进入 payload', async () => {
+    const wrapper = mountDialog()
+    await switchToBook(wrapper)
+    await fillTitle(wrapper, '数学复习')
+    await expandMore(wrapper)
+    await wrapper.find('#create-dialog-due').setValue('2026-12-15')
+    await wrapper.find('[data-priority="3"]').trigger('click')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'book',
+      input: {
+        title: '数学复习',
+        bodyMd: '',
+        dueDay: '2026-12-15',
+        priority: 3,
+        children: [],
+      },
+    })
+    wrapper.unmount()
+  })
+})

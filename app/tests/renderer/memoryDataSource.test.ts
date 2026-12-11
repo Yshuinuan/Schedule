@@ -490,3 +490,181 @@ describe('memoryDataSource：按日状态 / transition / record / detail', () =>
     await expect(source.detail('missing-item')).rejects.toThrow('事项不存在')
   })
 })
+
+describe('memoryDataSource：便签本与子任务', () => {
+  it('建本：快速列表 3 项 → 计数/汇总正确，子任务不进平铺区，本在框列表', async () => {
+    const source = makeSource()
+    const book = await source.createBook({
+      title: '数学复习',
+      bodyMd: '期末',
+      dueDay: '2026-12-15',
+      priority: 3,
+      children: ['第一章', '第二章', '第三章'],
+    })
+    expect(book).toMatchObject({
+      title: '数学复习',
+      dueDay: '2026-12-15',
+      priority: 3,
+      childCount: 3,
+      doneCount: 0,
+      cancelledCount: 0,
+      remainingCount: 3,
+      estimateMinTotal: null,
+      actualMinTotal: 0,
+      archived: false,
+    })
+
+    const trayBooks = await source.listBookTray()
+    expect(trayBooks.map((item) => item.id)).toEqual([book.id])
+    // 子任务与本都不出现在单张便签的平铺列表。
+    expect(await source.listTray(TODAY)).toHaveLength(0)
+
+    const detail = await source.bookDetail(book.id)
+    expect(detail.children.map((child) => child.title)).toEqual(['第一章', '第二章', '第三章'])
+    expect(detail.children.every((child) => child.kind === 'child' && child.parentId === book.id)).toBe(true)
+    expect(detail.book.childCount).toBe(3)
+  })
+
+  it('计数口径：done/cancelled/remaining，取消不计入 remaining；投入合计先按子任务聚合', async () => {
+    const source = makeSource()
+    const book = await source.createBook({ title: '数学复习', children: ['A', 'B', 'C'] })
+    const detail = await source.bookDetail(book.id)
+    const [a, b] = detail.children
+    if (!a || !b) throw new Error('缺少子任务')
+
+    await source.transition({
+      itemId: a.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: a.version,
+    })
+    await source.transition({
+      itemId: b.id,
+      target: 'cancelled',
+      effectiveDay: TODAY,
+      expectedVersion: b.version,
+    })
+    // A 两条投入 30+45，B 一条 20：合计 95，不能乘成 140/190。
+    await source.record({ itemId: a.id, workDay: TODAY, minutes: 30 })
+    await source.record({ itemId: a.id, workDay: TODAY, minutes: 45 })
+    await source.record({ itemId: b.id, workDay: TODAY, minutes: 20 })
+
+    const summary = (await source.listBookTray())[0]
+    expect(summary).toMatchObject({
+      childCount: 3,
+      doneCount: 1,
+      cancelledCount: 1,
+      remainingCount: 1,
+      actualMinTotal: 95,
+    })
+  })
+
+  it('子任务上板：getBoard 带真实本名 parentTitle；子任务不回平铺区；remove 后本详情仍保留', async () => {
+    const source = makeSource()
+    const book = await source.createBook({ title: '数学复习', children: ['第一章'] })
+    const child = (await source.bookDetail(book.id)).children[0]
+    if (!child) throw new Error('缺少子任务')
+
+    await source.place({ day: TODAY, itemId: child.id, x: 0.2, y: 0.2, w: 0.2, h: 0.25 })
+    const view = await source.getBoard(TODAY)
+    expect(view.itemsById[child.id]).toMatchObject({
+      kind: 'child',
+      title: '第一章',
+      parentTitle: '数学复习',
+    })
+    expect(await source.listTray(TODAY)).toHaveLength(0)
+
+    await source.remove({ day: TODAY, itemId: child.id })
+    expect((await source.bookDetail(book.id)).children).toHaveLength(1)
+    expect(await source.listTray(TODAY)).toHaveLength(0)
+  })
+
+  it('追加子任务：详情尾部追加、计数增加；归档后拒绝追加', async () => {
+    const source = makeSource()
+    const book = await source.createBook({ title: '数学复习', children: ['第一章'] })
+    const added = await source.addBookChild({ bookId: book.id, title: '  第二章  ' })
+    expect(added).toMatchObject({ kind: 'child', title: '第二章', parentId: book.id })
+    const detail = await source.bookDetail(book.id)
+    expect(detail.children.map((child) => child.title)).toEqual(['第一章', '第二章'])
+    expect(detail.book.childCount).toBe(2)
+    expect(detail.book.remainingCount).toBe(2)
+  })
+
+  it('整本确认：remaining 对账不一致拒绝；一致则归档（本从框消失、子任务仍在详情）', async () => {
+    const source = makeSource()
+    const book = await source.createBook({ title: '数学复习', children: ['A', 'B'] })
+    const detail = await source.bookDetail(book.id)
+
+    await expect(
+      source.confirmBookDone({
+        bookId: book.id,
+        expectedVersion: detail.book.version,
+        confirmedRemaining: 1,
+      }),
+    ).rejects.toThrow('已变化')
+    expect((await source.listBookTray()).map((item) => item.id)).toEqual([book.id])
+
+    const archived = await source.confirmBookDone({
+      bookId: book.id,
+      expectedVersion: detail.book.version,
+      confirmedRemaining: 2,
+    })
+    expect(archived.archived).toBe(true)
+    expect(await source.listBookTray()).toHaveLength(0)
+    expect((await source.bookDetail(book.id)).children).toHaveLength(2)
+    await expect(source.addBookChild({ bookId: book.id, title: 'C' })).rejects.toThrow('已归档')
+  })
+
+  it('book 不能上板、不能单独改状态；child 可以完成/取消/撤销', async () => {
+    const source = makeSource()
+    const book = await source.createBook({ title: '数学复习', children: ['A'] })
+    const child = (await source.bookDetail(book.id)).children[0]
+    if (!child) throw new Error('缺少子任务')
+    const bookItem = (await source.listBookTray())[0]
+    if (!bookItem) throw new Error('缺少本')
+    const bookVersion = bookItem.version
+
+    await expect(
+      source.place({ day: TODAY, itemId: book.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 }),
+    ).rejects.toThrow('不能整体')
+    await expect(
+      source.transition({
+        itemId: book.id,
+        target: 'done',
+        effectiveDay: TODAY,
+        expectedVersion: bookVersion,
+      }),
+    ).rejects.toThrow('只能整本确认')
+
+    const done = await source.transition({
+      itemId: child.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: child.version,
+    })
+    expect(done.item.status).toBe('done')
+    const undone = await source.transition({
+      itemId: child.id,
+      target: 'pending',
+      effectiveDay: TODAY,
+      expectedVersion: done.item.version,
+    })
+    expect(undone.item.status).toBe('pending')
+  })
+
+  it('子任务名与快速列表校验：空名/超长/超 50 项拒绝', async () => {
+    const source = makeSource()
+    await expect(source.createBook({ title: '数学复习', children: ['  '] })).rejects.toThrow('不能为空')
+    await expect(source.createBook({ title: '数学复习', children: ['字'.repeat(201)] })).rejects.toThrow(
+      '200',
+    )
+    await expect(
+      source.createBook({
+        title: '数学复习',
+        children: Array.from({ length: 51 }, (_, index) => `子${index}`),
+      }),
+    ).rejects.toThrow('50')
+    const book = await source.createBook({ title: '数学复习' })
+    await expect(source.addBookChild({ bookId: book.id, title: ' ' })).rejects.toThrow('不能为空')
+  })
+})

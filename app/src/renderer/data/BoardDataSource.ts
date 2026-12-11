@@ -10,7 +10,12 @@
  * `Result<T>` 里的 `AppError` 转成可展示错误）。
  */
 import type {
+  AddChildInput,
   BoardCardDto,
+  BookDetailDto,
+  BookSummaryDto,
+  ConfirmBookDoneInput,
+  CreateBookInput,
   CreatePlainNoteInput,
   CreateTaskInput,
   Day,
@@ -49,4 +54,14 @@ export interface BoardDataSource {
   record(input: WorkLogInput): Promise<RecordResult>
   /** 事项详情读模型：状态变更、复盘列表与实际投入汇总。 */
   detail(itemId: string): Promise<ItemDetailDto>
+  /** 新建便签本（可带快速列表子任务），返回本汇总。 */
+  createBook(input: CreateBookInput): Promise<BookSummaryDto>
+  /** 给本追加一个子任务。 */
+  addBookChild(input: AddChildInput): Promise<ItemDto>
+  /** 便签框里的本（未归档，按 trayOrder 排序）。 */
+  listBookTray(): Promise<BookSummaryDto[]>
+  /** 本详情：子任务按 childOrder 升序（叠放/翻页依赖该顺序）。 */
+  bookDetail(bookId: string): Promise<BookDetailDto>
+  /** 整本确认归档；`confirmedRemaining` 与服务端重算不一致时按 STALE_VERSION 拒绝。 */
+  confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto>
 }

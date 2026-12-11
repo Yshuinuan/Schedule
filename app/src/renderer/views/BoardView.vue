@@ -94,12 +94,28 @@ async function onRecordWork(input: WorkLogInput): Promise<void> {
 }
 
 async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
-  const created =
-    payload.kind === 'plain'
-      ? await store.createPlainNote(payload.bodyMd)
-      : await store.createTask(payload.input)
+  let created: boolean
+  if (payload.kind === 'plain') created = await store.createPlainNote(payload.bodyMd)
+  else if (payload.kind === 'task') created = await store.createTask(payload.input)
+  else created = await store.createBook(payload.input)
   // 失败时保留面板与已填内容，原因由 store 的 lastError 就地显示。
   if (created) store.closeCreate()
+}
+
+function onOpenBook(bookId: string): void {
+  void store.openBook(bookId)
+}
+
+function onAddBookChild(title: string): void {
+  void store.addBookChild(title)
+}
+
+function onConfirmBook(confirmedRemaining: number): void {
+  void store.confirmBookDone(confirmedRemaining)
+}
+
+function onOpenTrayDetail(item: ItemDto): void {
+  void store.openDetail(item.id)
 }
 
 function onPrev(): void {
@@ -161,10 +177,21 @@ function onNext(): void {
         </div>
 
         <NoteTray
-          :items="store.trayList"
+          :entries="store.trayEntries"
           :visible="showTray"
+          :book-open="store.bookOpen"
+          :book-detail="store.bookDetail"
+          :book-children="store.bookChildren"
+          :book-loading="store.bookLoading"
+          :book-saving="store.bookSaving"
+          :book-error="store.bookError"
           @start-drag="onTrayDragStart"
+          @open-detail="onOpenTrayDetail"
           @close="store.closeTray()"
+          @open-book="onOpenBook"
+          @close-book="store.closeBook()"
+          @add-child="onAddBookChild"
+          @confirm-book="onConfirmBook"
         />
 
         <TaskDetailPanel

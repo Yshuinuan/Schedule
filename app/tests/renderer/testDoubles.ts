@@ -9,6 +9,7 @@ import type {
   BoardCardDto,
   BoardItemDto,
   BoardSnapshotDto,
+  BookDetailDto,
   BookSummaryDto,
   ConfirmBookDoneInput,
   CreateBookInput,
@@ -17,6 +18,7 @@ import type {
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
+  PlaceCardInput,
   RecordResult,
   Result,
   TaskChangeDto,
@@ -71,8 +73,6 @@ export function makeBoardItem(overrides: Partial<BoardItemDto> = {}): BoardItemD
     ...makeItem(),
     statusOnDay: 'pending',
     statusChangeDay: null,
-    // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
-    // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
     parentTitle: null,
     ...overrides,
   }
@@ -112,8 +112,7 @@ export function makeSnapshot(
             ...item,
             statusOnDay: item.status,
             statusChangeDay: null,
-            // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
-            // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
+            // 普通 ItemDto 没有本名信息；需要子任务 parentTitle 的用例请直接传 BoardItemDto。
             parentTitle: null,
           },
     ),
@@ -192,6 +191,7 @@ export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
   delete (copy as Partial<BoardItemDto>).statusOnDay
   delete (copy as Partial<BoardItemDto>).statusChangeDay
+  delete (copy as Partial<BoardItemDto>).parentTitle
   return copy
 }
 
@@ -264,6 +264,31 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
   const workLogs: WorkLogDto[] = []
   let changeSeq = 0
   let workLogSeq = 0
+
+  /** mock 便签本状态：本 + 子任务；计数与汇总按契约现算。 */
+  let book = makeBookSummary()
+  const bookChildren: ItemDto[] = []
+
+  function refreshBookSummary(overrides: Partial<BookSummaryDto> = {}): BookSummaryDto {
+    const doneCount = bookChildren.filter((child) => child.status === 'done').length
+    const cancelledCount = bookChildren.filter((child) => child.status === 'cancelled').length
+    const remainingCount = bookChildren.filter(
+      (child) => child.status === 'pending' || child.status === 'in_progress',
+    ).length
+    const estimates = bookChildren
+      .map((child) => child.estimateMin)
+      .filter((estimate): estimate is number => estimate !== null)
+    book = {
+      ...book,
+      childCount: bookChildren.length,
+      doneCount,
+      cancelledCount,
+      remainingCount,
+      estimateMinTotal: estimates.length === 0 ? null : estimates.reduce((sum, n) => sum + n, 0),
+      ...overrides,
+    }
+    return { ...book }
+  }
 
   function totals(): { actualMin: number; workLogCount: number } {
     return {
@@ -370,30 +395,71 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       create: async (input) => {
         calls.bookCreate += 1
         state.lastCreateBookInput = input
-        return ok(makeBookSummary())
+        book = makeBookSummary({
+          title: input.title,
+          dueDay: input.dueDay ?? null,
+          priority: input.priority ?? 0,
+        })
+        bookChildren.length = 0
+        for (const [index, title] of (input.children ?? []).entries()) {
+          bookChildren.push(
+            makeItem({
+              id: `child-${index + 1}`,
+              kind: 'child',
+              title,
+              parentId: book.id,
+              trayOrder: 0,
+            }),
+          )
+        }
+        return ok(refreshBookSummary())
       },
       addChild: async (input) => {
         calls.bookAddChild += 1
         state.lastAddChildInput = input
-        return ok(makeItem({ kind: 'child', title: input.title, parentId: input.bookId }))
+        const child = makeItem({
+          id: `child-${bookChildren.length + 1}`,
+          kind: 'child',
+          title: input.title,
+          parentId: input.bookId,
+          trayOrder: 0,
+        })
+        bookChildren.push(child)
+        refreshBookSummary()
+        return ok({ ...child })
       },
       listTray: async () => {
         calls.bookListTray += 1
-        return ok([makeBookSummary()])
+        return ok([{ ...book }])
       },
       detail: async (bookId) => {
         calls.bookDetail += 1
         state.lastBookDetailId = bookId
-        return ok({ book: makeBookSummary(), children: [] })
+        return ok({
+          book: { ...book, id: bookId },
+          children: bookChildren.map((child) => ({ ...child })),
+        })
       },
       confirmDone: async (input) => {
         calls.bookConfirmDone += 1
         state.lastConfirmBookDoneInput = input
-        return ok(makeBookSummary({ archived: true }))
+        if (input.expectedVersion !== book.version) {
+          return fail('STALE_VERSION', '本的版本已变化，请刷新后重试')
+        }
+        if (input.confirmedRemaining !== book.remainingCount) {
+          return fail('STALE_VERSION', '本的完成情况已变化，请刷新后重试')
+        }
+        book = { ...book, archived: true, version: book.version + 1 }
+        return ok({ ...book })
       },
     },
   }
   return { api, calls, state }
+}
+
+/** 子任务替身（默认挂到 book-1）。 */
+export function makeChild(overrides: Partial<ItemDto> = {}): ItemDto {
+  return makeItem({ kind: 'child', parentId: 'book-1', trayOrder: 0, ...overrides })
 }
 
 /** 可注入行为/结果的 BoardDataSource 替身；store 与详情面板测试用。 */
@@ -401,6 +467,8 @@ export class FakeBoardSource implements BoardDataSource {
   todayValue: Day = TEST_DAY
   board: BoardViewData = { day: TEST_DAY, cards: [], itemsById: {} }
   tray: ItemDto[] = []
+  bookTray: BookSummaryDto[] = []
+  bookDetailResult: BookDetailDto = { book: makeBookSummary(), children: [] }
   detailResult: ItemDetailDto = makeDetail()
   readonly calls = {
     today: 0,
@@ -414,10 +482,17 @@ export class FakeBoardSource implements BoardDataSource {
     transition: 0,
     record: 0,
     detail: 0,
+    bookCreate: 0,
+    bookAddChild: 0,
+    bookListTray: 0,
+    bookDetail: 0,
+    bookConfirmDone: 0,
   }
   todayImpl: (() => Promise<Day>) | null = null
   createImpl: (() => Promise<ItemDto>) | null = null
   createTaskImpl: ((input: CreateTaskInput) => Promise<ItemDto>) | null = null
+  createBookImpl: ((input: CreateBookInput) => Promise<BookSummaryDto>) | null = null
+  addBookChildImpl: ((input: AddChildInput) => Promise<ItemDto>) | null = null
   getBoardImpl: (() => Promise<BoardViewData>) | null = null
   moveImpl: ((input: MoveCardInput) => Promise<BoardCardDto>) | null = null
   placeImpl: ((itemId: string) => Promise<BoardCardDto>) | null = null
@@ -425,10 +500,16 @@ export class FakeBoardSource implements BoardDataSource {
   transitionImpl: ((input: TransitionInput) => Promise<TransitionResult>) | null = null
   recordImpl: ((input: WorkLogInput) => Promise<RecordResult>) | null = null
   detailImpl: ((itemId: string) => Promise<ItemDetailDto>) | null = null
-  /** 最近一次 createTask / transition / record 的入参；用来断言 payload 形状。 */
+  bookDetailImpl: ((bookId: string) => Promise<BookDetailDto>) | null = null
+  confirmBookDoneImpl: ((input: ConfirmBookDoneInput) => Promise<BookSummaryDto>) | null = null
+  /** 最近一次 createTask / transition / record / book 命令的入参；用来断言 payload 形状。 */
   lastCreateTaskInput: CreateTaskInput | null = null
   lastTransitionInput: TransitionInput | null = null
   lastRecordInput: WorkLogInput | null = null
+  lastCreateBookInput: CreateBookInput | null = null
+  lastAddChildInput: AddChildInput | null = null
+  lastBookDetailId: string | null = null
+  lastConfirmBookDoneInput: ConfirmBookDoneInput | null = null
 
   async today(): Promise<Day> {
     this.calls.today += 1
@@ -467,10 +548,10 @@ export class FakeBoardSource implements BoardDataSource {
     return this.board
   }
 
-  async place(): Promise<BoardCardDto> {
+  async place(input: PlaceCardInput): Promise<BoardCardDto> {
     this.calls.place += 1
-    if (this.placeImpl) return this.placeImpl('item-1')
-    return makeCard()
+    if (this.placeImpl) return this.placeImpl(input.itemId)
+    return makeCard({ itemId: input.itemId })
   }
 
   async move(input: MoveCardInput): Promise<BoardCardDto> {
@@ -557,6 +638,80 @@ export class FakeBoardSource implements BoardDataSource {
       item: { ...this.detailResult.item, id: itemId },
     }
   }
+
+  async listBookTray(): Promise<BookSummaryDto[]> {
+    this.calls.bookListTray += 1
+    return this.bookTray
+  }
+
+  /** 默认：建本并把快速列表子任务放进本详情（计数按子任务现算）。 */
+  async createBook(input: CreateBookInput): Promise<BookSummaryDto> {
+    this.calls.bookCreate += 1
+    this.lastCreateBookInput = input
+    if (this.createBookImpl) return this.createBookImpl(input)
+    const children = (input.children ?? []).map((title, index) =>
+      makeChild({ id: `child-${index + 1}`, title, parentId: 'book-1' }),
+    )
+    const book = makeBookSummary({
+      title: input.title,
+      bodyMd: input.bodyMd ?? '',
+      dueDay: input.dueDay ?? null,
+      priority: input.priority ?? 0,
+      childCount: children.length,
+      remainingCount: children.length,
+      trayOrder: this.bookTray.length + 1,
+    })
+    this.bookDetailResult = { book, children }
+    this.bookTray = [...this.bookTray, book]
+    return book
+  }
+
+  async addBookChild(input: AddChildInput): Promise<ItemDto> {
+    this.calls.bookAddChild += 1
+    this.lastAddChildInput = input
+    if (this.addBookChildImpl) return this.addBookChildImpl(input)
+    const child = makeChild({
+      id: `child-${this.bookDetailResult.children.length + 1}`,
+      title: input.title,
+      parentId: input.bookId,
+    })
+    const children = [...this.bookDetailResult.children, child]
+    this.bookDetailResult = {
+      book: {
+        ...this.bookDetailResult.book,
+        childCount: children.length,
+        remainingCount: children.filter(
+          (item) => item.status === 'pending' || item.status === 'in_progress',
+        ).length,
+      },
+      children,
+    }
+    return child
+  }
+
+  async bookDetail(bookId: string): Promise<BookDetailDto> {
+    this.calls.bookDetail += 1
+    this.lastBookDetailId = bookId
+    if (this.bookDetailImpl) return this.bookDetailImpl(bookId)
+    return {
+      book: { ...this.bookDetailResult.book, id: bookId },
+      children: this.bookDetailResult.children.map((child) => ({ ...child })),
+    }
+  }
+
+  async confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto> {
+    this.calls.bookConfirmDone += 1
+    this.lastConfirmBookDoneInput = input
+    if (this.confirmBookDoneImpl) return this.confirmBookDoneImpl(input)
+    const archived = {
+      ...this.bookDetailResult.book,
+      archived: true,
+      version: input.expectedVersion + 1,
+    }
+    this.bookDetailResult = { ...this.bookDetailResult, book: archived }
+    this.bookTray = this.bookTray.filter((book) => book.id !== input.bookId)
+    return archived
+  }
 }
 
 /** 便于测试构造某日状态不同的板面事项。 */
@@ -570,8 +725,6 @@ export function makeBoardItemOnDay(
     ...item,
     statusOnDay,
     statusChangeDay,
-    // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
-    // P2f 在 mock 里填真实本名后删除本行（p0f 兼容补丁）。
     parentTitle: null,
   }
 }

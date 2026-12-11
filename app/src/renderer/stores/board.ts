@@ -11,8 +11,12 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import type {
+  AddChildInput,
   BoardCardDto,
   BoardItemDto,
+  BookDetailDto,
+  BookSummaryDto,
+  CreateBookInput,
   CreateTaskInput,
   Day,
   ItemDetailDto,
@@ -22,6 +26,7 @@ import type {
 } from '../../shared/api'
 import type { BoardDataSource } from '../data/BoardDataSource'
 import { isBoardDataError, type BoardDataError } from '../data/errors'
+import { mergeTrayEntries } from '../lib/book'
 import { canStep, stepDay } from '../lib/dateNav'
 import type { Point, RelativePosition, RelativeSize, PixelSize } from '../lib/geometry'
 import { actionsForStatus, statusHint, type TaskAction, type TaskActionTarget } from '../lib/taskStatus'
@@ -120,8 +125,30 @@ export const useBoardStore = defineStore('board', () => {
   const detailLoading = ref(false)
   const detailSaving = ref(false)
   const detailError = ref<string | null>(null)
+  /** 便签框里的本（未归档，按 trayOrder 排序）。 */
+  const books = ref<BookSummaryDto[]>([])
+  /** 本内视图（叠放/翻页）状态。 */
+  const bookOpen = ref(false)
+  const openBookId = ref<string>('')
+  const bookDetail = ref<BookDetailDto | null>(null)
+  const bookLoading = ref(false)
+  const bookSaving = ref(false)
+  const bookError = ref<string | null>(null)
+
+  /**
+   * 本内视图实际可见的子任务：叠放只展示「还在本里」的（当前板上已取出的子任务不重复出现；
+   * 拖回框图标收纳后自动回到叠层）。计数仍用服务端 BookSummaryDto（总数含已取出的）。
+   */
+  const bookChildren = computed<ItemDto[]>(() => {
+    const detail = bookDetail.value
+    if (detail === null) return []
+    const placed = new Set(cards.value.map((card) => card.itemId))
+    return detail.children.filter((child) => !placed.has(child.id))
+  })
 
   const trayList = computed(() => filterTrayItems(trayItems.value, cards.value))
+  /** 平铺区条目：单张便签与本按 trayOrder 合并。 */
+  const trayEntries = computed(() => mergeTrayEntries(trayList.value, books.value))
   const showTray = computed(() => trayOpen.value && dragState.value?.kind !== 'tray')
   const isDragging = computed(() => dragState.value !== null)
   const canGoPrevious = computed(
@@ -131,6 +158,16 @@ export const useBoardStore = defineStore('board', () => {
     () => currentDay.value !== '' && today.value !== '' && canStep(currentDay.value, today.value, 1),
   )
 
+  /** 子任务所属本名：先查框内本列表，再查已打开的本详情；其它事项为 null。 */
+  function parentTitleFor(item: ItemDto): string | null {
+    if (item.kind !== 'child' || item.parentId === null) return null
+    const fromTray = books.value.find((book) => book.id === item.parentId)
+    if (fromTray) return fromTray.title
+    const opened = bookDetail.value
+    if (opened !== null && opened.book.id === item.parentId) return opened.book.title
+    return null
+  }
+
   /** 详情面板展示的事项：优先当日板面事项（含该日状态），其次详情读模型。 */
   const detailItem = computed<BoardItemDto | null>(() => {
     if (detailItemId.value === '') return null
@@ -138,13 +175,11 @@ export const useBoardStore = defineStore('board', () => {
     if (boardItem) return boardItem
     const loaded = detail.value
     if (loaded !== null) {
-      // parentTitle 占位：null = 不属于任何本，对 child 卡是错的，子任务卡会暂时显示无本名；
-      // P2f 用真实本名后删除本行（p0f 兼容补丁）。
       return {
         ...loaded.item,
         statusOnDay: loaded.item.status,
         statusChangeDay: null,
-        parentTitle: null,
+        parentTitle: parentTitleFor(loaded.item),
       }
     }
     return null
@@ -187,9 +222,7 @@ export const useBoardStore = defineStore('board', () => {
               ...item,
               statusOnDay: item.status,
               statusChangeDay: null,
-              // parentTitle 占位：null = 不属于任何本，对 child 卡是错的；
-              // P2f 用真实本名后删除本行（p0f 兼容补丁）。
-              parentTitle: null,
+              parentTitle: parentTitleFor(item),
             }
     }
     itemsById.value = merged
@@ -197,19 +230,28 @@ export const useBoardStore = defineStore('board', () => {
 
   async function loadDay(day: Day): Promise<void> {
     if (!dataSource) return
-    const [snapshot, tray] = await Promise.all([dataSource.getBoard(day), dataSource.listTray(day)])
+    const [snapshot, tray, bookTray] = await Promise.all([
+      dataSource.getBoard(day),
+      dataSource.listTray(day),
+      dataSource.listBookTray(),
+    ])
     // 快速连点三角时丢弃过期响应，避免 A 日的卡落到 B 日。
     if (currentDay.value !== day) return
     cards.value = sortCards(snapshot.cards)
     itemsById.value = { ...snapshot.itemsById }
     trayItems.value = tray
+    books.value = bookTray
     rememberItems(tray)
   }
 
   async function refreshTray(): Promise<void> {
     if (!dataSource || currentDay.value === '') return
-    const tray = await dataSource.listTray(currentDay.value)
+    const [tray, bookTray] = await Promise.all([
+      dataSource.listTray(currentDay.value),
+      dataSource.listBookTray(),
+    ])
     trayItems.value = tray
+    books.value = bookTray
     rememberItems(tray)
   }
 
@@ -253,6 +295,7 @@ export const useBoardStore = defineStore('board', () => {
   async function switchDay(delta: -1 | 1): Promise<void> {
     if (!dataSource || today.value === '' || currentDay.value === '') return
     if (detailOpen.value) closeDetail()
+    if (bookOpen.value) closeBook()
     const next = stepDay(currentDay.value, today.value, delta)
     if (next === currentDay.value) return
     const previous = currentDay.value
@@ -470,6 +513,9 @@ export const useBoardStore = defineStore('board', () => {
       })
       await refreshBoardSnapshot()
       await refreshDetail()
+      // 子任务完成/取消会改变本卡片计数，刷新框内本列表；本内视图开着时一起刷新。
+      await refreshTray()
+      if (bookOpen.value) await refreshBookDetail()
       return true
     } catch (error) {
       const message = mapDataError(error)
@@ -504,6 +550,123 @@ export const useBoardStore = defineStore('board', () => {
       return false
     } finally {
       detailSaving.value = false
+    }
+  }
+
+  /** 新建便签本：成功后刷新框（本进框末位）。 */
+  async function createBook(input: CreateBookInput): Promise<boolean> {
+    if (!dataSource) return false
+    saving.value = true
+    lastError.value = null
+    try {
+      await dataSource.createBook(input)
+      await refreshTray()
+      return true
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /** 打开本内视图：拉 `book.detail`（children 顺序即叠放顺序）。 */
+  async function openBook(bookId: string): Promise<void> {
+    if (!dataSource) return
+    bookOpen.value = true
+    openBookId.value = bookId
+    bookDetail.value = null
+    bookError.value = null
+    bookLoading.value = true
+    try {
+      const detail = await dataSource.bookDetail(bookId)
+      if (openBookId.value === bookId) bookDetail.value = detail
+    } catch (error) {
+      if (openBookId.value === bookId) bookError.value = mapDataError(error)
+    } finally {
+      if (openBookId.value === bookId) bookLoading.value = false
+    }
+  }
+
+  function closeBook(): void {
+    bookOpen.value = false
+    openBookId.value = ''
+    bookDetail.value = null
+    bookError.value = null
+    bookLoading.value = false
+    bookSaving.value = false
+  }
+
+  /** 重新拉当前打开的本详情（加子任务/计数变化/STALE 后刷新）。 */
+  async function refreshBookDetail(): Promise<void> {
+    if (!dataSource || openBookId.value === '') return
+    const bookId = openBookId.value
+    try {
+      const detail = await dataSource.bookDetail(bookId)
+      if (openBookId.value === bookId) {
+        bookDetail.value = detail
+        bookError.value = null
+      }
+    } catch (error) {
+      if (openBookId.value === bookId) bookError.value = mapDataError(error)
+    }
+  }
+
+  /** 本内「＋ 添加子任务」：成功后刷新本详情与框内计数。 */
+  async function addBookChild(title: string): Promise<boolean> {
+    if (!dataSource || openBookId.value === '') return false
+    if (title.trim() === '') {
+      bookError.value = '子任务名不能为空'
+      return false
+    }
+    const input: AddChildInput = { bookId: openBookId.value, title: title.trim() }
+    bookSaving.value = true
+    bookError.value = null
+    try {
+      await dataSource.addBookChild(input)
+      await refreshBookDetail()
+      await refreshTray()
+      return true
+    } catch (error) {
+      bookError.value = mapDataError(error)
+      return false
+    } finally {
+      bookSaving.value = false
+    }
+  }
+
+  /**
+   * 整本确认归档：回传用户看到的 `remainingCount`。
+   * STALE_VERSION（完成情况已变化）→ 提示并重拉本详情，不静默归档；成功→本从框内移除。
+   */
+  async function confirmBookDone(confirmedRemaining: number): Promise<boolean> {
+    if (!dataSource || openBookId.value === '' || bookDetail.value === null) return false
+    const bookId = openBookId.value
+    bookSaving.value = true
+    bookError.value = null
+    try {
+      await dataSource.confirmBookDone({
+        bookId,
+        expectedVersion: bookDetail.value.book.version,
+        confirmedRemaining,
+      })
+      closeBook()
+      await refreshTray()
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        const message = '本的完成情况已变化，已刷新'
+        bookError.value = message
+        await refreshBookDetail()
+        await refreshTray()
+        // refreshBookDetail 成功会清空错误位，这里恢复本次操作的可读原因（不静默归档）。
+        if (bookOpen.value) bookError.value = message
+      } else {
+        bookError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      bookSaving.value = false
     }
   }
 
@@ -549,7 +712,9 @@ export const useBoardStore = defineStore('board', () => {
     currentDay,
     cards,
     trayItems,
+    books,
     trayList,
+    trayEntries,
     trayOpen,
     showTray,
     createOpen,
@@ -572,6 +737,13 @@ export const useBoardStore = defineStore('board', () => {
     detailActions,
     detailHint,
     detailDefaultDay,
+    bookOpen,
+    openBookId,
+    bookDetail,
+    bookChildren,
+    bookLoading,
+    bookSaving,
+    bookError,
     itemFor,
     init,
     switchDay,
@@ -585,6 +757,12 @@ export const useBoardStore = defineStore('board', () => {
     refreshDetail,
     transitionTask,
     recordWork,
+    createBook,
+    openBook,
+    closeBook,
+    refreshBookDetail,
+    addBookChild,
+    confirmBookDone,
     beginDrag,
     updateDrag,
     endDrag,

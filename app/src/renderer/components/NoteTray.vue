@@ -1,34 +1,89 @@
 <script setup lang="ts">
 /**
- * 便签框：从左侧展开的半透明收纳面板，列出该日不在板上的便签（按 trayOrder）。
- * 面板是覆盖层，展开/收起不改变白板尺寸与卡片坐标（视觉 02 节）；条目按下即开始
- * 拖出，拖动时由 store 让面板自动收起。
+ * 便签框：从左侧展开的半透明收纳面板。
+ *
+ * 平铺区把「单张便签」与「本」按 trayOrder 合并显示；点本封面展开本内视图（仍在框内，
+ * 覆盖平铺区），支持叠放翻页、拖出最上层子任务、加子任务与整本确认归档。
+ * 整本不可拖出：封面只做点按打开，拖动只给一次轻提示。
  */
-import type { ItemDto } from '../../shared/api'
+import { onUnmounted, ref } from 'vue'
+
+import type { BookDetailDto, BookSummaryDto, ItemDto } from '../../shared/api'
+import BookCoverCard from './BookCoverCard.vue'
+import BookStackView from './BookStackView.vue'
 import StickyNoteCard from './StickyNoteCard.vue'
 
 interface Props {
-  items: ItemDto[]
+  entries: Array<
+    { kind: 'item'; trayOrder: number; item: ItemDto } | { kind: 'book'; trayOrder: number; book: BookSummaryDto }
+  >
   visible: boolean
+  bookOpen: boolean
+  bookDetail: BookDetailDto | null
+  /** 本内实际可见子任务（当前板上已取出的不在叠层里重复出现）。 */
+  bookChildren: ItemDto[]
+  bookLoading: boolean
+  bookSaving: boolean
+  bookError: string | null
 }
 
-defineProps<Props>()
+const props = defineProps<Props>()
 
 const emit = defineEmits<{
   startDrag: [item: ItemDto, event: PointerEvent]
+  openDetail: [item: ItemDto]
   close: []
+  openBook: [bookId: string]
+  closeBook: []
+  addChild: [title: string]
+  confirmBook: [confirmedRemaining: number]
 }>()
+
+const bookHint = ref<string | null>(null)
+let hintTimer: ReturnType<typeof setTimeout> | null = null
+
+function showBookHint(): void {
+  bookHint.value = '本只能从里面取出子任务'
+  if (hintTimer !== null) clearTimeout(hintTimer)
+  hintTimer = setTimeout(() => {
+    bookHint.value = null
+    hintTimer = null
+  }, 2500)
+}
+
+function countLabel(): string {
+  if (props.bookOpen) {
+    return String(props.bookChildren.length)
+  }
+  return String(props.entries.length)
+}
 
 function onItemPointerDown(item: ItemDto, event: PointerEvent): void {
   emit('startDrag', item, event)
 }
+
+function onBookOpen(book: BookSummaryDto): void {
+  emit('openBook', book.id)
+}
+
+function onAddChild(title: string): void {
+  emit('addChild', title)
+}
+
+function onConfirm(remaining: number): void {
+  emit('confirmBook', remaining)
+}
+
+onUnmounted(() => {
+  if (hintTimer !== null) clearTimeout(hintTimer)
+})
 </script>
 
 <template>
   <aside class="note-tray" :class="{ 'is-visible': visible }" aria-label="便签框" :aria-hidden="!visible">
     <header class="note-tray__header">
       <h2 class="note-tray__title">便签框</h2>
-      <span class="note-tray__count" aria-label="便签数量">{{ items.length }}</span>
+      <span class="note-tray__count" aria-label="条目数量">{{ countLabel() }}</span>
       <button class="note-tray__close" type="button" aria-label="收起便签框" @click="emit('close')">
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <path
@@ -42,20 +97,55 @@ function onItemPointerDown(item: ItemDto, event: PointerEvent): void {
       </button>
     </header>
     <p class="note-tray__hint">拖到白板放置 · 拖回图标收纳</p>
-    <div class="note-tray__body">
-      <p v-if="items.length === 0" class="note-tray__empty">
+
+    <div v-if="!bookOpen" class="note-tray__body">
+      <p v-if="entries.length === 0" class="note-tray__empty">
         框里还没有便签。<br />点左下角「新建」写一张。
       </p>
       <ul v-else class="note-tray__list">
         <li
-          v-for="item in items"
-          :key="item.id"
+          v-for="entry in entries"
+          :key="entry.kind === 'item' ? `item-${entry.item.id}` : `book-${entry.book.id}`"
           class="note-tray__item"
-          @pointerdown="onItemPointerDown(item, $event)"
         >
-          <StickyNoteCard :item="item" mode="tray" />
+          <StickyNoteCard
+            v-if="entry.kind === 'item'"
+            :item="entry.item"
+            mode="tray"
+            @pointerdown="onItemPointerDown(entry.item, $event)"
+          />
+          <BookCoverCard
+            v-else
+            :book="entry.book"
+            @open="onBookOpen(entry.book)"
+            @drag-attempt="showBookHint"
+          />
         </li>
       </ul>
+      <p v-if="bookHint !== null" class="note-tray__book-hint" data-book-drag-hint>
+        {{ bookHint }}
+      </p>
+    </div>
+
+    <div v-else class="note-tray__body note-tray__body--book">
+      <BookStackView
+        v-if="bookDetail !== null"
+        :book="bookDetail.book"
+        :children="bookChildren"
+        :loading="bookLoading"
+        :saving="bookSaving"
+        :error="bookError"
+        @close="emit('closeBook')"
+        @start-drag="(child, event) => emit('startDrag', child, event)"
+        @open-detail="(child) => emit('openDetail', child)"
+        @add-child="onAddChild"
+        @confirm="onConfirm"
+      />
+      <p v-else class="note-tray__empty">
+        <template v-if="bookLoading">正在读取本内子任务…</template>
+        <template v-else-if="bookError !== null">{{ bookError }}</template>
+        <template v-else>本内子任务缺失。</template>
+      </p>
     </div>
   </aside>
 </template>
@@ -150,6 +240,11 @@ function onItemPointerDown(item: ItemDto, event: PointerEvent): void {
   padding: 12px var(--space-group) 12px var(--space-panel);
 }
 
+.note-tray__body--book {
+  display: flex;
+  flex-direction: column;
+}
+
 .note-tray__list {
   display: flex;
   flex-direction: column;
@@ -162,6 +257,10 @@ function onItemPointerDown(item: ItemDto, event: PointerEvent): void {
 .note-tray__item {
   cursor: grab;
   touch-action: none;
+}
+
+.note-tray__item > .book-cover {
+  cursor: pointer;
 }
 
 .note-tray__item:active {
@@ -183,5 +282,17 @@ function onItemPointerDown(item: ItemDto, event: PointerEvent): void {
   color: var(--color-muted);
   font-size: var(--text-aux);
   line-height: 1.6;
+}
+
+.note-tray__book-hint {
+  margin: 10px 0 0;
+  padding: 5px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: rgba(255, 253, 246, 0.92);
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  line-height: 1.6;
+  text-align: center;
 }
 </style>

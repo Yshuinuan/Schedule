@@ -9,10 +9,15 @@
  *   `BoardDataSource` 接口。
  */
 import type {
+  AddChildInput,
   AppApi,
   BoardCardDto,
   BoardItemDto,
   BoardSnapshotDto,
+  BookDetailDto,
+  BookSummaryDto,
+  ConfirmBookDoneInput,
+  CreateBookInput,
   CreatePlainNoteInput,
   CreateTaskInput,
   Day,
@@ -119,6 +124,26 @@ export function createIpcDataSource(
 
     async detail(itemId: string): Promise<ItemDetailDto> {
       return unwrapResult(await api.item.detail(itemId))
+    },
+
+    async createBook(input: CreateBookInput): Promise<BookSummaryDto> {
+      return unwrapResult(await api.book.create(input))
+    },
+
+    async addBookChild(input: AddChildInput): Promise<ItemDto> {
+      return unwrapResult(await api.book.addChild(input))
+    },
+
+    async listBookTray(): Promise<BookSummaryDto[]> {
+      return unwrapResult(await api.book.listTray())
+    },
+
+    async bookDetail(bookId: string): Promise<BookDetailDto> {
+      return unwrapResult(await api.book.detail(bookId))
+    },
+
+    async confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto> {
+      return unwrapResult(await api.book.confirmDone(input))
     },
   }
 }

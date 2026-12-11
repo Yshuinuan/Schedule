@@ -90,7 +90,7 @@ describe('Result<T> 解包', () => {
     expect(() => unwrapResult(fail<number>('BUSY', '数据库忙', true))).toThrow(BoardDataError)
   })
 
-  it('11 个方法成功时都返回解包后的数据', async () => {
+  it('16 个方法成功时都返回解包后的数据', async () => {
     const { api, calls, state } = makeMockApi()
     const source = createIpcDataSource(api)
 
@@ -150,6 +150,48 @@ describe('Result<T> 解包', () => {
     expect(detail.workLogs).toHaveLength(1)
     expect(detail.totals.actualMin).toBe(45)
 
+    // book 域五个方法：入参透传、返回值解包。
+    const createdBook = await source.createBook({
+      title: '数学复习',
+      bodyMd: '期末',
+      dueDay: '2026-12-15',
+      priority: 3,
+      children: ['第一章', '第二章'],
+    })
+    expect(state.lastCreateBookInput).toEqual({
+      title: '数学复习',
+      bodyMd: '期末',
+      dueDay: '2026-12-15',
+      priority: 3,
+      children: ['第一章', '第二章'],
+    })
+    expect(createdBook).toMatchObject({ title: '数学复习', childCount: 2, remainingCount: 2 })
+
+    const addedChild = await source.addBookChild({ bookId: createdBook.id, title: '第三章' })
+    expect(state.lastAddChildInput).toEqual({ bookId: createdBook.id, title: '第三章' })
+    expect(addedChild).toMatchObject({ kind: 'child', title: '第三章', parentId: createdBook.id })
+
+    const bookTray = await source.listBookTray()
+    expect(bookTray).toHaveLength(1)
+    expect(bookTray[0]?.childCount).toBe(3)
+
+    const bookDetail = await source.bookDetail(createdBook.id)
+    expect(state.lastBookDetailId).toBe(createdBook.id)
+    expect(bookDetail.children.map((child) => child.title)).toEqual(['第一章', '第二章', '第三章'])
+
+    const archivedBook = await source.confirmBookDone({
+      bookId: createdBook.id,
+      expectedVersion: createdBook.version,
+      confirmedRemaining: 3,
+    })
+    expect(state.lastConfirmBookDoneInput).toEqual({
+      bookId: createdBook.id,
+      expectedVersion: createdBook.version,
+      confirmedRemaining: 3,
+    })
+    expect(archivedBook.archived).toBe(true)
+    expect(await source.listBookTray()).toHaveLength(1) // mock 的 listTray 不联动 archived，这里只验解包
+
     expect(calls).toMatchObject({
       today: 1,
       createPlainNote: 1,
@@ -162,6 +204,11 @@ describe('Result<T> 解包', () => {
       place: 1,
       move: 1,
       remove: 1,
+      bookCreate: 1,
+      bookAddChild: 1,
+      bookListTray: 2,
+      bookDetail: 1,
+      bookConfirmDone: 1,
     })
   })
 
@@ -184,7 +231,7 @@ describe('Result<T> 解包', () => {
     expect(caught.conflict).toEqual(latest)
   })
 
-  it('11 个方法都不吞错（每个都 reject BoardDataError）', async () => {
+  it('16 个方法都不吞错（每个都 reject BoardDataError）', async () => {
     const { api } = makeMockApi()
     api.app.today = async () => fail('IO_FAILED', '读失败')
     api.item.createPlainNote = async () => fail('IO_FAILED', '写失败')
@@ -197,6 +244,11 @@ describe('Result<T> 解包', () => {
     api.board.place = async () => fail('IO_FAILED', '写失败')
     api.board.move = async () => fail('IO_FAILED', '写失败')
     api.board.remove = async () => fail('IO_FAILED', '写失败')
+    api.book.create = async () => fail('IO_FAILED', '写失败')
+    api.book.addChild = async () => fail('IO_FAILED', '写失败')
+    api.book.listTray = async () => fail('IO_FAILED', '读失败')
+    api.book.detail = async () => fail('IO_FAILED', '读失败')
+    api.book.confirmDone = async () => fail('IO_FAILED', '写失败')
     const source = createIpcDataSource(api)
 
     const failures = [
@@ -211,6 +263,11 @@ describe('Result<T> 解包', () => {
       source.transition({ itemId: 'item-1', target: 'done', effectiveDay: TEST_DAY, expectedVersion: 1 }),
       source.record({ itemId: 'item-1', workDay: TEST_DAY, minutes: 10 }),
       source.detail('item-1'),
+      source.createBook({ title: '数学复习' }),
+      source.addBookChild({ bookId: 'book-1', title: '第一章' }),
+      source.listBookTray(),
+      source.bookDetail('book-1'),
+      source.confirmBookDone({ bookId: 'book-1', expectedVersion: 1, confirmedRemaining: 0 }),
     ]
     for (const failure of failures) {
       await expect(failure).rejects.toBeInstanceOf(BoardDataError)

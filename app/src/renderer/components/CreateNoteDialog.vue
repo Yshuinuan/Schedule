@@ -1,14 +1,16 @@
 <script setup lang="ts">
 /**
- * 中央新建面板（第 5 层）：类型可选「普通便签 / 独立任务」。
+ * 中央新建面板（第 5 层）：类型可选「普通便签 / 独立任务 / 便签本」。
  *
- * - 普通便签：正文多行输入（沿用既有）。
+ * - 普通便签：正文多行输入。
  * - 独立任务：任务名（必填 1–200）+ 可选正文 + 可展开的「更多属性」（截止/预计/优先级）。
- * - 任务名、预计工作量非法时就地给出原因并禁用创建；Esc / 取消关闭不丢底层状态；
- *   创建失败由页面保留面板与已填内容（错误映射沿用 P2b，不新造错误类型）。
+ * - 便签本：本名（必填 1–200）+ 说明 + 快速列表（一行一个子任务名，≤50，空行忽略）
+ *   + 可展开的「更多属性」（截止/优先级）。
+ * 非法输入就地给原因并禁用创建；Esc / 取消关闭不丢底层状态；创建失败由页面保留面板与已填内容。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
+import { parseQuickList, validateBookForm } from '../lib/book'
 import {
   ESTIMATE_MIN_MAX,
   ESTIMATE_MIN_MIN,
@@ -36,6 +38,7 @@ const title = ref('')
 const dueDay = ref('')
 const estimateMin = ref<string | number>('')
 const priority = ref(0)
+const quickList = ref('')
 const moreOpen = ref(false)
 const bodyInput = ref<HTMLTextAreaElement | null>(null)
 const titleInput = ref<HTMLInputElement | null>(null)
@@ -50,12 +53,31 @@ const taskForm = computed(() =>
     priority: priority.value,
   }),
 )
-const canCreate = computed(
-  () =>
-    !props.saving && (type.value === 'plain' ? !bodyEmpty.value : taskForm.value.canCreate),
+const bookForm = computed(() =>
+  validateBookForm({
+    title: title.value,
+    bodyMd: body.value,
+    quickList: quickList.value,
+    dueDay: dueDay.value,
+    priority: priority.value,
+  }),
+)
+const quickCount = computed(() => parseQuickList(quickList.value).length)
+const canCreate = computed(() => {
+  if (props.saving) return false
+  if (type.value === 'plain') return !bodyEmpty.value
+  if (type.value === 'task') return taskForm.value.canCreate
+  return bookForm.value.canCreate
+})
+const titleError = computed(() =>
+  type.value === 'task'
+    ? taskForm.value.titleError
+    : type.value === 'book'
+      ? bookForm.value.titleError
+      : null,
 )
 const hasTaskAttributes = computed(
-  () => dueDay.value !== '' || estimateMin.value !== '' || priority.value !== 0,
+  () => dueDay.value !== '' || (type.value === 'task' && estimateMin.value !== '') || priority.value !== 0,
 )
 
 onMounted(() => {
@@ -64,8 +86,8 @@ onMounted(() => {
 
 watch(type, async (next) => {
   await nextTick()
-  if (next === 'task') titleInput.value?.focus()
-  else bodyInput.value?.focus()
+  if (next === 'plain') bodyInput.value?.focus()
+  else titleInput.value?.focus()
 })
 
 function switchType(next: NoteType): void {
@@ -87,9 +109,15 @@ function submit(): void {
     emit('submit', { kind: 'plain', bodyMd: body.value })
     return
   }
-  const result = taskForm.value
-  if (result.input === null) return
-  emit('submit', { kind: 'task', input: result.input })
+  if (type.value === 'task') {
+    const result = taskForm.value
+    if (result.input === null) return
+    emit('submit', { kind: 'task', input: result.input })
+    return
+  }
+  const bookResult = bookForm.value
+  if (bookResult.input === null) return
+  emit('submit', { kind: 'book', input: bookResult.input })
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -139,6 +167,16 @@ function onKeydown(event: KeyboardEvent): void {
         >
           独立任务
         </button>
+        <button
+          class="create-dialog__type-option"
+          :class="{ 'is-active': type === 'book' }"
+          data-note-type="book"
+          type="button"
+          :aria-pressed="type === 'book'"
+          @click="switchType('book')"
+        >
+          便签本
+        </button>
       </div>
 
       <template v-if="type === 'plain'">
@@ -158,7 +196,9 @@ function onKeydown(event: KeyboardEvent): void {
       <template v-else>
         <div class="create-dialog__field">
           <div class="create-dialog__label-row">
-            <label class="create-dialog__label" for="create-dialog-title">任务名</label>
+            <label class="create-dialog__label" for="create-dialog-title">
+              {{ type === 'task' ? '任务名' : '本名' }}
+            </label>
             <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
           </div>
           <input
@@ -168,24 +208,54 @@ function onKeydown(event: KeyboardEvent): void {
             class="create-dialog__input create-dialog__input--single"
             type="text"
             maxlength="200"
-            placeholder="例如：整理 Java 笔试错题"
+            :placeholder="type === 'task' ? '例如：整理 Java 笔试错题' : '例如：数学复习'"
           />
-          <p v-if="taskForm.titleError" class="create-dialog__field-error" data-field-error="title">
-            {{ taskForm.titleError }}
+          <p v-if="titleError" class="create-dialog__field-error" data-field-error="title">
+            {{ titleError }}
           </p>
         </div>
 
         <div class="create-dialog__field">
-          <label class="create-dialog__label" for="create-dialog-task-body">正文（可选）</label>
+          <label
+            class="create-dialog__label"
+            :for="type === 'task' ? 'create-dialog-task-body' : 'create-dialog-book-body'"
+          >
+            {{ type === 'task' ? '正文（可选）' : '说明（可选）' }}
+          </label>
           <textarea
-            id="create-dialog-task-body"
+            :id="type === 'task' ? 'create-dialog-task-body' : 'create-dialog-book-body'"
             ref="bodyInput"
             v-model="body"
             class="create-dialog__input"
             rows="3"
-            placeholder="补充说明…（支持 # 标题、**粗体**、*斜体*、- 列表、~~删除线~~）"
+            placeholder="补充说明…（支持 Markdown 子集）"
           ></textarea>
         </div>
+
+        <template v-if="type === 'book'">
+          <div class="create-dialog__field">
+            <div class="create-dialog__label-row">
+              <label class="create-dialog__label" for="create-dialog-quick-list">
+                快速列表（一行一个子任务名，最多 50 项）
+              </label>
+              <span class="create-dialog__counter">{{ quickCount }}/50</span>
+            </div>
+            <textarea
+              id="create-dialog-quick-list"
+              v-model="quickList"
+              class="create-dialog__input"
+              rows="4"
+              placeholder="整理笔记&#10;做第一章习题&#10;复习错题"
+            ></textarea>
+            <p
+              v-if="bookForm.quickListError"
+              class="create-dialog__field-error"
+              data-field-error="quickList"
+            >
+              {{ bookForm.quickListError }}
+            </p>
+          </div>
+        </template>
 
         <button
           class="create-dialog__more"
@@ -209,7 +279,7 @@ function onKeydown(event: KeyboardEvent): void {
         </button>
 
         <div v-if="moreOpen" class="create-dialog__more-panel">
-          <div class="create-dialog__grid">
+          <div :class="type === 'task' ? 'create-dialog__grid' : ''">
             <div class="create-dialog__field">
               <label class="create-dialog__label" for="create-dialog-due">截止日期</label>
               <div class="create-dialog__inline">
@@ -229,12 +299,12 @@ function onKeydown(event: KeyboardEvent): void {
                   清空
                 </button>
               </div>
-              <p v-if="taskForm.dueDayError" class="create-dialog__field-error" data-field-error="dueDay">
-                {{ taskForm.dueDayError }}
+              <p v-if="bookForm.dueDayError" class="create-dialog__field-error" data-field-error="dueDay">
+                {{ bookForm.dueDayError }}
               </p>
             </div>
 
-            <div class="create-dialog__field">
+            <div v-if="type === 'task'" class="create-dialog__field">
               <label class="create-dialog__label" for="create-dialog-estimate">
                 预计工作量（分钟）
               </label>
@@ -290,10 +360,10 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
       </template>
 
-      <p class="create-dialog__hint" :class="{ 'is-warning': type === 'plain' && !canCreate && !saving }">
+      <p class="create-dialog__hint" :class="{ 'is-warning': !canCreate && !saving }">
         <template v-if="saving">正在创建…</template>
         <template v-else-if="type === 'plain' && bodyEmpty">正文不能为空，填写内容后才能创建。</template>
-        <template v-else-if="type === 'task' && taskForm.titleError">填写任务名后才能创建。</template>
+        <template v-else-if="titleError !== null">填写{{ type === 'task' ? '任务名' : '本名' }}后才能创建。</template>
         <template v-else>Ctrl + Enter 也可以创建。</template>
       </p>
 
@@ -358,7 +428,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 .create-dialog__types {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   margin-bottom: var(--space-group);
   padding: 3px;
@@ -369,7 +439,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 .create-dialog__type-option {
   min-height: 34px;
-  padding: 0 10px;
+  padding: 0 6px;
   border: none;
   border-radius: 6px;
   background: transparent;

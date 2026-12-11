@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 
 import StickyNoteCard from '../../src/renderer/components/StickyNoteCard.vue'
 import type { ItemDto } from '../../src/shared/api'
-import { makeBoardItemOnDay } from './testDoubles'
+import { makeBoardItem, makeBoardItemOnDay, makeChild } from './testDoubles'
 
 const ITEM: ItemDto = {
   id: 'item-1',
@@ -161,5 +161,63 @@ describe('StickyNoteCard：按日完成/取消状态', () => {
     expect(yesterday.find('.note').classes()).not.toContain('note--done')
     expect(today.find('.note').attributes('data-status')).toBe('done')
     expect(today.find('.note').classes()).toContain('note--done')
+  })
+})
+
+describe('StickyNoteCard：子任务纸面', () => {
+  function makeChildCard(overrides: Record<string, unknown> = {}) {
+    return makeBoardItem({
+      ...makeChild({
+        id: 'child-1',
+        title: '第一章',
+        bodyMd: '做第一章习题',
+        parentId: 'book-1',
+        dueDay: '2026-12-15',
+        priority: 2,
+        estimateMin: 30,
+      }),
+      parentTitle: '数学复习',
+      ...overrides,
+    })
+  }
+
+  it('子任务卡同时显示本名（小字）与子标题，沿用任务纸色', () => {
+    const wrapper = mount(StickyNoteCard, { props: { item: makeChildCard() } })
+    expect(wrapper.find('.note').classes()).toContain('note--child')
+    expect(wrapper.find('.note').classes()).not.toContain('note--plain')
+    expect(wrapper.find('[data-note-parent]').text()).toBe('数学复习')
+    expect(wrapper.find('[data-note-title]').text()).toBe('第一章')
+    expect(wrapper.find('[data-task-attrs]').exists()).toBe(true)
+    expect(wrapper.find('[data-task-expand]').exists()).toBe(true)
+  })
+
+  it('普通任务/普通便签不显示本名', () => {
+    const task = mount(StickyNoteCard, { props: { item: TASK } })
+    expect(task.find('[data-note-parent]').exists()).toBe(false)
+    const plain = mount(StickyNoteCard, { props: { item: ITEM } })
+    expect(plain.find('[data-note-parent]').exists()).toBe(false)
+    expect(plain.find('.note').classes()).toContain('note--plain')
+  })
+
+  it('子任务完成/取消复用任务纸面状态', () => {
+    const done = mount(StickyNoteCard, {
+      props: { item: makeChildCard({ status: 'done', statusOnDay: 'done' }) },
+    })
+    expect(done.find('.note').classes()).toContain('note--done')
+    expect(done.find('[data-task-check]').exists()).toBe(true)
+
+    const cancelled = mount(StickyNoteCard, {
+      props: { item: makeChildCard({ status: 'cancelled', statusOnDay: 'cancelled' }) },
+    })
+    expect(cancelled.find('.note').classes()).toContain('note--cancelled')
+    expect(cancelled.find('[data-status-label]').text()).toBe('已取消')
+  })
+
+  it('本内视图可用 parentTitle 覆盖（详情 DTO 没有本名时）', () => {
+    const child = makeChild({ id: 'child-2', title: '第二章', parentId: 'book-1' })
+    const wrapper = mount(StickyNoteCard, {
+      props: { item: child, mode: 'board', parentTitle: '数学复习' },
+    })
+    expect(wrapper.find('[data-note-parent]').text()).toBe('数学复习')
   })
 })

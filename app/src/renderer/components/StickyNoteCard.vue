@@ -2,9 +2,9 @@
 /**
  * 便签纸面：
  * - 普通便签：浅黄纸色，正文渲染 Markdown 子集；无完成态与详情入口。
- * - 独立任务：浅蓝纸色（视觉 4.3），任务名 + 正文 + 两行属性；按 `statusOnDay` 呈现
- *   当日状态：done → 标题/正文划线 + 右上勾；cancelled → 整纸降透明 + 「已取消」标签。
- *   右上三角点开详情面板（由页面接线），不再使用 P2c 的占位提示。
+ * - 独立任务 / 子任务：浅蓝纸色（视觉 4.3/4.4），标题 + 正文 + 两行属性；子任务额外
+ *   在标题上方用小字弱化显示所属本名。按 `statusOnDay` 呈现当日状态：done → 划线 + 勾；
+ *   cancelled → 整纸降透明 + 「已取消」标签。右上三角点开详情面板（由页面接线）。
  * `mode` 只影响纸张状态：board（板上）、tray（框内标题+摘要）、ghost（拖拽影子）。
  */
 import { computed } from 'vue'
@@ -18,11 +18,14 @@ import { taskAttributes } from '../lib/taskNote'
 interface Props {
   item?: ItemDto | null
   mode?: 'board' | 'tray' | 'ghost'
+  /** 子任务所属本名覆盖（本内视图里子任务 DTO 没有 parentTitle 字段）。 */
+  parentTitle?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   item: null,
   mode: 'board',
+  parentTitle: null,
 })
 
 const emit = defineEmits<{
@@ -30,18 +33,29 @@ const emit = defineEmits<{
 }>()
 
 const isTask = computed(() => props.item?.kind === 'task')
+const isChild = computed(() => props.item?.kind === 'child')
+/** 任务与子任务共用任务纸面布局（子任务多一行本名）。 */
+const isTaskLike = computed(() => isTask.value || isChild.value)
 /** 板上事项带 `statusOnDay`；框内/新建返回的普通 DTO 回退到当前状态。 */
 const statusOnDay = computed<TaskStatus>(() => {
   const item = props.item as (ItemDto & Partial<BoardItemDto>) | null
   return item?.statusOnDay ?? item?.status ?? 'pending'
 })
-const isDone = computed(() => isTask.value && isDoneStatus(statusOnDay.value))
-const isCancelled = computed(() => isTask.value && isCancelledStatus(statusOnDay.value))
+const isDone = computed(() => isTaskLike.value && isDoneStatus(statusOnDay.value))
+const isCancelled = computed(() => isTaskLike.value && isCancelledStatus(statusOnDay.value))
 const bodyHtml = computed(() => (props.item ? renderMarkdown(props.item.bodyMd) : ''))
 const bodyEmpty = computed(() => bodyHtml.value.trim() === '')
 const title = computed(() => props.item?.title ?? '')
 const summary = computed(() => (props.item ? noteSummary(props.item.bodyMd, 60) : ''))
-const attributes = computed(() => (props.item && isTask.value ? taskAttributes(props.item) : []))
+const attributes = computed(() =>
+  props.item && isTaskLike.value ? taskAttributes(props.item) : [],
+)
+const parentBookTitle = computed<string | null>(() => {
+  if (!isChild.value) return null
+  if (props.parentTitle !== null) return props.parentTitle
+  const item = props.item as (ItemDto & Partial<BoardItemDto>) | null
+  return item?.parentTitle ?? null
+})
 
 function onOpenDetail(): void {
   if (props.item !== null) emit('openDetail', props.item)
@@ -53,7 +67,7 @@ function onOpenDetail(): void {
     class="note"
     :class="[
       `note--${mode}`,
-      isTask ? 'note--task' : 'note--plain',
+      isTask ? 'note--task' : isChild ? 'note--child' : 'note--plain',
       { 'note--done': isDone, 'note--cancelled': isCancelled },
     ]"
     :data-item-kind="item === null ? 'missing' : item.kind"
@@ -66,17 +80,17 @@ function onOpenDetail(): void {
 
       <!-- 框内条目：任务显示任务名 + 正文首行摘要；普通便签显示正文首行摘要。 -->
       <template v-else-if="mode === 'tray'">
-        <p v-if="isTask" class="note__title" data-note-title>
+        <p v-if="isTaskLike" class="note__title" data-note-title>
           {{ title === '' ? '（未命名任务）' : title }}
         </p>
         <p class="note__summary" data-note-summary>
-          {{ summary === '' ? (isTask ? '（无正文）' : '（空白便签）') : summary }}
+          {{ summary === '' ? (isTaskLike ? '（无正文）' : '（空白便签）') : summary }}
         </p>
       </template>
 
-      <!-- 板上 / 拖拽影子：完整纸面。 -->
+      <!-- 板上 / 拖拽影子 / 本内最上层：完整纸面。 -->
       <template v-else>
-        <div v-if="isTask" class="note__corner">
+        <div v-if="isTaskLike" class="note__corner">
           <svg
             v-if="isDone"
             class="note__check"
@@ -117,13 +131,16 @@ function onOpenDetail(): void {
           </button>
         </div>
 
-        <p v-if="isTask" class="note__title" data-note-title>
+        <p v-if="isChild && parentBookTitle !== null" class="note__parent-book" data-note-parent>
+          {{ parentBookTitle }}
+        </p>
+        <p v-if="isTaskLike" class="note__title" data-note-title>
           {{ title === '' ? '（未命名任务）' : title }}
         </p>
         <div v-if="!bodyEmpty" class="note__body" v-html="bodyHtml"></div>
-        <p v-else-if="!isTask" class="note__placeholder">（空白便签）</p>
+        <p v-else-if="!isTaskLike" class="note__placeholder">（空白便签）</p>
 
-        <div v-if="isTask" class="note__attrs" data-task-attrs>
+        <div v-if="isTaskLike" class="note__attrs" data-task-attrs>
           <span
             v-for="attribute in attributes"
             :key="attribute.key"
@@ -175,8 +192,9 @@ function onOpenDetail(): void {
   clip-path: polygon(0 0.6%, 99.5% 0, 100% 99.4%, 0.4% 100%);
 }
 
-/* 独立任务纸色（视觉 4.3）：浅蓝 #E1EDF5。 */
-.note--task .note__paper {
+/* 独立任务 / 子任务纸色（视觉 4.3/4.4）：浅蓝 #E1EDF5。 */
+.note--task .note__paper,
+.note--child .note__paper {
   background: var(--color-task-blue);
 }
 
@@ -275,16 +293,30 @@ function onOpenDetail(): void {
   -webkit-line-clamp: 2;
 }
 
-.note--task .note__title {
+.note--task .note__title,
+.note--child .note__title {
   padding-right: 26px;
 }
 
-.note--task.note--done .note__title {
+.note--task.note--done .note__title,
+.note--child.note--done .note__title {
   padding-right: 50px;
 }
 
-.note--task.note--cancelled .note__title {
+.note--task.note--cancelled .note__title,
+.note--child.note--cancelled .note__title {
   padding-right: 76px;
+}
+
+/* 子任务所属本名：小字弱化，单行省略。 */
+.note__parent-book {
+  margin: 0 0 2px;
+  overflow: hidden;
+  color: rgba(48, 66, 71, 0.6);
+  font-size: 10.5px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .note--tray .note__title {

@@ -36,7 +36,6 @@ async function initWithTask(overrides: Partial<ItemDto> = {}): Promise<{
     ...item,
     statusOnDay: 'pending',
     statusChangeDay: null,
-    // parentTitle 占位：null = 不属于任何本，对 child 卡是错的；P2f 补真实本名后删除本行（p0f 兼容补丁）。
     parentTitle: null,
   }
   context.source.board = {
