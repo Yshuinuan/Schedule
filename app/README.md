@@ -169,6 +169,8 @@ app/
   `formatRepeatRule(rule)`**（P0g 决定放在 shared）：p1f 在数据层算实例标签、p2g 在新建面板预览
   标签都调它，避免「预览」和「板上」不一致；输出「每日」「每 2 天」「每周一」「每周一、三」
   （weekly 且 `intervalN > 1` 时为「每 2 周的周一、周三」），无法解释的规则统一输出「自定义」。
+  **标签里的星期按「周一→周日」显示（D-018）**：如 `weekdays: [0, 6]` 显示「每周六、日」，
+  与新建面板的星期按钮顺序一致；`weekdays` 的存储与校验仍是数值升序（0=周日在前），不要改存储顺序。
   由 P1f 实现、P2g 消费。
 - **`ItemDto.seriesId`**（P0h 补丁）：仅 `kind === 'repeat'` 有值，= 所属重复规则 `series.id`；
   其它情况 `null`。`BoardItemDto extends ItemDto`，所以 `board.get` 与 `item.detail` 的返回自动带上；

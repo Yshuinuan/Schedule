@@ -77,13 +77,17 @@ describe('shared/repeat 规则标签', () => {
     expect(formatRepeatRule(withRule({ intervalN: 3 }))).toBe('每 3 天')
   })
 
-  it('weekly：星期短名，0=周日（不是 1=周日）', () => {
+  it('weekly：星期短名，0=周日（不是 1=周日）；标签按周一→周日显示（D-018）', () => {
     expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [1] }))).toBe('每周一')
     expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [1, 3] }))).toBe(
       '每周一、三',
     )
     expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [0] }))).toBe('每周日')
     expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [6] }))).toBe('每周六')
+    // D-018：存储是数值升序 [0,6]，显示按周一→周日 → 六、日。
+    expect(formatRepeatRule(withRule({ frequency: 'weekly', weekdays: [0, 6] }))).toBe(
+      '每周六、日',
+    )
   })
 
   it('weekly：每 N 周', () => {
