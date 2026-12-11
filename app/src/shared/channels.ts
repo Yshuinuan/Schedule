@@ -11,6 +11,7 @@ export const CHANNELS = {
   },
   item: {
     createPlainNote: 'item.createPlainNote',
+    createTask: 'item.createTask',
     listTray: 'item.listTray',
   },
   board: {
@@ -33,6 +34,7 @@ export type ChannelDomainName = ChannelDomain
 export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.app.today,
   CHANNELS.item.createPlainNote,
+  CHANNELS.item.createTask,
   CHANNELS.item.listTray,
   CHANNELS.board.get,
   CHANNELS.board.place,

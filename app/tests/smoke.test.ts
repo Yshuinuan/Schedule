@@ -30,16 +30,19 @@ describe('shared/date 纯函数', () => {
 })
 
 describe('IPC 通道', () => {
-  it('通道名唯一且与 AppApi 的 7 个方法一一对应', () => {
-    expect(ALL_CHANNELS).toHaveLength(7)
+  it('通道名唯一且与 AppApi 的 8 个方法一一对应、顺序一致', () => {
+    expect(ALL_CHANNELS).toHaveLength(8)
     expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
-    expect(ALL_CHANNELS).toContain('app.today')
-    expect(ALL_CHANNELS).toContain('item.createPlainNote')
-    expect(ALL_CHANNELS).toContain('item.listTray')
-    expect(ALL_CHANNELS).toContain('board.get')
-    expect(ALL_CHANNELS).toContain('board.place')
-    expect(ALL_CHANNELS).toContain('board.move')
-    expect(ALL_CHANNELS).toContain('board.remove')
+    expect(ALL_CHANNELS).toEqual([
+      'app.today',
+      'item.createPlainNote',
+      'item.createTask',
+      'item.listTray',
+      'board.get',
+      'board.place',
+      'board.move',
+      'board.remove',
+    ])
   })
 })
 

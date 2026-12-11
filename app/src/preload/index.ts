@@ -23,6 +23,7 @@ const api: AppApi = {
   item: {
     createPlainNote: (input) =>
       invokeWithInput<ItemDto, typeof input>(CHANNELS.item.createPlainNote, input),
+    createTask: (input) => invokeWithInput<ItemDto, typeof input>(CHANNELS.item.createTask, input),
     listTray: (day) => invokeWithInput<ItemDto[], Day>(CHANNELS.item.listTray, day),
   },
   board: {

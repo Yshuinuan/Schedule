@@ -10,7 +10,8 @@ export interface ItemDto {
   version: number;
   originDay: Day;
   dueDay: Day | null;
-  priority: number;                          // D-002：本轮恒为 0
+  priority: number;                          // 0=未设置、1=低、2=中、3=高（D-010）
+  estimateMin: number | null;                // 预计工作量，整数分钟；null = 未设置
   status: TaskStatus;
   archived: boolean;
   trayOrder: number;
@@ -36,6 +37,7 @@ export interface BoardSnapshotDto {
 }
 
 export interface CreatePlainNoteInput { bodyMd: string }
+export interface CreateTaskInput { title: string; bodyMd?: string; dueDay?: Day | null; priority?: number; estimateMin?: number | null }
 export interface PlaceCardInput { day: Day; itemId: string; x: number; y: number; w: number; h: number }
 export interface MoveCardInput { cardId: string; x: number; y: number; expectedVersion: number }
 export interface RemoveCardInput { day: Day; itemId: string }
@@ -57,6 +59,7 @@ export interface AppApi {
   app: { today(): Promise<Result<Day>> };
   item: {
     createPlainNote(input: CreatePlainNoteInput): Promise<Result<ItemDto>>;
+    createTask(input: CreateTaskInput): Promise<Result<ItemDto>>;
     listTray(day: Day): Promise<Result<ItemDto[]>>;
   };
   board: {

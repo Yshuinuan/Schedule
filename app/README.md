@@ -117,8 +117,13 @@ app/
 - **`BoardSnapshotDto.items`**（P0b 增补）：与 `cards` **同序**、按 `itemId` **去重**，
   **只含当日板上卡片对应的事项**（不含未上板事项）。`cards` 只回坐标，事项正文由 `items`
   一次带回，刷新或切日回看时板上便签无需逐条再查。由 P1 在 `board.get` 实现、P2b 消费。
+- **独立任务契约（P0c 增补）**：新增 `CreateTaskInput { title; bodyMd?; dueDay?; priority?;
+  estimateMin? }` 与通道 `item.createTask`（`AppApi.item.createTask` → `Result<ItemDto>`）。
+  `ItemDto.priority` 取值为 `0 = 未设置、1 = 低、2 = 中、3 = 高`（D-010）；`ItemDto.estimateMin`
+  为预计工作量（整数分钟，`null` = 未设置）。契约与通道由 P0c 交付，业务实现由 P1b 在
+  `item.createTask` 中补齐，P2c 消费。
 - **`src/shared/channels.ts`**：通道名常量（`app.today`、`item.createPlainNote`、
-  `item.listTray`、`board.get/place/move/remove`）。禁止手写通道名字符串。
+  `item.createTask`、`item.listTray`、`board.get/place/move/remove`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
@@ -189,7 +194,8 @@ app/
   （部分 Electron 工具的内嵌终端会预设该变量），Electron 会以 Node 模式启动并报
   `Cannot read properties of undefined (reading 'requestSingleInstanceLock')`。
   这样的环境先清除该变量再跑，例如 PowerShell：`Remove-Item Env:ELECTRON_RUN_AS_NODE`；
-  普通 Windows 终端 / 桌面快捷方式不受影响。
+  在本项目也可直接双击 `app/dev.cmd`（或在 cmd 里 `set "ELECTRON_RUN_AS_NODE="` 后跑
+  `npm run dev`），`dev.cmd` 会在启动前清除该变量；普通 Windows 终端 / 桌面快捷方式不受影响。
 - 原生模块 ABI：当前 better-sqlite3 为 N-API 预编译，Node/Electron 通用。后续升级 Electron
   大版本或替换 better-sqlite3 版本时，先跑 `npm test` / `npm run dev` 让
   `scripts/ensure-abi.mjs` 探测并给结论；不要在缺 Visual Studio Build Tools（C++ 工作负载）
