@@ -23,6 +23,7 @@ function mountStack(options: {
   loading?: boolean
   saving?: boolean
   error?: string | null
+  readonly?: boolean
 } = {}) {
   const children = options.children ?? makeChildren()
   return mount(BookStackView, {
@@ -37,6 +38,7 @@ function mountStack(options: {
       loading: options.loading ?? false,
       saving: options.saving ?? false,
       error: options.error ?? null,
+      readonly: options.readonly ?? false,
     },
   })
 }
@@ -203,5 +205,26 @@ describe('BookStackView：整本确认归档', () => {
     await wrapper.find('[data-book-confirm-cancel]').trigger('click')
     expect(wrapper.find('[data-book-confirm-text]').exists()).toBe(false)
     expect(wrapper.emitted('confirm')).toBeUndefined()
+  })
+})
+
+describe('BookStackView：归档本只读', () => {
+  it('只读：显示已归档提示，不显示添加子任务/整本确认', () => {
+    const wrapper = mountStack({ readonly: true })
+    expect(wrapper.find('[data-book-readonly]').text()).toBe('已归档 · 只读')
+    expect(wrapper.find('[data-book-add-input]').exists()).toBe(false)
+    expect(wrapper.find('[data-book-add-button]').exists()).toBe(false)
+    expect(wrapper.find('[data-book-confirm]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('只读：拖动最上层纸面不发出 startDrag；标题条仍可翻页浏览', async () => {
+    const wrapper = mountStack({ readonly: true })
+    await wrapper.find('[data-book-front]').trigger('pointerdown')
+    expect(wrapper.emitted('startDrag')).toBeUndefined()
+
+    await wrapper.find('[data-book-strip="c2"]').trigger('click')
+    expect(wrapper.find('[data-book-front] [data-note-title]').text()).toBe('第二章')
+    wrapper.unmount()
   })
 })

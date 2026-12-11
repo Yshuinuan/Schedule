@@ -772,20 +772,33 @@ describe('memoryDataSource：重复任务（物化 / skip）', () => {
     expect((await source.getBoard('2026-12-12')).cards).toHaveLength(0)
   })
 
-  it('当前阶段不支持重复实例的状态变更（与主进程一致）', async () => {
+  it('重复实例可完成：今天完成不影响明天另一条实例（archived 恒 false）', async () => {
     const source = makeSource()
     await source.createRepeat({ title: '每日', rule: dailyRule() })
-    const view = await source.getBoard(TODAY)
-    const instance = Object.values(view.itemsById)[0]
-    if (!instance) throw new Error('缺少实例')
-    await expect(
-      source.transition({
-        itemId: instance.id,
-        target: 'done',
-        effectiveDay: TODAY,
-        expectedVersion: instance.version,
-      }),
-    ).rejects.toThrow('只支持独立任务与子任务')
+    const todayView = await source.getBoard(TODAY)
+    const todayInstance = Object.values(todayView.itemsById).find((item) => item.originDay === TODAY)
+    if (!todayInstance) throw new Error('缺少今天的实例')
+    const tomorrowView = await source.getBoard('2026-12-11')
+    const tomorrowInstance = Object.values(tomorrowView.itemsById).find(
+      (item) => item.originDay === '2026-12-11',
+    )
+    if (!tomorrowInstance) throw new Error('缺少明天的实例')
+
+    const done = await source.transition({
+      itemId: todayInstance.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: todayInstance.version,
+    })
+    expect(done.item.status).toBe('done')
+    expect(done.item.archived).toBe(false)
+
+    const todayAfter = await source.getBoard(TODAY)
+    expect(todayAfter.itemsById[todayInstance.id]?.statusOnDay).toBe('done')
+    // 明天那条实例互不影响。
+    const tomorrowAfter = await source.getBoard('2026-12-11')
+    expect(tomorrowAfter.itemsById[tomorrowInstance.id]?.statusOnDay).toBe('pending')
+    expect(tomorrowAfter.itemsById[tomorrowInstance.id]?.status).toBe('pending')
   })
 
   it('规则校验：间隔 0 / daily 带星期 / weekly 空星期 / 结束日早于起始日 / 星期越界或重复', async () => {
@@ -823,5 +836,75 @@ describe('memoryDataSource：重复任务（物化 / skip）', () => {
     await expect(
       source.createRepeat({ title: '   ', rule: dailyRule() }),
     ).rejects.toThrow('任务名')
+  })
+})
+
+describe('memoryDataSource：归档列表（只读）', () => {
+  it('初始为空；完成的任务进 items，整本归档进 books，普通便签与重复实例不进', async () => {
+    const source = makeSource()
+    expect(await source.listArchived()).toEqual({ items: [], books: [] })
+
+    const task = await source.createTask({ title: '完成任务' })
+    await source.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    await source.createPlainNote({ bodyMd: '普通便签' })
+    await source.createRepeat({
+      title: '每日',
+      rule: { startDay: TODAY, untilDay: null, frequency: 'daily', intervalN: 1, weekdays: [] },
+    })
+    await source.getBoard(TODAY)
+
+    const book = await source.createBook({ title: '归档本', children: ['子任务'] })
+    const detail = await source.bookDetail(book.id)
+    await source.confirmBookDone({
+      bookId: book.id,
+      expectedVersion: detail.book.version,
+      confirmedRemaining: detail.book.remainingCount,
+    })
+
+    const archived = await source.listArchived()
+    expect(archived.items.map((item) => item.title)).toEqual(['完成任务'])
+    expect(archived.books.map((summary) => summary.title)).toEqual(['归档本'])
+    expect(archived.items.every((item) => item.archived)).toBe(true)
+    expect(archived.books[0]?.archived).toBe(true)
+  })
+
+  it('items/books 均按 version 倒序', async () => {
+    const source = makeSource()
+    const a = await source.createTask({ title: 'A' })
+    const b = await source.createTask({ title: 'B' })
+    // A 完成（v2），B 完成→撤销→再完成（v4），B 更新更晚。
+    await source.transition({
+      itemId: a.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: a.version,
+    })
+    const bDone = await source.transition({
+      itemId: b.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: b.version,
+    })
+    const bUndone = await source.transition({
+      itemId: b.id,
+      target: 'pending',
+      effectiveDay: TODAY,
+      expectedVersion: bDone.item.version,
+    })
+    await source.transition({
+      itemId: b.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: bUndone.item.version,
+    })
+
+    const archived = await source.listArchived()
+    expect(archived.items.map((item) => item.title)).toEqual(['B', 'A'])
+    expect(archived.items[0]?.version ?? 0).toBeGreaterThan(archived.items[1]?.version ?? 0)
   })
 })

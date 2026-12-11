@@ -20,9 +20,13 @@ interface Props {
   loading: boolean
   saving: boolean
   error: string | null
+  /** 归档本只读：不显示添加子任务/整本确认，拖不出子任务。 */
+  readonly?: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  readonly: false,
+})
 
 const emit = defineEmits<{
   close: []
@@ -71,6 +75,7 @@ const onBoardCount = computed(() => Math.max(0, props.book.childCount - props.ch
 const canAddChild = computed(() => newChildTitle.value.trim() !== '' && !props.saving)
 
 function onFrontPointerDown(event: PointerEvent): void {
+  if (props.readonly) return
   if (front.value === null) return
   emit('startDrag', front.value, event)
 }
@@ -123,6 +128,8 @@ function closeConfirm(): void {
         </p>
       </div>
     </header>
+
+    <p v-if="readonly" class="book-view__readonly" data-book-readonly>已归档 · 只读</p>
 
     <p class="book-view__totals" data-book-view-totals>
       <span>{{ totals.estimate }}</span>
@@ -177,7 +184,7 @@ function closeConfirm(): void {
       还没有子任务，先在下面添加一个。
     </p>
 
-    <footer class="book-view__footer">
+    <footer v-if="!readonly" class="book-view__footer">
       <div class="book-view__add">
         <input
           v-model="newChildTitle"
@@ -301,6 +308,17 @@ function closeConfirm(): void {
 .book-view__progress {
   color: var(--color-accent);
   font-weight: var(--font-weight-semibold);
+}
+
+.book-view__readonly {
+  margin: 0 0 6px;
+  padding: 3px 8px;
+  border: 1px dashed var(--color-line);
+  border-radius: 6px;
+  background: rgba(250, 249, 244, 0.8);
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  line-height: 1.5;
 }
 
 .book-view__totals {

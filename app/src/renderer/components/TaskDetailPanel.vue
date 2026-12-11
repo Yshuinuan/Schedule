@@ -9,6 +9,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
 import type { BoardItemDto, Day, ItemDetailDto, WorkLogInput } from '../../shared/api'
+import { READONLY_BANNER } from '../lib/archive'
 import { statusLabel } from '../lib/taskStatus'
 import type { TaskAction, TaskActionTarget } from '../lib/taskStatus'
 import { formatDueDay, formatEstimateMin, formatPriority } from '../lib/taskNote'
@@ -27,10 +28,13 @@ interface Props {
   hint: string
   /** 重复实例所属 seriesId（仅 kind==='repeat' 有值）：删除本次要用它。 */
   seriesId?: string | null
+  /** 归档项只读：不提供记录/状态/删除本次操作，只展示详情。 */
+  readonly?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   seriesId: null,
+  readonly: false,
 })
 
 const emit = defineEmits<{
@@ -133,6 +137,9 @@ onUnmounted(() => {
     </header>
 
     <div class="task-detail__body">
+      <p v-if="readonly" class="task-detail__readonly" data-detail-readonly>
+        {{ READONLY_BANNER }}
+      </p>
       <p v-if="loading" class="task-detail__state" data-detail-loading>正在读取详情…</p>
       <p v-if="error !== null" class="task-detail__error" data-detail-error>{{ error }}</p>
       <p v-if="item === null && !loading && error === null" class="task-detail__state">
@@ -205,7 +212,7 @@ onUnmounted(() => {
           </ul>
         </section>
 
-        <section class="task-detail__section">
+        <section v-if="!readonly" class="task-detail__section">
           <h3 class="task-detail__section-title">记录投入</h3>
           <div class="task-detail__grid">
             <div class="task-detail__field">
@@ -287,9 +294,9 @@ onUnmounted(() => {
           </button>
         </section>
 
-        <section class="task-detail__section">
+        <section v-if="!readonly" class="task-detail__section">
           <h3 class="task-detail__section-title">状态</h3>
-          <div v-if="item.kind !== 'repeat'" class="task-detail__actions">
+          <div class="task-detail__actions">
             <button
               v-for="action in actions"
               :key="action.kind"
@@ -303,13 +310,6 @@ onUnmounted(() => {
             </button>
           </div>
           <p class="task-detail__hint" data-detail-hint>{{ hint }}</p>
-          <p
-            v-if="item.kind === 'repeat'"
-            class="task-detail__hint"
-            data-repeat-action-hint
-          >
-            当前阶段重复任务只支持「删除本次」；完成与撤销将在后续版本提供。
-          </p>
 
           <div v-if="item.kind === 'repeat'" class="task-detail__skip">
             <button
@@ -379,6 +379,17 @@ onUnmounted(() => {
   gap: var(--space-control);
   padding: 10px 12px 8px var(--space-panel);
   border-bottom: 1px solid var(--color-line-soft);
+}
+
+.task-detail__readonly {
+  margin: 8px var(--space-panel) 0;
+  padding: 4px 8px;
+  border: 1px dashed var(--color-line);
+  border-radius: 6px;
+  background: rgba(250, 249, 244, 0.8);
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  line-height: 1.5;
 }
 
 .task-detail__title {

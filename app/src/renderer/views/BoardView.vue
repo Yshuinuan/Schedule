@@ -120,7 +120,20 @@ function onConfirmBook(confirmedRemaining: number): void {
 }
 
 function onOpenTrayDetail(item: ItemDto): void {
-  void store.openDetail(item.id)
+  // 归档本内子任务的详情也保持只读。
+  void store.openDetail(item.id, { readonly: store.bookReadonly })
+}
+
+function onSwitchTrayTab(tab: 'notes' | 'archived'): void {
+  void store.setTrayTab(tab)
+}
+
+function onOpenArchivedItem(itemId: string): void {
+  void store.openArchivedItem(itemId)
+}
+
+function onOpenArchivedBook(bookId: string): void {
+  void store.openArchivedBook(bookId)
 }
 
 function onPrev(): void {
@@ -184,7 +197,12 @@ function onNext(): void {
         <NoteTray
           :entries="store.trayEntries"
           :visible="showTray"
+          :tab="store.trayTab"
+          :archived="store.archived"
+          :archived-loading="store.archivedLoading"
+          :archived-error="store.archivedError"
           :book-open="store.bookOpen"
+          :book-readonly="store.bookReadonly"
           :book-detail="store.bookDetail"
           :book-children="store.bookChildren"
           :book-loading="store.bookLoading"
@@ -193,7 +211,10 @@ function onNext(): void {
           @start-drag="onTrayDragStart"
           @open-detail="onOpenTrayDetail"
           @close="store.closeTray()"
+          @switch-tab="onSwitchTrayTab"
           @open-book="onOpenBook"
+          @open-archived-item="onOpenArchivedItem"
+          @open-archived-book="onOpenArchivedBook"
           @close-book="store.closeBook()"
           @add-child="onAddBookChild"
           @confirm-book="onConfirmBook"
@@ -211,6 +232,7 @@ function onNext(): void {
           :actions="store.detailActions"
           :hint="store.detailHint"
           :series-id="store.detailSeriesId"
+          :readonly="store.detailReadonly"
           @close="store.closeDetail()"
           @transition="onTransitionTask"
           @record="onRecordWork"

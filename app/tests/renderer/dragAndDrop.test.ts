@@ -65,6 +65,7 @@ function countingSource(source: BoardDataSource): { counts: CallCounts; source: 
     confirmBookDone: (input) => source.confirmBookDone(input),
     createRepeat: (input) => source.createRepeat(input),
     skipRepeat: (input) => source.skipRepeat(input),
+    listArchived: () => source.listArchived(),
   }
   return { counts, source: wrapped }
 }

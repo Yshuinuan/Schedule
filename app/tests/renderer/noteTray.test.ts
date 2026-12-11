@@ -3,13 +3,18 @@ import { mount } from '@vue/test-utils'
 
 import NoteTray from '../../src/renderer/components/NoteTray.vue'
 import { mergeTrayEntries } from '../../src/renderer/lib/book'
-import type { BookDetailDto, BookSummaryDto, ItemDto } from '../../src/shared/api'
+import type { ArchivedItemsDto, BookDetailDto, BookSummaryDto, ItemDto } from '../../src/shared/api'
 import { makeBookSummary, makeItem } from './testDoubles'
 
 interface TrayOptions {
   items?: ItemDto[]
   books?: BookSummaryDto[]
+  tab?: 'notes' | 'archived'
+  archived?: ArchivedItemsDto | null
+  archivedLoading?: boolean
+  archivedError?: string | null
   bookOpen?: boolean
+  bookReadonly?: boolean
   bookDetail?: BookDetailDto | null
   bookChildren?: ItemDto[]
   bookLoading?: boolean
@@ -22,7 +27,12 @@ function mountTray(options: TrayOptions = {}) {
     props: {
       entries: mergeTrayEntries(options.items ?? [], options.books ?? []),
       visible: true,
+      tab: options.tab ?? 'notes',
+      archived: options.archived ?? null,
+      archivedLoading: options.archivedLoading ?? false,
+      archivedError: options.archivedError ?? null,
       bookOpen: options.bookOpen ?? false,
+      bookReadonly: options.bookReadonly ?? false,
       bookDetail: options.bookDetail ?? null,
       bookChildren: options.bookChildren ?? options.bookDetail?.children ?? [],
       bookLoading: options.bookLoading ?? false,
@@ -156,5 +166,99 @@ describe('NoteTray：本内视图挂载', () => {
     const loading = mountTray({ bookOpen: true, bookDetail: null, bookLoading: true })
     expect(loading.text()).toContain('正在读取本内子任务')
     loading.unmount()
+  })
+})
+
+describe('NoteTray：来源日标记（仅独立任务）', () => {
+  it('returnedFromDay 非空的任务条目显示「来自 12 月 11 日」', () => {
+    const task = makeItem({
+      id: 'task-returned',
+      kind: 'task',
+      title: '昨天没做完',
+      returnedFromDay: '2026-12-11',
+      trayOrder: 1,
+    })
+    const wrapper = mountTray({ items: [task] })
+    expect(wrapper.find('[data-tray-returned]').text()).toBe('来自 12 月 11 日')
+    wrapper.unmount()
+  })
+
+  it('普通便签即使带 returnedFromDay 也不显示；null 不显示', () => {
+    const plain = makeItem({
+      id: 'plain-returned',
+      kind: 'plain',
+      returnedFromDay: '2026-12-11',
+    })
+    const noSource = makeItem({ id: 'task-2', kind: 'task', returnedFromDay: null })
+    const wrapper = mountTray({ items: [plain, noSource] })
+    expect(wrapper.find('[data-tray-returned]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('NoteTray：便签 / 归档页签', () => {
+  it('默认便签页；点归档发出 switchTab', async () => {
+    const wrapper = mountTray({ items: [makeItem({ id: 'plain-1' })] })
+    expect(wrapper.find('[data-tray-tab="notes"]').classes()).toContain('is-active')
+    await wrapper.find('[data-tray-tab="archived"]').trigger('click')
+    expect(wrapper.emitted('switchTab')?.[0]?.[0]).toBe('archived')
+    wrapper.unmount()
+  })
+
+  it('归档页分组显示事项与本；点击发出打开事件', async () => {
+    const archived: ArchivedItemsDto = {
+      items: [
+        makeItem({ id: 'archived-task', kind: 'task', title: '已归档任务', status: 'done', archived: true }),
+        makeItem({ id: 'archived-plain', kind: 'plain', bodyMd: '已归档便签正文', archived: true }),
+      ],
+      books: [makeBookSummary({ id: 'archived-book', title: '已归档本', archived: true, childCount: 2, doneCount: 2 })],
+    }
+    const wrapper = mountTray({ tab: 'archived', archived })
+    expect(wrapper.find('[data-archived-items]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-archived-item]')).toHaveLength(2)
+    expect(wrapper.find('[data-archived-items]').text()).toContain('已归档任务')
+    expect(wrapper.find('[data-archived-books]').text()).toContain('已归档本')
+
+    await wrapper.find('[data-archived-item]').trigger('click')
+    expect(wrapper.emitted('openArchivedItem')?.[0]?.[0]).toBe('archived-task')
+    await wrapper.find('[data-archived-books] [data-book-cover]').trigger('click')
+    expect(wrapper.emitted('openArchivedBook')?.[0]?.[0]).toBe('archived-book')
+    wrapper.unmount()
+  })
+
+  it('空归档显示「还没有归档的内容」；加载/错误态优先', () => {
+    const empty = mountTray({ tab: 'archived', archived: { items: [], books: [] } })
+    expect(empty.find('[data-archived-empty]').text()).toBe('还没有归档的内容')
+    empty.unmount()
+
+    const loading = mountTray({ tab: 'archived', archivedLoading: true })
+    expect(loading.find('[data-archived-loading]').text()).toBe('正在读取归档…')
+    loading.unmount()
+
+    const failed = mountTray({ tab: 'archived', archivedError: '数据库不可用' })
+    expect(failed.find('[data-archived-error]').text()).toBe('数据库不可用')
+    failed.unmount()
+  })
+
+  it('切回便签页平铺区仍在（两个 body 都挂载，v-show 切换）', () => {
+    const wrapper = mountTray({ items: [makeItem({ id: 'plain-1' })] })
+    expect(wrapper.find('[data-tray-notes]').isVisible()).toBe(true)
+    // 归档 body 存在但在 v-show 下隐藏（DOM 保留 → 切回时滚动位置不丢）。
+    expect(wrapper.find('[data-tray-archived]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('NoteTray：归档本内视图只读', () => {
+  it('bookReadonly 时不显示添加子任务与整本确认，并显示已归档提示', () => {
+    const detail: BookDetailDto = {
+      book: makeBookSummary({ title: '已归档本', childCount: 1, archived: true }),
+      children: [makeItem({ id: 'c1', kind: 'child', title: '唯一子任务', parentId: 'book-1' })],
+    }
+    const wrapper = mountTray({ tab: 'archived', bookOpen: true, bookReadonly: true, bookDetail: detail })
+    expect(wrapper.find('[data-book-readonly]').text()).toBe('已归档 · 只读')
+    expect(wrapper.find('[data-book-add-input]').exists()).toBe(false)
+    expect(wrapper.find('[data-book-confirm]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

@@ -32,6 +32,7 @@ function mountPanel(options: {
   error?: string | null
   loading?: boolean
   seriesId?: string | null
+  readonly?: boolean
 }): PanelWrapper {
   const item = options.item ?? baseItem({ statusOnDay: options.status ?? 'pending' })
   return mount(TaskDetailPanel, {
@@ -46,6 +47,7 @@ function mountPanel(options: {
       actions: actionsForStatus(options.status ?? item.statusOnDay),
       hint: statusHint(options.status ?? item.statusOnDay),
       seriesId: options.seriesId ?? null,
+      readonly: options.readonly ?? false,
     },
   }) as unknown as PanelWrapper
 }
@@ -269,10 +271,11 @@ describe('TaskDetailPanel：重复任务与删除本次', () => {
     wrapper.unmount()
   })
 
-  it('重复任务不显示完成/取消按钮，改为说明当前阶段只支持删除本次', () => {
+  it('重复任务恢复完成/取消按钮，不再显示「后续版本提供」说明', () => {
     const wrapper = mountPanel({ item: repeatItem(), seriesId: 'series-1' })
-    expect(wrapper.find('[data-action]').exists()).toBe(false)
-    expect(wrapper.find('[data-repeat-action-hint]').text()).toContain('只支持「删除本次」')
+    const actions = wrapper.findAll('[data-action]').map((button) => button.text())
+    expect(actions).toEqual(['标记完成', '取消任务'])
+    expect(wrapper.find('[data-repeat-action-hint]').exists()).toBe(false)
     expect(wrapper.find('[data-skip-button]').exists()).toBe(true)
     wrapper.unmount()
   })
@@ -281,6 +284,29 @@ describe('TaskDetailPanel：重复任务与删除本次', () => {
     const wrapper = mountPanel({ item: repeatItem(), seriesId: null })
     expect(wrapper.find('[data-skip-button]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-skip-unavailable]').text()).toContain('缺少重复规则信息')
+    wrapper.unmount()
+  })
+})
+
+describe('TaskDetailPanel：归档只读', () => {
+  it('只读模式显示 banner，不提供记录与状态操作', () => {
+    const wrapper = mountPanel({
+      item: baseItem({ statusOnDay: 'done', status: 'done' }),
+      readonly: true,
+    })
+    expect(wrapper.find('[data-detail-readonly]').text()).toBe('已归档 · 只读')
+    expect(wrapper.find('[data-record-submit]').exists()).toBe(false)
+    expect(wrapper.find('[data-action]').exists()).toBe(false)
+    expect(wrapper.find('[data-skip-button]').exists()).toBe(false)
+    // 只读仍展示汇总与复盘。
+    expect(wrapper.find('[data-detail-total-min]').exists()).toBe(true)
+    expect(wrapper.find('[data-work-logs-empty]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('非只读不显示 banner', () => {
+    const wrapper = mountPanel({})
+    expect(wrapper.find('[data-detail-readonly]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

@@ -11,6 +11,7 @@
 import type {
   AddChildInput,
   AppApi,
+  ArchivedItemsDto,
   BoardCardDto,
   BoardItemDto,
   BoardSnapshotDto,
@@ -154,6 +155,10 @@ export function createIpcDataSource(
 
     async skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void> {
       return unwrapResult(await api.series.skip(input))
+    },
+
+    async listArchived(): Promise<ArchivedItemsDto> {
+      return unwrapResult(await api.item.listArchived())
     },
   }
 }

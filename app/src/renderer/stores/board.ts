@@ -12,6 +12,7 @@ import { defineStore } from 'pinia'
 
 import type {
   AddChildInput,
+  ArchivedItemsDto,
   BoardCardDto,
   BoardItemDto,
   BookDetailDto,
@@ -135,6 +136,17 @@ export const useBoardStore = defineStore('board', () => {
   const bookLoading = ref(false)
   const bookSaving = ref(false)
   const bookError = ref<string | null>(null)
+  /** 便签框页签：平铺区 / 归档（只读）。 */
+  const trayTab = ref<'notes' | 'archived'>('notes')
+  const archived = ref<ArchivedItemsDto | null>(null)
+  const archivedLoading = ref(false)
+  const archivedError = ref<string | null>(null)
+  /** 详情面板是否只读（归档项/归档本内子任务）。 */
+  const detailReadonly = ref(false)
+  /** 本内视图是否只读（从归档页打开）。 */
+  const bookReadonly = ref(false)
+  /** 本内视图关闭后回哪个页签。 */
+  const bookReturnTab = ref<'notes' | 'archived'>('notes')
 
   /**
    * 本内视图实际可见的子任务：叠放只展示「还在本里」的（当前板上已取出的子任务不重复出现；
@@ -459,10 +471,11 @@ export const useBoardStore = defineStore('board', () => {
   }
 
   /** 打开任务详情：先占位打开并拉 `item.detail`；失败在面板内就地显示原因。 */
-  async function openDetail(itemId: string): Promise<void> {
+  async function openDetail(itemId: string, options: { readonly?: boolean } = {}): Promise<void> {
     if (!dataSource) return
     detailOpen.value = true
     detailItemId.value = itemId
+    detailReadonly.value = options.readonly ?? false
     detail.value = null
     detailError.value = null
     detailLoading.value = true
@@ -480,6 +493,7 @@ export const useBoardStore = defineStore('board', () => {
     detailOpen.value = false
     detailItemId.value = ''
     detail.value = null
+    detailReadonly.value = false
     detailError.value = null
     detailLoading.value = false
     detailSaving.value = false
@@ -628,9 +642,50 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  /** 打开本内视图：拉 `book.detail`（children 顺序即叠放顺序）。 */
-  async function openBook(bookId: string): Promise<void> {
+  /** 归档列表（只读）：进归档页时拉一次；失败就地显示原因。 */
+  async function loadArchived(): Promise<void> {
     if (!dataSource) return
+    archivedLoading.value = true
+    archivedError.value = null
+    try {
+      archived.value = await dataSource.listArchived()
+    } catch (error) {
+      archivedError.value = mapDataError(error)
+    } finally {
+      archivedLoading.value = false
+    }
+  }
+
+  /**
+   * 切换便签框页签：便签 / 归档。
+   * 归档是只读视图；切回便签不重新拉平铺区（DOM 保持挂载，滚动位置自然保留）。
+   */
+  async function setTrayTab(tab: 'notes' | 'archived'): Promise<void> {
+    if (trayTab.value === tab) return
+    if (detailOpen.value) closeDetail()
+    if (bookOpen.value) closeBook()
+    trayTab.value = tab
+    if (tab === 'archived') await loadArchived()
+  }
+
+  /** 打开归档事项详情（只读，不提供记录/状态操作）。 */
+  async function openArchivedItem(itemId: string): Promise<void> {
+    await openDetail(itemId, { readonly: true })
+  }
+
+  /** 打开归档便签本的本内视图（只读，不提供添加/整本确认）。 */
+  async function openArchivedBook(bookId: string): Promise<void> {
+    await openBook(bookId, { readonly: true, returnTab: 'archived' })
+  }
+
+  /** 打开本内视图：拉 `book.detail`（children 顺序即叠放顺序）。 */
+  async function openBook(
+    bookId: string,
+    options: { readonly?: boolean; returnTab?: 'notes' | 'archived' } = {},
+  ): Promise<void> {
+    if (!dataSource) return
+    bookReadonly.value = options.readonly ?? false
+    bookReturnTab.value = options.returnTab ?? 'notes'
     bookOpen.value = true
     openBookId.value = bookId
     bookDetail.value = null
@@ -653,6 +708,9 @@ export const useBoardStore = defineStore('board', () => {
     bookError.value = null
     bookLoading.value = false
     bookSaving.value = false
+    bookReadonly.value = false
+    trayTab.value = bookReturnTab.value
+    bookReturnTab.value = 'notes'
   }
 
   /** 重新拉当前打开的本详情（加子任务/计数变化/STALE 后刷新）。 */
@@ -773,6 +831,10 @@ export const useBoardStore = defineStore('board', () => {
     books,
     trayList,
     trayEntries,
+    trayTab,
+    archived,
+    archivedLoading,
+    archivedError,
     trayOpen,
     showTray,
     createOpen,
@@ -796,10 +858,12 @@ export const useBoardStore = defineStore('board', () => {
     detailHint,
     detailSeriesId,
     detailDefaultDay,
+    detailReadonly,
     bookOpen,
     openBookId,
     bookDetail,
     bookChildren,
+    bookReadonly,
     bookLoading,
     bookSaving,
     bookError,
@@ -819,6 +883,10 @@ export const useBoardStore = defineStore('board', () => {
     createBook,
     createRepeat,
     skipRepeatInstance,
+    loadArchived,
+    setTrayTab,
+    openArchivedItem,
+    openArchivedBook,
     openBook,
     closeBook,
     refreshBookDetail,

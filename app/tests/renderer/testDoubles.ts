@@ -6,6 +6,7 @@ import type {
   AddChildInput,
   AppApi,
   AppError,
+  ArchivedItemsDto,
   BoardCardDto,
   BoardItemDto,
   BoardSnapshotDto,
@@ -362,7 +363,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         })
         item.status = input.target
         item.version = input.expectedVersion + 1
-        item.archived = input.target === 'done' || input.target === 'cancelled'
+        // 与 P1g 对齐：重复实例 archived 恒为 false。
+        item.archived =
+          item.kind === 'repeat'
+            ? false
+            : input.target === 'done' || input.target === 'cancelled'
         changes.push(change)
         return ok({ item: { ...item }, change })
       },
@@ -513,6 +518,7 @@ export class FakeBoardSource implements BoardDataSource {
   bookTray: BookSummaryDto[] = []
   bookDetailResult: BookDetailDto = { book: makeBookSummary(), children: [] }
   detailResult: ItemDetailDto = makeDetail()
+  archivedResult: ArchivedItemsDto = { items: [], books: [] }
   readonly calls = {
     today: 0,
     createPlainNote: 0,
@@ -525,6 +531,7 @@ export class FakeBoardSource implements BoardDataSource {
     transition: 0,
     record: 0,
     detail: 0,
+    listArchived: 0,
     bookCreate: 0,
     bookAddChild: 0,
     bookListTray: 0,
@@ -545,6 +552,7 @@ export class FakeBoardSource implements BoardDataSource {
   transitionImpl: ((input: TransitionInput) => Promise<TransitionResult>) | null = null
   recordImpl: ((input: WorkLogInput) => Promise<RecordResult>) | null = null
   detailImpl: ((itemId: string) => Promise<ItemDetailDto>) | null = null
+  listArchivedImpl: (() => Promise<ArchivedItemsDto>) | null = null
   bookDetailImpl: ((bookId: string) => Promise<BookDetailDto>) | null = null
   confirmBookDoneImpl: ((input: ConfirmBookDoneInput) => Promise<BookSummaryDto>) | null = null
   createRepeatImpl: ((input: CreateRepeatInput) => Promise<SeriesDto>) | null = null
@@ -637,7 +645,11 @@ export class FakeBoardSource implements BoardDataSource {
         status: input.target,
         statusOnDay: input.target,
         statusChangeDay: input.effectiveDay,
-        archived: input.target === 'done' || input.target === 'cancelled',
+        // 与 P1g 对齐：重复实例 archived 恒为 false。
+        archived:
+          current.kind === 'repeat'
+            ? false
+            : input.target === 'done' || input.target === 'cancelled',
         version: nextVersion,
       }
     }
@@ -686,6 +698,12 @@ export class FakeBoardSource implements BoardDataSource {
       ...this.detailResult,
       item: { ...this.detailResult.item, id: itemId },
     }
+  }
+
+  async listArchived(): Promise<ArchivedItemsDto> {
+    this.calls.listArchived += 1
+    if (this.listArchivedImpl) return this.listArchivedImpl()
+    return this.archivedResult
   }
 
   async listBookTray(): Promise<BookSummaryDto[]> {

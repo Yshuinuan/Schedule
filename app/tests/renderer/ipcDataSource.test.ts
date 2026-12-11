@@ -96,7 +96,7 @@ describe('Result<T> 解包', () => {
     expect(() => unwrapResult(fail<number>('BUSY', '数据库忙', true))).toThrow(BoardDataError)
   })
 
-  it('18 个方法成功时都返回解包后的数据', async () => {
+  it('19 个方法成功时都返回解包后的数据', async () => {
     const { api, calls, state } = makeMockApi()
     const source = createIpcDataSource(api)
 
@@ -218,6 +218,10 @@ describe('Result<T> 解包', () => {
     await source.skipRepeat({ seriesId: series.id, originDay: TEST_DAY })
     expect(state.lastSkipSeriesInput).toEqual({ seriesId: 'series-1', originDay: TEST_DAY })
 
+    // 归档列表：mock 返回空 DTO，只验解包与计数。
+    const archived = await source.listArchived()
+    expect(archived).toEqual({ items: [], books: [] })
+
     expect(calls).toMatchObject({
       today: 1,
       createPlainNote: 1,
@@ -237,6 +241,7 @@ describe('Result<T> 解包', () => {
       bookConfirmDone: 1,
       seriesCreate: 1,
       seriesSkip: 1,
+      listArchived: 1,
     })
   })
 
@@ -259,7 +264,7 @@ describe('Result<T> 解包', () => {
     expect(caught.conflict).toEqual(latest)
   })
 
-  it('18 个方法都不吞错（每个都 reject BoardDataError）', async () => {
+  it('19 个方法都不吞错（每个都 reject BoardDataError）', async () => {
     const { api } = makeMockApi()
     api.app.today = async () => fail('IO_FAILED', '读失败')
     api.item.createPlainNote = async () => fail('IO_FAILED', '写失败')
@@ -279,6 +284,7 @@ describe('Result<T> 解包', () => {
     api.book.confirmDone = async () => fail('IO_FAILED', '写失败')
     api.series.create = async () => fail('IO_FAILED', '写失败')
     api.series.skip = async () => fail('IO_FAILED', '写失败')
+    api.item.listArchived = async () => fail('IO_FAILED', '读失败')
     const source = createIpcDataSource(api)
 
     const failures = [
@@ -309,6 +315,7 @@ describe('Result<T> 解包', () => {
         },
       }),
       source.skipRepeat({ seriesId: 'series-1', originDay: TEST_DAY }),
+      source.listArchived(),
     ]
     for (const failure of failures) {
       await expect(failure).rejects.toBeInstanceOf(BoardDataError)

@@ -11,6 +11,7 @@
  */
 import type {
   AddChildInput,
+  ArchivedItemsDto,
   BoardCardDto,
   BookDetailDto,
   BookSummaryDto,
@@ -70,4 +71,6 @@ export interface BoardDataSource {
   createRepeat(input: CreateRepeatInput): Promise<SeriesDto>
   /** 删除某一次重复实例（保留屏蔽键，后续仍按规则出现）。 */
   skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void>
+  /** 归档列表（只读）：已归档事项与已归档便签本。 */
+  listArchived(): Promise<ArchivedItemsDto>
 }

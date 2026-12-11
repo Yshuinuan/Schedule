@@ -10,6 +10,7 @@
  */
 import type {
   AddChildInput,
+  ArchivedItemsDto,
   BoardCardDto,
   BoardItemDto,
   BookDetailDto,
@@ -654,8 +655,8 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       const item = db.items.find((candidate) => candidate.id === input.itemId)
       if (!item) throw new Error('事项不存在，可能已被删除')
       if (item.kind === 'book') throw new Error('便签本只能整本确认完成，不能单独改状态')
-      if (item.kind !== 'task' && item.kind !== 'child') {
-        throw new Error('当前阶段只支持独立任务与子任务的状态变更')
+      if (item.kind !== 'task' && item.kind !== 'child' && item.kind !== 'repeat') {
+        throw new Error('当前阶段只支持独立任务、子任务与重复实例的状态变更')
       }
       const effectiveDay = assertDay(input.effectiveDay)
       if (effectiveDay > readToday()) throw new Error('不能对未来日期标记完成或取消')
@@ -681,8 +682,10 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       }
       db.changes.push(change)
       item.status = input.target
-      // 与 P1d 对齐：只有 done 会归档；cancelled 不改 archived（仍会出现在便签框）。
-      if (input.target === 'done') item.archived = true
+      // 与 P1d/P1g 对齐：重复实例 archived 恒为 false；其它事项 only done 归档，
+      // cancelled 不改 archived（仍会出现在便签框）。
+      if (item.kind === 'repeat') item.archived = false
+      else if (input.target === 'done') item.archived = true
       else if (input.target === 'pending') item.archived = false
       item.version += 1
       persist()
@@ -909,6 +912,19 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         db.items = db.items.filter((item) => item.id !== instance.id)
       }
       persist()
+    },
+
+    async listArchived(): Promise<ArchivedItemsDto> {
+      const archivedItems = db.items
+        .filter((item) => item.archived && (item.kind === 'task' || item.kind === 'plain'))
+        .sort((a, b) => (b.version !== a.version ? b.version - a.version : b.id < a.id ? -1 : 1))
+      const archivedBooks = db.items
+        .filter((item) => item.kind === 'book' && item.archived)
+        .sort((a, b) => (b.version !== a.version ? b.version - a.version : b.id < a.id ? -1 : 1))
+      return clone({
+        items: archivedItems,
+        books: archivedBooks.map((book) => bookSummary(book)),
+      })
     },
   }
 }

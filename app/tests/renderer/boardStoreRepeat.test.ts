@@ -166,3 +166,21 @@ describe('board store：删除本次（series.skip）', () => {
     })
   })
 })
+
+describe('board store：重复任务可完成（P1g 放开 transition 后）', () => {
+  it('repeat 详情提供完成/取消；完成后动作变撤销完成，archived 仍为 false', async () => {
+    const { store, source } = setup()
+    initWithRepeat(source)
+    await store.init(source)
+    await store.openDetail('repeat-1')
+    expect(store.detailActions.map((action) => action.label)).toEqual(['标记完成', '取消任务'])
+
+    const transitioned = await store.transitionTask('done')
+    expect(transitioned).toBe(true)
+    expect(source.lastTransitionInput).toMatchObject({ itemId: 'repeat-1', target: 'done' })
+    expect(store.detailActions.map((action) => action.label)).toEqual(['撤销完成'])
+    expect(store.itemFor('repeat-1')?.statusOnDay).toBe('done')
+    // 重复实例不归档：归档页只收 task/plain 与 book。
+    expect(store.itemFor('repeat-1')?.archived).toBe(false)
+  })
+})
