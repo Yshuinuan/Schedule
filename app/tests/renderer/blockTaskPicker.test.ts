@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import BlockTaskPicker from '../../src/renderer/components/BlockTaskPicker.vue'
-import { makeItem } from './testDoubles'
+import { makeSchedulableItem } from './testDoubles'
 
 const CANDIDATES = [
-  makeItem({ id: 'task-1', kind: 'task', title: '复习' }),
-  makeItem({ id: 'child-1', kind: 'child', title: '子任务甲' }),
-  makeItem({ id: 'repeat-1', kind: 'repeat', title: '每日背单词' }),
+  makeSchedulableItem({ id: 'task-1', kind: 'task', title: '复习', parentTitle: null }),
+  makeSchedulableItem({ id: 'child-1', kind: 'child', title: '子任务甲', parentTitle: '数学本' }),
+  makeSchedulableItem({
+    id: 'repeat-1',
+    kind: 'repeat',
+    title: '每日背单词',
+    parentTitle: null,
+  }),
 ]
 
 function mountPicker(overrides: {
@@ -31,7 +36,7 @@ function mountPicker(overrides: {
 }
 
 describe('BlockTaskPicker：时段可精确到分钟', () => {
-  it('初值来自拖选；只显示传入的候选并标注类型', () => {
+  it('初值来自拖选；按 kind 分组显示，子任务显示本名', () => {
     const wrapper = mountPicker()
     expect((wrapper.find('[data-block-start]').element as HTMLInputElement).value).toBe(
       '2026-12-10T14:00',
@@ -40,7 +45,28 @@ describe('BlockTaskPicker：时段可精确到分钟', () => {
       '2026-12-10T15:30',
     )
     expect(wrapper.findAll('[data-block-candidate]')).toHaveLength(3)
-    expect(wrapper.find('[data-block-candidate][data-item-kind="child"]').text()).toContain('子任务')
+    const groups = wrapper.findAll('[data-block-group]')
+    expect(groups.map((group) => group.attributes('data-group-kind'))).toEqual([
+      'task',
+      'child',
+      'repeat',
+    ])
+    expect(groups.map((group) => group.find('[data-block-group-title]').text())).toEqual([
+      '任务',
+      '子任务',
+      '重复任务',
+    ])
+    const child = wrapper.find('[data-block-candidate][data-item-kind="child"]')
+    expect(child.text()).toContain('子任务甲')
+    expect(child.find('[data-candidate-parent]').text()).toBe('来自「数学本」')
+    wrapper.unmount()
+  })
+
+  it('搜索同时匹配标题与本名', async () => {
+    const wrapper = mountPicker()
+    await wrapper.find('[data-block-search]').setValue('数学')
+    expect(wrapper.findAll('[data-block-candidate]')).toHaveLength(1)
+    expect(wrapper.find('[data-block-candidate]').text()).toContain('子任务甲')
     wrapper.unmount()
   })
 

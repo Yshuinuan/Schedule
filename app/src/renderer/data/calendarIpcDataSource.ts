@@ -2,11 +2,14 @@
 import type {
   AppApi,
   CalendarRangeDto,
+  CreateEventSeriesInput,
   Day,
   FixedEventDto,
   SaveBlockInput,
   SaveBlockResult,
   SaveEventInput,
+  SchedulableItemDto,
+  SeriesDto,
 } from '../../shared/api'
 import { unwrapResult } from './ipcDataSource'
 import type { CalendarDataSource } from './CalendarDataSource'
@@ -16,11 +19,20 @@ export function createIpcCalendarDataSource(api: AppApi): CalendarDataSource {
     async range(input: { startDay: Day; endDay: Day }): Promise<CalendarRangeDto> {
       return unwrapResult(await api.calendar.range(input))
     },
+    async candidates(): Promise<SchedulableItemDto[]> {
+      return unwrapResult(await api.calendar.candidates())
+    },
     async saveEvent(input: SaveEventInput): Promise<FixedEventDto> {
       return unwrapResult(await api.calendar.saveEvent(input))
     },
     async deleteEvent(input: { id: string; expectedVersion: number }): Promise<void> {
       return unwrapResult(await api.calendar.deleteEvent(input))
+    },
+    async createEventSeries(input: CreateEventSeriesInput): Promise<SeriesDto> {
+      return unwrapResult(await api.series.createEvent(input))
+    },
+    async skipEventOccurrence(input: { seriesId: string; originDay: Day }): Promise<void> {
+      return unwrapResult(await api.series.skip(input))
     },
     async saveBlock(input: SaveBlockInput): Promise<SaveBlockResult> {
       return unwrapResult(await api.block.save(input))

@@ -15,6 +15,7 @@ import {
   makeFixedEvent,
   makeItem,
   makePlanBlock,
+  makeSchedulableItem,
 } from './testDoubles'
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
@@ -47,6 +48,9 @@ async function setup(options: {
     deadlines: options.deadlines ?? [],
     blocks: options.blocks ?? [],
   }
+  source.candidatesResult = [
+    makeSchedulableItem({ id: 'task-1', kind: 'task', title: '复习', parentTitle: null }),
+  ]
   if (options.view === 'month') {
     store.setView('month')
     await flush()
@@ -411,7 +415,7 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
       },
     ]
     const wrapper = mountCalendar()
-    store.beginBlockCreation(`${TEST_DAY}T14:00`, `${TEST_DAY}T15:30`, TEST_DAY)
+    store.beginBlockCreation(`${TEST_DAY}T14:00`, `${TEST_DAY}T15:30`)
     await flush()
     await wrapper.find('[data-block-candidate]').trigger('click')
     await wrapper.find('[data-block-confirm]').trigger('click')
@@ -459,5 +463,63 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     expect(source.calls.deleteBlock).toBe(1)
     expect(source.lastDeleteBlockInput).toEqual({ id: 'block-1', expectedVersion: 5 })
     wrapper.unmount()
+  })
+})
+
+describe('CalendarView：空闲时间（R25）', () => {
+  it('周视图标出未占用时段：日程 14:00–15:30 与块 16:00–17:00 之间保留空闲；全天日程不参与', async () => {
+    const event = makeFixedEvent({
+      id: 'e-timed',
+      title: '课程',
+      eventDay: TEST_DAY,
+      allDay: false,
+      startLocal: `${TEST_DAY}T14:00`,
+      endLocal: `${TEST_DAY}T15:30`,
+    })
+    const allDay = makeFixedEvent({
+      id: 'e-allday',
+      title: '全天',
+      eventDay: TEST_DAY,
+      allDay: true,
+    })
+    const block = makePlanBlock({
+      id: 'b1',
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T16:00`,
+      endLocal: `${TEST_DAY}T17:00`,
+    })
+    await setup({ events: [event, allDay], blocks: [block], boardSource: makeTaskBoardSource('pending') })
+    const wrapper = mountCalendar()
+    const segments = wrapper.findAll(`[data-free-segment][data-day="${TEST_DAY}"]`)
+    expect(segments).toHaveLength(3)
+    expect(
+      segments.map((segment) => [
+        Number(segment.attributes('data-start-minute')),
+        Number(segment.attributes('data-end-minute')),
+      ]),
+    ).toEqual([
+      [0, 840],
+      [930, 960],
+      [1020, 1440],
+    ])
+    wrapper.unmount()
+  })
+
+  it('全天日程/截止不改变空闲；月视图不显示空闲层', async () => {
+    const allDay = makeFixedEvent({ id: 'e-all', eventDay: TEST_DAY, allDay: true })
+    const deadline = makeDeadline({ dueDay: TEST_DAY })
+    await setup({ events: [allDay], deadlines: [deadline] })
+    const week = mountCalendar()
+    expect(week.findAll(`[data-free-segment][data-day="${TEST_DAY}"]`)).toHaveLength(1)
+    expect(week.find(`[data-free-segment][data-day="${TEST_DAY}"]`).attributes('data-end-minute')).toBe(
+      '1440',
+    )
+    week.unmount()
+
+    await setup({ view: 'month', events: [allDay] })
+    const month = mountCalendar()
+    expect(month.find('[data-calendar-month]').exists()).toBe(true)
+    expect(month.findAll('[data-free-segment]')).toHaveLength(0)
+    month.unmount()
   })
 })

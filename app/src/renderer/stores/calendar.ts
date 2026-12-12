@@ -11,6 +11,7 @@ import { defineStore } from 'pinia'
 import type {
   BlockOverlapDto,
   CalendarRangeDto,
+  CreateEventSeriesInput,
   Day,
   DeadlineDto,
   FixedEventDto,
@@ -18,6 +19,7 @@ import type {
   PlanBlockDto,
   SaveBlockInput,
   SaveEventInput,
+  SchedulableItemDto,
   TaskStatus,
 } from '../../shared/api'
 import { todayOf } from '../../shared/date'
@@ -42,8 +44,6 @@ import {
 export const CALENDAR_STALE_MESSAGE = '日程已在别处更新，已刷新'
 /** 弹性块写入遇到 STALE_VERSION 的固定提示。 */
 export const BLOCK_STALE_MESSAGE = '时间块已在别处更新，已刷新'
-/** 可排期的任务类型（契约：plain / book 不可排期）。 */
-export const SCHEDULABLE_KINDS = new Set(['task', 'child', 'repeat'])
 
 function mapCalendarError(error: unknown): string {
   if (!isBoardDataError(error)) {
@@ -82,7 +82,7 @@ export const useCalendarStore = defineStore('calendar', () => {
   /** 拖选后打开的任务选择对话框（可精确到分钟）。 */
   const blockPickerOpen = ref(false)
   const draftBlock = ref<{ startLocal: string; endLocal: string } | null>(null)
-  const blockCandidates = ref<ItemDto[]>([])
+  const blockCandidates = ref<SchedulableItemDto[]>([])
   const candidatesLoading = ref(false)
   /** 点击块打开的小面板。 */
   const blockPanelOpen = ref(false)
@@ -196,32 +196,11 @@ export const useCalendarStore = defineStore('calendar', () => {
     }
   }
 
-  /** 拖选后在任务选择框里读取候选任务（task / child / repeat）。 */
-  async function loadBlockCandidates(day: Day): Promise<void> {
+  /** 拖选后在任务选择框里读取候选任务（全库未归档 task / child / repeat）。 */
+  async function loadBlockCandidates(): Promise<void> {
     candidatesLoading.value = true
     try {
-      const [boardData, tray, books] = await Promise.all([
-        boardSource.getBoard(day),
-        boardSource.listTray(day),
-        boardSource.listBookTray(),
-      ])
-      const children: ItemDto[] = []
-      for (const book of books) {
-        try {
-          const detail = await boardSource.bookDetail(book.id)
-          children.push(...detail.children)
-        } catch {
-          // 单个本读取失败不阻断候选列表。
-        }
-      }
-      const merged = new Map<string, ItemDto>()
-      for (const item of [...Object.values(boardData.itemsById), ...tray, ...children]) {
-        if (!SCHEDULABLE_KINDS.has(item.kind)) continue
-        merged.set(item.id, item)
-      }
-      blockCandidates.value = [...merged.values()].sort((a, b) =>
-        a.title === b.title ? (a.id < b.id ? -1 : 1) : a.title < b.title ? -1 : 1,
-      )
+      blockCandidates.value = await dataSource.candidates()
     } catch (caught) {
       error.value = mapCalendarError(caught)
       blockCandidates.value = []
@@ -300,6 +279,47 @@ export const useCalendarStore = defineStore('calendar', () => {
     }
   }
 
+  /** 新建重复日程：走 `series.createEvent`，成功后重拉当前区间（实例出现）。 */
+  async function createEventSeries(input: CreateEventSeriesInput): Promise<boolean> {
+    saving.value = true
+    error.value = null
+    try {
+      await dataSource.createEventSeries(input)
+      closeCreate()
+      await load()
+      return true
+    } catch (caught) {
+      error.value = mapCalendarError(caught)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /** 跳过重复日程的这一次（series.skip）；成功后重拉区间，该次消失、其它日期不变。 */
+  async function skipEventOccurrence(event: FixedEventDto): Promise<boolean> {
+    if (event.seriesId === null) {
+      error.value = '这不是重复日程，无法跳过单次'
+      return false
+    }
+    saving.value = true
+    error.value = null
+    try {
+      await dataSource.skipEventOccurrence({
+        seriesId: event.seriesId,
+        originDay: event.originDay,
+      })
+      closeEditor()
+      await load()
+      return true
+    } catch (caught) {
+      error.value = mapCalendarError(caught)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
   /** 删除日程：成功后关闭编辑表单并重拉区间。 */
   async function deleteEvent(event: FixedEventDto): Promise<boolean> {
     saving.value = true
@@ -326,12 +346,12 @@ export const useCalendarStore = defineStore('calendar', () => {
 
   /* ------------------------- 弹性时间块（波 2） ------------------------- */
 
-  /** 拖选结束：记录选区并打开任务选择框。`candidateDay` 用白板当前日，候选来自该日板/框/本。 */
-  function beginBlockCreation(startLocal: string, endLocal: string, candidateDay: Day): void {
+  /** 拖选结束：记录选区并打开任务选择框（候选来自全库 `calendar.candidates()`）。 */
+  function beginBlockCreation(startLocal: string, endLocal: string): void {
     draftBlock.value = { startLocal, endLocal }
     blockPickerOpen.value = true
     error.value = null
-    void loadBlockCandidates(candidateDay)
+    void loadBlockCandidates()
   }
 
   function closeBlockPicker(): void {
@@ -468,6 +488,8 @@ export const useCalendarStore = defineStore('calendar', () => {
     openEditor,
     closeEditor,
     saveEvent,
+    createEventSeries,
+    skipEventOccurrence,
     deleteEvent,
     beginBlockCreation,
     closeBlockPicker,

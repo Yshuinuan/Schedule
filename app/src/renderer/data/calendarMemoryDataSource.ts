@@ -5,14 +5,18 @@
 import type {
   BlockOverlapDto,
   CalendarRangeDto,
+  CreateEventSeriesInput,
   Day,
   FixedEventDto,
   PlanBlockDto,
   SaveBlockInput,
   SaveBlockResult,
   SaveEventInput,
+  SchedulableItemDto,
+  SeriesDto,
 } from '../../shared/api'
 import { addDays, isValidDay } from '../../shared/date'
+import { formatRepeatRule } from '../../shared/repeat'
 import type { CalendarDataSource } from './CalendarDataSource'
 
 interface MemoryEventRecord {
@@ -39,6 +43,7 @@ function intersect(startLocal: string, endLocal: string, otherStart: string, oth
 export function createMemoryCalendarDataSource(): CalendarDataSource {
   let seq = 0
   let blockSeq = 0
+  let seriesSeq = 0
   const events: MemoryEventRecord[] = []
   const blocks: MemoryBlockRecord[] = []
 
@@ -110,6 +115,30 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
     if (input.endLocal <= input.startLocal) throw new Error('结束时间必须晚于开始时间')
   }
 
+  function validateEventSeries(input: CreateEventSeriesInput): void {
+    const title = typeof input.title === 'string' ? input.title.trim() : ''
+    if (title.length === 0) throw new Error('日程名称不能为空')
+    if (title.length > 200) throw new Error('日程名称最多 200 字')
+    if (input.allDay) {
+      if ((input.startLocalTime ?? null) !== null || (input.endLocalTime ?? null) !== null) {
+        throw new Error('全天重复日程不能设置起止时刻')
+      }
+      return
+    }
+    const pattern = /^(\d{2}):(\d{2})$/
+    if (
+      typeof input.startLocalTime !== 'string' ||
+      typeof input.endLocalTime !== 'string' ||
+      !pattern.test(input.startLocalTime) ||
+      !pattern.test(input.endLocalTime)
+    ) {
+      throw new Error('非全天重复日程必须填写起止时刻')
+    }
+    if (input.endLocalTime <= input.startLocalTime) {
+      throw new Error('结束时刻必须晚于开始时刻（暂不支持跨午夜）')
+    }
+  }
+
   function validate(input: SaveEventInput): void {
     const title = typeof input.title === 'string' ? input.title.trim() : ''
     if (title.length === 0) throw new Error('日程名称不能为空')
@@ -159,6 +188,11 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
       })
     },
 
+    /** 浏览器兜底没有事项表，因此没有可排期候选；真实运行走 IPC。 */
+    async candidates(): Promise<SchedulableItemDto[]> {
+      return []
+    },
+
     async saveEvent(input: SaveEventInput): Promise<FixedEventDto> {
       validate(input)
       const title = input.title.trim()
@@ -204,6 +238,22 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
         throw new Error('日程已在别处更新，请刷新后重试')
       }
       events.splice(index, 1)
+    },
+
+    async createEventSeries(input: CreateEventSeriesInput): Promise<SeriesDto> {
+      validateEventSeries(input)
+      seriesSeq += 1
+      return clone({
+        id: `event-series-${seriesSeq}`,
+        kind: 'event',
+        rule: input.rule,
+        ruleLabel: formatRepeatRule(input.rule),
+        version: 1,
+      })
+    },
+
+    async skipEventOccurrence(): Promise<void> {
+      // 内存兜底没有物化实例；真实运行由 IPC 处理。
     },
 
     async saveBlock(input: SaveBlockInput): Promise<SaveBlockResult> {

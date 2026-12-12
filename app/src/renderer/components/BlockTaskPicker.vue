@@ -7,12 +7,12 @@
  */
 import { computed, ref, watch } from 'vue'
 
-import type { ItemDto } from '../../shared/api'
+import type { SchedulableItemDto } from '../../shared/api'
 import { diffLocalMinutes } from '../lib/calendar'
 
 interface Props {
   selection: { startLocal: string; endLocal: string }
-  candidates: ItemDto[]
+  candidates: SchedulableItemDto[]
   loadingCandidates: boolean
   saving: boolean
   error: string | null
@@ -49,7 +49,26 @@ watch(
 const filtered = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   if (keyword === '') return props.candidates
-  return props.candidates.filter((item) => item.title.toLowerCase().includes(keyword))
+  return props.candidates.filter(
+    (item) =>
+      item.title.toLowerCase().includes(keyword) ||
+      (item.parentTitle ?? '').toLowerCase().includes(keyword),
+  )
+})
+
+/** 按 kind 分组（任务 → 子任务 → 重复任务），只显示非空组。 */
+const groups = computed(() => {
+  const order: Array<{ kind: SchedulableItemDto['kind']; label: string }> = [
+    { kind: 'task', label: '任务' },
+    { kind: 'child', label: '子任务' },
+    { kind: 'repeat', label: '重复任务' },
+  ]
+  return order
+    .map((group) => ({
+      ...group,
+      items: filtered.value.filter((item) => item.kind === group.kind),
+    }))
+    .filter((group) => group.items.length > 0)
 })
 
 const selected = computed(
@@ -128,20 +147,32 @@ function onKeydown(event: KeyboardEvent): void {
           没有可排期的任务（只列任务、子任务、重复任务）
         </p>
         <template v-else>
-          <button
-            v-for="item in filtered"
-            :key="item.id"
-            class="picker__candidate"
-            :class="{ 'is-selected': selectedId === item.id }"
-            data-block-candidate
-            :data-item-id="item.id"
-            :data-item-kind="item.kind"
-            type="button"
-            @click="selectedId = item.id"
+          <div
+            v-for="group in groups"
+            :key="group.kind"
+            class="picker__group"
+            data-block-group
+            :data-group-kind="group.kind"
           >
-            <span class="picker__candidate-title">{{ item.title }}</span>
-            <span class="picker__candidate-kind">{{ TYPE_LABELS[item.kind] ?? item.kind }}</span>
-          </button>
+            <p class="picker__group-title" data-block-group-title>{{ group.label }}</p>
+            <button
+              v-for="item in group.items"
+              :key="item.id"
+              class="picker__candidate"
+              :class="{ 'is-selected': selectedId === item.id }"
+              data-block-candidate
+              :data-item-id="item.id"
+              :data-item-kind="item.kind"
+              type="button"
+              @click="selectedId = item.id"
+            >
+              <span class="picker__candidate-title">{{ item.title }}</span>
+              <span v-if="item.parentTitle !== null" class="picker__candidate-parent" data-candidate-parent>
+                来自「{{ item.parentTitle }}」
+              </span>
+              <span class="picker__candidate-kind">{{ TYPE_LABELS[item.kind] ?? item.kind }}</span>
+            </button>
+          </div>
         </template>
       </div>
 
@@ -273,6 +304,28 @@ function onKeydown(event: KeyboardEvent): void {
   font-size: var(--text-body);
   text-align: left;
   cursor: pointer;
+}
+
+.picker__group + .picker__group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.picker__group-title {
+  margin: 2px 8px 2px;
+  color: var(--color-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+}
+
+.picker__candidate-parent {
+  flex: 1;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .picker__candidate:hover {

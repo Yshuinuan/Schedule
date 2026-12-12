@@ -629,3 +629,68 @@ export function overlapMarkers(overlaps: BlockOverlapDto[]): OverlapMarker[] {
   }
   return markers
 }
+
+/* ------------------------ 空闲时间（R25，纯前端计算） ------------------------ */
+
+export interface FreeSegment {
+  day: Day
+  startMinutes: number
+  endMinutes: number
+  topPercent: number
+  heightPercent: number
+}
+
+/**
+ * 某天 0–24 小时的“空闲区间”= 非全天/未取消固定日程与弹性块（按天切段）的区间并集取补集。
+ * - 全天日程与截止提醒不参与；
+ * - 端点相接算连续（并集合并），因此不会标记 0 长度的空闲；
+ * - 纯计算，不做空闲查找/改排。
+ */
+export function freeSegmentsForDay(
+  events: FixedEventDto[],
+  blocks: PlanBlockDto[],
+  day: Day,
+): FreeSegment[] {
+  const busy: Array<{ start: number; end: number }> = []
+  for (const event of events) {
+    if (event.cancelled || event.allDay) continue
+    if (event.startLocal === null || event.endLocal === null) continue
+    for (const segment of splitLocalRangeByDay(event.startLocal, event.endLocal)) {
+      if (segment.day === day) busy.push({ start: segment.startMinutes, end: segment.endMinutes })
+    }
+  }
+  for (const segment of blockSegmentsByDay(blocks, [day]).get(day) ?? []) {
+    busy.push({ start: segment.startMinutes, end: segment.endMinutes })
+  }
+
+  const merged: Array<{ start: number; end: number }> = []
+  for (const interval of busy.sort((a, b) => (a.start === b.start ? a.end - b.end : a.start - b.start))) {
+    const last = merged[merged.length - 1]
+    if (last !== undefined && interval.start <= last.end) {
+      last.end = Math.max(last.end, interval.end)
+    } else {
+      merged.push({ ...interval })
+    }
+  }
+
+  const segments: FreeSegment[] = []
+  let cursor = 0
+  for (const interval of merged) {
+    if (interval.start > cursor) {
+      segments.push(makeFreeSegment(day, cursor, interval.start))
+    }
+    cursor = Math.max(cursor, interval.end)
+  }
+  if (cursor < 24 * 60) segments.push(makeFreeSegment(day, cursor, 24 * 60))
+  return segments
+}
+
+function makeFreeSegment(day: Day, startMinutes: number, endMinutes: number): FreeSegment {
+  return {
+    day,
+    startMinutes,
+    endMinutes,
+    topPercent: (startMinutes / (24 * 60)) * 100,
+    heightPercent: ((endMinutes - startMinutes) / (24 * 60)) * 100,
+  }
+}

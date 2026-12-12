@@ -25,6 +25,7 @@ const emit = defineEmits<{
   cancel: []
   save: [input: SaveEventInput]
   delete: []
+  skip: []
 }>()
 
 function initialValues(): EventFormValues {
@@ -33,12 +34,14 @@ function initialValues(): EventFormValues {
 
 const form = ref<EventFormValues>(initialValues())
 const deleteConfirmOpen = ref(false)
+const skipConfirmOpen = ref(false)
 
 watch(
   () => props.event.id,
   () => {
     form.value = initialValues()
     deleteConfirmOpen.value = false
+    skipConfirmOpen.value = false
   },
 )
 
@@ -60,6 +63,12 @@ function confirmDelete(): void {
   if (props.saving) return
   deleteConfirmOpen.value = false
   emit('delete')
+}
+
+function confirmSkip(): void {
+  if (props.saving) return
+  skipConfirmOpen.value = false
+  emit('skip')
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -152,9 +161,32 @@ function onKeydown(event: KeyboardEvent): void {
       </div>
 
       <p v-if="form.allDay" class="event-dialog__hint">全天日程没有起止时间，只占当天全天行。</p>
+      <p v-if="event.seriesId !== null" class="event-dialog__hint" data-event-series-hint>
+        这是重复日程的单次安排；可只跳过这一次，其它日期不受影响。
+      </p>
       <p v-if="error !== null" class="event-dialog__error event-dialog__error--block" data-event-error="save">
         {{ error }}
       </p>
+
+      <div v-if="skipConfirmOpen" class="event-dialog__confirm" data-event-skip-confirm>
+        <p class="event-dialog__confirm-text" data-event-skip-confirm-text>
+          跳过这一次？本次安排会消失，其它日期不受影响。
+        </p>
+        <div class="event-dialog__confirm-actions">
+          <button class="event-dialog__button" data-event-skip-cancel type="button" @click="skipConfirmOpen = false">
+            取消
+          </button>
+          <button
+            class="event-dialog__button event-dialog__button--danger"
+            data-event-skip-confirm-yes
+            type="button"
+            :disabled="saving"
+            @click="confirmSkip"
+          >
+            跳过
+          </button>
+        </div>
+      </div>
 
       <div v-if="deleteConfirmOpen" class="event-dialog__confirm" data-event-delete-confirm>
         <p class="event-dialog__confirm-text" data-event-delete-confirm-text>
@@ -177,6 +209,16 @@ function onKeydown(event: KeyboardEvent): void {
       </div>
 
       <footer class="event-dialog__footer">
+        <button
+          v-if="event.seriesId !== null"
+          class="event-dialog__button event-dialog__button--danger"
+          data-event-skip
+          type="button"
+          :disabled="saving"
+          @click="skipConfirmOpen = true"
+        >
+          跳过这一次
+        </button>
         <button
           class="event-dialog__button event-dialog__button--danger"
           data-event-delete

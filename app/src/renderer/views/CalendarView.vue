@@ -24,6 +24,7 @@ import {
   deadlineLabel,
   eventTimeLabel,
   formatMinutesLabel,
+  freeSegmentsForDay,
   headerDateLabel,
   monthCellSummary,
   moveBlockEdgeByDelta,
@@ -104,6 +105,22 @@ const weekAllDay = computed(() =>
     entries: allDayRowEntries(calendar.eventsOf(day), calendar.deadlinesOf(day)),
   })),
 )
+
+/** 空闲时段（R25）：日程与块的并集补集；全天日程与截止不参与。 */
+const weekFree = computed(() =>
+  weekDates.value.map((day) => ({
+    day,
+    segments: freeSegmentsForDay(calendar.eventsOf(day), calendar.blocks, day),
+  })),
+)
+
+function freeSegmentsFor(day: Day) {
+  return weekFree.value.find((cell) => cell.day === day)?.segments ?? []
+}
+
+function freeStyle(segment: { topPercent: number; heightPercent: number }): Record<string, string> {
+  return { top: `${segment.topPercent}%`, height: `${segment.heightPercent}%` }
+}
 
 const monthCells = computed(() => {
   const first = startOfMonth(calendar.anchorDay)
@@ -241,11 +258,7 @@ function onDayPointerUp(event: PointerEvent, day: Day): void {
   }
   if (!state.moved) return
   const snapped = buildSnappedBlockRange(day, state.startMinutes, state.endMinutes)
-  calendar.beginBlockCreation(
-    snapped.startLocal,
-    snapped.endLocal,
-    board.currentDay === '' ? calendar.today : board.currentDay,
-  )
+  calendar.beginBlockCreation(snapped.startLocal, snapped.endLocal)
 }
 
 function onDayPointerCancel(): void {
@@ -381,8 +394,13 @@ function openCreate(): void {
 }
 
 async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
-  if (payload.kind !== 'event') return
-  await calendar.saveEvent(payload.input)
+  if (payload.kind === 'event') {
+    await calendar.saveEvent(payload.input)
+    return
+  }
+  if (payload.kind === 'eventSeries') {
+    await calendar.createEventSeries(payload.input)
+  }
 }
 
 async function onEditorSave(input: SaveEventInput): Promise<void> {
@@ -392,6 +410,11 @@ async function onEditorSave(input: SaveEventInput): Promise<void> {
 async function onEditorDelete(): Promise<void> {
   if (editingEvent.value === null) return
   await calendar.deleteEvent(editingEvent.value)
+}
+
+async function onEditorSkip(): Promise<void> {
+  if (editingEvent.value === null) return
+  await calendar.skipEventOccurrence(editingEvent.value)
 }
 </script>
 
@@ -491,6 +514,18 @@ async function onEditorDelete(): Promise<void> {
                 @pointerup="onDayPointerUp($event, cell.day)"
                 @pointercancel="onDayPointerCancel"
               >
+                <!-- 空闲时段：日程/块未占用的区间（全天日程与截止不参与） -->
+                <div
+                  v-for="segment in freeSegmentsFor(cell.day)"
+                  :key="`free-${cell.day}-${segment.startMinutes}`"
+                  class="cal-week__free"
+                  data-free-segment
+                  :data-day="cell.day"
+                  :data-start-minute="segment.startMinutes"
+                  :data-end-minute="segment.endMinutes"
+                  :style="freeStyle(segment)"
+                ></div>
+
                 <!-- 冲突标识：仅最近一次保存返回的 overlaps，斜纹 + 边框，可随提示收起 -->
                 <div
                   v-for="marker in overlapMarkersByDay.get(cell.day) ?? []"
@@ -621,7 +656,7 @@ async function onEditorDelete(): Promise<void> {
       v-if="createOpen"
       :saving="saving"
       :board-day="createDay"
-      :allowed-types="['event']"
+      :allowed-types="['event', 'eventSeries']"
       :error="error"
       @cancel="calendar.closeCreate()"
       @submit="onCreateSubmit"
@@ -635,6 +670,7 @@ async function onEditorDelete(): Promise<void> {
       @cancel="calendar.closeEditor()"
       @save="onEditorSave"
       @delete="onEditorDelete"
+      @skip="onEditorSkip"
     />
 
     <BlockTaskPicker
@@ -1024,6 +1060,22 @@ async function onEditorDelete(): Promise<void> {
   border: 1px dashed var(--color-accent);
   border-radius: 4px;
   background: rgba(53, 101, 89, 0.16);
+  pointer-events: none;
+}
+
+/* 空闲时段：很淡的暖灰底 + 细横线，弱化但不抢内容 */
+.cal-week__free {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(48, 66, 71, 0.045) 0,
+    rgba(48, 66, 71, 0.045) 1px,
+    transparent 1px,
+    transparent 7px
+  );
   pointer-events: none;
 }
 

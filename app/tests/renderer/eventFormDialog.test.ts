@@ -110,4 +110,28 @@ describe('EventFormDialog：编辑既有日程', () => {
     expect(wrapper.emitted('cancel')).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('重复日程实例：提供「跳过这一次」并二次确认；普通日程没有该入口', async () => {
+    const wrapper = mount(EventFormDialog, {
+      props: {
+        event: { ...EVENT, seriesId: 'series-1', originDay: '2026-12-07' },
+        saving: false,
+        error: null,
+      },
+    })
+    expect(wrapper.find('[data-event-series-hint]').exists()).toBe(true)
+    expect(wrapper.find('[data-event-skip]').exists()).toBe(true)
+    await wrapper.find('[data-event-skip]').trigger('click')
+    expect(wrapper.find('[data-event-skip-confirm-text]').text()).toContain('其它日期不受影响')
+    await wrapper.find('[data-event-skip-cancel]').trigger('click')
+    expect(wrapper.emitted('skip')).toBeUndefined()
+    await wrapper.find('[data-event-skip]').trigger('click')
+    await wrapper.find('[data-event-skip-confirm-yes]').trigger('click')
+    expect(wrapper.emitted('skip')).toHaveLength(1)
+    wrapper.unmount()
+
+    const normal = mountDialog()
+    expect(normal.find('[data-event-skip]').exists()).toBe(false)
+    normal.unmount()
+  })
 })

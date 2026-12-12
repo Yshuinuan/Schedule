@@ -105,6 +105,7 @@ async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
   else if (payload.kind === 'task') created = await store.createTask(payload.input)
   else if (payload.kind === 'repeat') created = await store.createRepeat(payload.input)
   else if (payload.kind === 'event') created = await calendar.saveEvent(payload.input)
+  else if (payload.kind === 'eventSeries') created = await calendar.createEventSeries(payload.input)
   else created = await store.createBook(payload.input)
   // 失败时保留面板与已填内容，原因由对应 store 的错误就地显示。
   if (created) store.closeCreate()

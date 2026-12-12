@@ -1055,15 +1055,33 @@ export class FakeCalendarSource implements CalendarDataSource {
     deadlines: [],
     blocks: [],
   }
-  readonly calls = { range: 0, saveEvent: 0, deleteEvent: 0, saveBlock: 0, deleteBlock: 0 }
+  readonly calls = {
+    range: 0,
+    candidates: 0,
+    saveEvent: 0,
+    deleteEvent: 0,
+    createEventSeries: 0,
+    skipEventOccurrence: 0,
+    saveBlock: 0,
+    deleteBlock: 0,
+  }
   rangeImpl: ((input: { startDay: Day; endDay: Day }) => Promise<CalendarRangeDto>) | null = null
+  candidatesResult: SchedulableItemDto[] = []
   saveEventImpl: ((input: SaveEventInput) => Promise<FixedEventDto>) | null = null
   deleteEventImpl: ((input: { id: string; expectedVersion: number }) => Promise<void>) | null = null
+  createEventSeriesImpl:
+    | ((input: CreateEventSeriesInput) => Promise<SeriesDto>)
+    | null = null
+  skipEventOccurrenceImpl:
+    | ((input: { seriesId: string; originDay: Day }) => Promise<void>)
+    | null = null
   saveBlockImpl: ((input: SaveBlockInput) => Promise<SaveBlockResult>) | null = null
   deleteBlockImpl: ((input: { id: string; expectedVersion: number }) => Promise<void>) | null = null
   lastRangeInput: { startDay: Day; endDay: Day } | null = null
   lastSaveEventInput: SaveEventInput | null = null
   lastDeleteEventInput: { id: string; expectedVersion: number } | null = null
+  lastCreateEventSeriesInput: CreateEventSeriesInput | null = null
+  lastSkipEventOccurrenceInput: { seriesId: string; originDay: Day } | null = null
   lastSaveBlockInput: SaveBlockInput | null = null
   lastDeleteBlockInput: { id: string; expectedVersion: number } | null = null
   /** 保存块默认返回的冲突；测试按需设置。 */
@@ -1074,6 +1092,30 @@ export class FakeCalendarSource implements CalendarDataSource {
     this.lastRangeInput = input
     if (this.rangeImpl) return this.rangeImpl(input)
     return { ...this.rangeResult, startDay: input.startDay, endDay: input.endDay }
+  }
+
+  async candidates(): Promise<SchedulableItemDto[]> {
+    this.calls.candidates += 1
+    return this.candidatesResult
+  }
+
+  async createEventSeries(input: CreateEventSeriesInput): Promise<SeriesDto> {
+    this.calls.createEventSeries += 1
+    this.lastCreateEventSeriesInput = input
+    if (this.createEventSeriesImpl) return this.createEventSeriesImpl(input)
+    return {
+      id: 'series-event-new',
+      kind: 'event',
+      rule: input.rule,
+      ruleLabel: '每周一',
+      version: 1,
+    }
+  }
+
+  async skipEventOccurrence(input: { seriesId: string; originDay: Day }): Promise<void> {
+    this.calls.skipEventOccurrence += 1
+    this.lastSkipEventOccurrenceInput = input
+    if (this.skipEventOccurrenceImpl) return this.skipEventOccurrenceImpl(input)
   }
 
   async saveEvent(input: SaveEventInput): Promise<FixedEventDto> {

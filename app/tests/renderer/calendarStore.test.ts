@@ -12,11 +12,11 @@ import {
   FakeBoardSource,
   FakeCalendarSource,
   makeBoardItemOnDay,
-  makeBookSummary,
   makeDeadline,
   makeFixedEvent,
   makeItem,
   makePlanBlock,
+  makeSchedulableItem,
 } from './testDoubles'
 
 const ANCHOR = '2026-12-10'
@@ -187,6 +187,81 @@ describe('calendar store：新建/改期/删除表单', () => {
     expect(source.calls.range).toBe(callsBefore + 1)
   })
 
+  it('新建重复日程：走 createEventSeries，成功后关闭新建面板并重拉实例', async () => {
+    const { store, source } = setup()
+    store.openCreate()
+    const callsBefore = source.calls.range
+    const input = {
+      title: '每周组会',
+      allDay: false,
+      startLocalTime: '09:00',
+      endLocalTime: '10:00',
+      rule: {
+        startDay: ANCHOR,
+        untilDay: null,
+        frequency: 'weekly' as const,
+        intervalN: 1,
+        weekdays: [1],
+      },
+    }
+    expect(await store.createEventSeries(input)).toBe(true)
+    expect(source.calls.createEventSeries).toBe(1)
+    expect(source.lastCreateEventSeriesInput).toEqual(input)
+    expect(store.createOpen).toBe(false)
+    expect(source.calls.range).toBe(callsBefore + 1)
+  })
+
+  it('重复日程创建失败：新建面板保留、错误就地显示', async () => {
+    const { store, source } = setup()
+    store.openCreate()
+    source.createEventSeriesImpl = async () => {
+      throw new BoardDataError({
+        code: 'INVALID_INPUT',
+        message: '结束时刻必须晚于开始时刻',
+        retryable: false,
+      })
+    }
+    const saved = await store.createEventSeries({
+      title: 'x',
+      allDay: false,
+      startLocalTime: '10:00',
+      endLocalTime: '09:00',
+      rule: {
+        startDay: ANCHOR,
+        untilDay: null,
+        frequency: 'daily',
+        intervalN: 1,
+        weekdays: [],
+      },
+    })
+    expect(saved).toBe(false)
+    expect(store.createOpen).toBe(true)
+    expect(store.error).toBe('结束时刻必须晚于开始时刻')
+  })
+
+  it('跳过重复日程单次：series.skip(seriesId, originDay)，成功后关闭编辑并重拉', async () => {
+    const { store, source } = setup()
+    const occurrence = makeFixedEvent({
+      id: 'instance-1',
+      seriesId: 'series-1',
+      originDay: '2026-12-07',
+    })
+    store.openEditor(occurrence)
+    const callsBefore = source.calls.range
+    expect(await store.skipEventOccurrence(occurrence)).toBe(true)
+    expect(source.calls.skipEventOccurrence).toBe(1)
+    expect(source.lastSkipEventOccurrenceInput).toEqual({
+      seriesId: 'series-1',
+      originDay: '2026-12-07',
+    })
+    expect(store.editorOpen).toBe(false)
+    expect(source.calls.range).toBe(callsBefore + 1)
+
+    const normal = makeFixedEvent({ id: 'single-1', seriesId: null })
+    expect(await store.skipEventOccurrence(normal)).toBe(false)
+    expect(store.error).toBe('这不是重复日程，无法跳过单次')
+  })
+
   it('focusDay 保留日历锚点；openCreate 默认用今天', () => {
     const { store } = setup()
     store.focusDay('2026-12-20')
@@ -219,6 +294,7 @@ describe('calendar store：弹性时间块（波 2）', () => {
   } {
     const { store, source } = setup()
     const boardSource = new FakeBoardSource()
+    // 今天的板上没有候选任务；候选必须来自 calendar.candidates()（全库）。
     boardSource.board = {
       day: ANCHOR,
       cards: [],
@@ -230,41 +306,65 @@ describe('calendar store：弹性时间块（波 2）', () => {
         ),
       },
     }
-    boardSource.tray = [
-      makeItem({ id: 'task-2', kind: 'task', title: '写周报' }),
-      makeItem({ id: 'plain-1', kind: 'plain', title: '' }),
-    ]
-    boardSource.bookTray = [makeBookSummary({ id: 'book-1', title: '本' })]
-    boardSource.bookDetailResult = {
-      book: makeBookSummary({ id: 'book-1', title: '本' }),
-      children: [makeItem({ id: 'child-1', kind: 'child', title: '子任务' })],
-    }
     store.setBoardSource(boardSource)
+    source.candidatesResult = [
+      makeSchedulableItem({
+        id: 'task-1',
+        kind: 'task',
+        title: '复习',
+        parentTitle: null,
+      }),
+      makeSchedulableItem({
+        id: 'yesterday-task',
+        kind: 'task',
+        title: '昨天板上的任务',
+        parentTitle: null,
+      }),
+      makeSchedulableItem({
+        id: 'child-1',
+        kind: 'child',
+        title: '子任务',
+        parentTitle: '本名',
+      }),
+      makeSchedulableItem({
+        id: 'repeat-1',
+        kind: 'repeat',
+        title: '每日背单词',
+        parentTitle: null,
+      }),
+    ]
     return { store, source, boardSource }
   }
 
-  it('候选只列 task / child / repeat（含本内子任务），排除 plain / book', async () => {
-    const { store } = blockSetup()
-    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`, ANCHOR)
+  it('候选来自 calendar.candidates()（含昨天板上的任务）；不再读 board/tray/books', async () => {
+    const { store, source, boardSource } = blockSetup()
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`)
     await flush()
     expect(store.blockPickerOpen).toBe(true)
     expect(store.draftBlock).toEqual({
       startLocal: `${ANCHOR}T14:00`,
       endLocal: `${ANCHOR}T15:30`,
     })
-    const kinds = store.blockCandidates.map((item) => item.kind).sort()
-    expect(kinds).toEqual(['child', 'task', 'task'])
+    expect(source.calls.candidates).toBe(1)
     expect(store.blockCandidates.map((item) => item.id).sort()).toEqual([
       'child-1',
+      'repeat-1',
       'task-1',
-      'task-2',
+      'yesterday-task',
     ])
+    const kinds = store.blockCandidates.map((item) => item.kind).sort()
+    expect(kinds).toEqual(['child', 'repeat', 'task', 'task'])
+    // 关键回归：候选不再来自今天 board / tray / 本内子任务。
+    expect(boardSource.calls.getBoard).toBe(0)
+    expect(boardSource.calls.listTray).toBe(0)
+    expect(boardSource.calls.bookDetail).toBe(0)
+    expect(boardSource.calls.bookListTray).toBe(0)
   })
 
   it('新建块：无 id 调 saveBlock；overlaps 非空仍保存成功并保留提示', async () => {
     const { store, source } = blockSetup()
     source.overlapsOnSave = [overlapDto()]
-    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`, ANCHOR)
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`)
     await flush()
     const rangeCallsBefore = source.calls.range
     const saved = await store.createBlock('task-1', `${ANCHOR}T14:00`, `${ANCHOR}T15:30`)
@@ -339,7 +439,7 @@ describe('calendar store：弹性时间块（波 2）', () => {
     expect(store.blockDone('2026-12-13', 'task-1')).toBe(false)
 
     source.overlapsOnSave = [overlapDto()]
-    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`, ANCHOR)
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`)
     await flush()
     await store.createBlock('task-1', `${ANCHOR}T14:00`, `${ANCHOR}T15:30`)
     expect(store.overlapNotice).toHaveLength(1)
@@ -352,7 +452,7 @@ describe('calendar store：弹性时间块（波 2）', () => {
     source.saveBlockImpl = async () => {
       throw new BoardDataError({ code: 'INVALID_INPUT', message: '结束时间必须晚于开始时间', retryable: false })
     }
-    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:00`, ANCHOR)
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:00`)
     await flush()
     expect(await store.createBlock('task-1', `${ANCHOR}T15:00`, `${ANCHOR}T14:00`)).toBe(false)
     expect(store.error).toBe('结束时间必须晚于开始时间')

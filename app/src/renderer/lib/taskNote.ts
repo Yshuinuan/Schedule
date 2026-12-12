@@ -7,6 +7,7 @@
  */
 import type {
   CreateBookInput,
+  CreateEventSeriesInput,
   CreateRepeatInput,
   CreateTaskInput,
   Day,
@@ -15,15 +16,16 @@ import type {
 } from '../../shared/api'
 import { isValidDay } from '../../shared/date'
 
-export type NoteType = 'plain' | 'task' | 'book' | 'repeat' | 'event'
+export type NoteType = 'plain' | 'task' | 'book' | 'repeat' | 'event' | 'eventSeries'
 
-/** 新建面板提交给页面的载荷：普通便签/任务/本/重复任务/日程五条路径不混用。 */
+/** 新建面板提交给页面的载荷：普通便签/任务/本/重复任务/日程/重复日程六条路径不混用。 */
 export type CreateNotePayload =
   | { kind: 'plain'; bodyMd: string }
   | { kind: 'task'; input: CreateTaskInput }
   | { kind: 'book'; input: CreateBookInput }
   | { kind: 'repeat'; input: CreateRepeatInput }
   | { kind: 'event'; input: SaveEventInput }
+  | { kind: 'eventSeries'; input: CreateEventSeriesInput }
 
 export const TASK_TITLE_MAX = 200
 export const ESTIMATE_MIN_MIN = 1

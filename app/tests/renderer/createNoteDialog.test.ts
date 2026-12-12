@@ -404,14 +404,17 @@ describe('CreateNoteDialog：重复任务类型', () => {
 })
 
 describe('CreateNoteDialog：日程类型（含日历页限定类型）', () => {
-  it('默认五类都出现（含「日程」）；切到日程时标题变为「新建日程」（Q22）', async () => {
+  it('默认六类都出现（含「日程」「重复日程」）；切到日程时标题变为「新建日程」（Q22）', async () => {
     const wrapper = mountDialog()
     expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建便签')
     const types = wrapper.findAll('[data-note-type]').map((button) => button.attributes('data-note-type'))
-    expect(types).toEqual(['plain', 'task', 'book', 'repeat', 'event'])
+    expect(types).toEqual(['plain', 'task', 'book', 'repeat', 'event', 'eventSeries'])
     expect(wrapper.find('[data-note-type="event"]').text()).toBe('日程')
+    expect(wrapper.find('[data-note-type="eventSeries"]').text()).toBe('重复日程')
     await wrapper.find('[data-note-type="event"]').trigger('click')
     expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建日程')
+    await wrapper.find('[data-note-type="eventSeries"]').trigger('click')
+    expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建重复日程')
     wrapper.unmount()
   })
 
@@ -483,6 +486,94 @@ describe('CreateNoteDialog：日程类型（含日历页限定类型）', () => 
       },
     }) as unknown as DialogWrapper
     expect(wrapper.find('[data-create-error]').text()).toBe('日程已在别处更新，已刷新')
+    wrapper.unmount()
+  })
+})
+
+describe('CreateNoteDialog：重复日程类型', () => {
+  function mountSeries(boardDay = '2026-12-07'): DialogWrapper {
+    return mount(CreateNoteDialog, {
+      props: { saving: false, boardDay },
+    }) as unknown as DialogWrapper
+  }
+
+  async function switchToSeries(wrapper: DialogWrapper): Promise<void> {
+    await wrapper.find('[data-note-type="eventSeries"]').trigger('click')
+    await wrapper.vm.$nextTick()
+  }
+
+  it('表单：名称/描述/全天/起止时刻 + 重复规则与预览（formatRepeatRule 同源）', async () => {
+    const wrapper = mountSeries()
+    await switchToSeries(wrapper)
+    expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建重复日程')
+    expect(wrapper.find('[data-series-allday]').exists()).toBe(true)
+    expect(wrapper.find('[data-series-start]').exists()).toBe(true)
+    expect(wrapper.find('[data-series-end]').exists()).toBe(true)
+    expect(wrapper.find('[data-repeat-frequency="weekly"]').exists()).toBe(true)
+
+    // 2026-12-07 是周一；切每周后默认选中周一。
+    await wrapper.find('[data-repeat-frequency="weekly"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-weekday="1"]').classes()).toContain('is-active')
+    expect(wrapper.find('[data-repeat-preview]').text()).toContain('每周一')
+    wrapper.unmount()
+  })
+
+  it('非全天每周一 09:00–10:00 → series.createEvent 的 payload 形状', async () => {
+    const wrapper = mountSeries()
+    await switchToSeries(wrapper)
+    await fillTitle(wrapper, '每周组会')
+    await wrapper.find('#create-dialog-event-series-body').setValue('例会')
+    await wrapper.find('[data-repeat-frequency="weekly"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('[data-series-start]').setValue('09:00')
+    await wrapper.find('[data-series-end]').setValue('10:00')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'eventSeries',
+      input: {
+        title: '每周组会',
+        description: '例会',
+        allDay: false,
+        startLocalTime: '09:00',
+        endLocalTime: '10:00',
+        rule: {
+          startDay: '2026-12-07',
+          untilDay: null,
+          frequency: 'weekly',
+          intervalN: 1,
+          weekdays: [1],
+        },
+      },
+    })
+    wrapper.unmount()
+  })
+
+  it('全天开关隐藏时刻；payload 起止为 null', async () => {
+    const wrapper = mountSeries()
+    await switchToSeries(wrapper)
+    await fillTitle(wrapper, '全天重复')
+    await wrapper.find('[data-series-allday]').setValue(true)
+    expect(wrapper.find('[data-series-start]').exists()).toBe(false)
+    expect(wrapper.find('[data-series-end]').exists()).toBe(false)
+    await wrapper.find('[data-repeat-frequency="daily"]').trigger('click')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
+      kind: 'eventSeries',
+      input: { allDay: true, startLocalTime: null, endLocalTime: null },
+    })
+    wrapper.unmount()
+  })
+
+  it('结束时刻早于/等于开始（含跨午夜）→ 禁用并给原因', async () => {
+    const wrapper = mountSeries()
+    await switchToSeries(wrapper)
+    await fillTitle(wrapper, '跨午夜')
+    await wrapper.find('[data-series-start]').setValue('22:00')
+    await wrapper.find('[data-series-end]').setValue('01:00')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-field-error="seriesEnd"]').text()).toContain('暂不支持跨午夜')
+    expect(wrapper.find('.create-dialog__button--primary').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })

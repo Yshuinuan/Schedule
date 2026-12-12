@@ -14,6 +14,10 @@ import type { Day, RepeatFrequency, SaveEventInput } from '../../shared/api'
 import { parseQuickList, validateBookForm } from '../lib/book'
 import { defaultEventForm, validateEventForm } from '../lib/calendar'
 import {
+  defaultEventSeriesFormValues,
+  validateEventSeriesForm,
+} from '../lib/eventSeries'
+import {
   WEEKDAY_OPTIONS,
   formatRepeatPreview,
   validateRepeatForm,
@@ -35,9 +39,17 @@ const NOTE_TYPE_LABELS: Record<NoteType, string> = {
   book: '便签本',
   repeat: '重复任务',
   event: '日程',
+  eventSeries: '重复日程',
 }
 
-const DEFAULT_TYPES_INLINE: NoteType[] = ['plain', 'task', 'book', 'repeat', 'event']
+const DEFAULT_TYPES_INLINE: NoteType[] = [
+  'plain',
+  'task',
+  'book',
+  'repeat',
+  'event',
+  'eventSeries',
+]
 
 interface Props {
   saving: boolean
@@ -50,7 +62,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  allowedTypes: () => ['plain', 'task', 'book', 'repeat', 'event'],
+  allowedTypes: () => ['plain', 'task', 'book', 'repeat', 'event', 'eventSeries'],
   error: null,
 })
 
@@ -62,8 +74,12 @@ const emit = defineEmits<{
 const typeOptions = computed<NoteType[]>(() =>
   props.allowedTypes.length > 0 ? props.allowedTypes : DEFAULT_TYPES_INLINE,
 )
-/** 日程创建态明确写「新建日程」，避免与编辑态混淆（Q22）。 */
-const dialogTitle = computed(() => (type.value === 'event' ? '新建日程' : '新建便签'))
+/** 日程/重复日程创建态明确写「新建…」，避免与编辑态混淆（Q22）。 */
+const dialogTitle = computed(() => {
+  if (type.value === 'event') return '新建日程'
+  if (type.value === 'eventSeries') return '新建重复日程'
+  return '新建便签'
+})
 
 const type = ref<NoteType>(typeOptions.value[0] ?? 'plain')
 const body = ref('')
@@ -130,6 +146,27 @@ const eventForm = computed(() =>
     endTime: endTime.value,
   }),
 )
+const eventSeriesForm = computed(() =>
+  validateEventSeriesForm({
+    title: title.value,
+    description: body.value,
+    allDay: allDay.value,
+    startTime: startTime.value,
+    endTime: endTime.value,
+    frequency: frequency.value,
+    intervalN: intervalN.value,
+    weekdays: weekdays.value,
+    startDay: startDay.value,
+    untilDay: untilDay.value,
+  }),
+)
+/** 重复规则相关错误：重复任务用 repeatForm，重复日程用 eventSeriesForm。 */
+const ruleForm = computed(() =>
+  type.value === 'eventSeries' ? eventSeriesForm.value : repeatForm.value,
+)
+const shownRepeatPreview = computed(() =>
+  type.value === 'eventSeries' ? eventSeriesForm.value.preview : repeatPreview.value,
+)
 const quickCount = computed(() => parseQuickList(quickList.value).length)
 const canCreate = computed(() => {
   if (props.saving) return false
@@ -137,6 +174,7 @@ const canCreate = computed(() => {
   if (type.value === 'task') return taskForm.value.canCreate
   if (type.value === 'book') return bookForm.value.canCreate
   if (type.value === 'event') return eventForm.value.canSave
+  if (type.value === 'eventSeries') return eventSeriesForm.value.canCreate
   return repeatForm.value.canCreate
 })
 const titleError = computed(() => {
@@ -144,6 +182,7 @@ const titleError = computed(() => {
   if (type.value === 'book') return bookForm.value.titleError
   if (type.value === 'repeat') return repeatForm.value.titleError
   if (type.value === 'event') return eventForm.value.titleError
+  if (type.value === 'eventSeries') return eventSeriesForm.value.titleError
   return null
 })
 const estimateError = computed(() =>
@@ -193,6 +232,16 @@ function initEventDefaults(): void {
   }
 }
 
+function initEventSeriesDefaults(): void {
+  const defaults = defaultEventSeriesFormValues(props.boardDay)
+  if (startDay.value === '') startDay.value = defaults.startDay
+  if (startTime.value === '') startTime.value = defaults.startTime
+  if (endTime.value === '') endTime.value = defaults.endTime
+  if (weekdays.value.length === 0 && frequency.value === 'weekly') {
+    weekdays.value = [weekdayOf(startDay.value === '' ? props.boardDay : startDay.value)]
+  }
+}
+
 onMounted(() => {
   bodyInput.value?.focus()
 })
@@ -200,6 +249,7 @@ onMounted(() => {
 watch(type, async (next) => {
   if (next === 'repeat') initRepeatDefaults()
   if (next === 'event') initEventDefaults()
+  if (next === 'eventSeries') initEventSeriesDefaults()
   await nextTick()
   if (next === 'plain') bodyInput.value?.focus()
   else titleInput.value?.focus()
@@ -246,6 +296,12 @@ function submit(): void {
     const result = eventForm.value
     if (result.input === null) return
     emit('submit', { kind: 'event', input: result.input as SaveEventInput })
+    return
+  }
+  if (type.value === 'eventSeries') {
+    const result = eventSeriesForm.value
+    if (result.input === null) return
+    emit('submit', { kind: 'eventSeries', input: result.input })
     return
   }
   const bookResult = bookForm.value
@@ -388,7 +444,7 @@ function onKeydown(event: KeyboardEvent): void {
         <div class="create-dialog__field">
           <div class="create-dialog__label-row">
             <label class="create-dialog__label" for="create-dialog-title">
-              {{ type === 'book' ? '本名' : '任务名' }}
+              {{ type === 'book' ? '本名' : type === 'eventSeries' ? '名称' : '任务名' }}
             </label>
             <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
           </div>
@@ -399,7 +455,13 @@ function onKeydown(event: KeyboardEvent): void {
             class="create-dialog__input create-dialog__input--single"
             type="text"
             maxlength="200"
-            :placeholder="type === 'book' ? '例如：数学复习' : '例如：整理 Java 笔试错题'"
+            :placeholder="
+              type === 'book'
+                ? '例如：数学复习'
+                : type === 'eventSeries'
+                  ? '例如：每周组会 / 健身'
+                  : '例如：整理 Java 笔试错题'
+            "
           />
           <p v-if="titleError" class="create-dialog__field-error" data-field-error="title">
             {{ titleError }}
@@ -414,10 +476,12 @@ function onKeydown(event: KeyboardEvent): void {
                 ? 'create-dialog-task-body'
                 : type === 'book'
                   ? 'create-dialog-book-body'
-                  : 'create-dialog-repeat-body'
+                  : type === 'eventSeries'
+                    ? 'create-dialog-event-series-body'
+                    : 'create-dialog-repeat-body'
             "
           >
-            {{ type === 'book' ? '说明（可选）' : '正文（可选）' }}
+            {{ type === 'book' ? '说明（可选）' : type === 'eventSeries' ? '描述（可选）' : '正文（可选）' }}
           </label>
           <textarea
             :id="
@@ -425,7 +489,9 @@ function onKeydown(event: KeyboardEvent): void {
                 ? 'create-dialog-task-body'
                 : type === 'book'
                   ? 'create-dialog-book-body'
-                  : 'create-dialog-repeat-body'
+                  : type === 'eventSeries'
+                    ? 'create-dialog-event-series-body'
+                    : 'create-dialog-repeat-body'
             "
             ref="bodyInput"
             v-model="body"
@@ -460,7 +526,56 @@ function onKeydown(event: KeyboardEvent): void {
           </div>
         </template>
 
-        <template v-if="type === 'repeat'">
+        <template v-if="type === 'eventSeries'">
+          <div class="create-dialog__grid">
+            <div class="create-dialog__field">
+              <span class="create-dialog__label">全天</span>
+              <label class="create-dialog__checkbox">
+                <input v-model="allDay" data-series-allday type="checkbox" />
+                <span>{{ allDay ? '全天重复日程' : '定时重复日程' }}</span>
+              </label>
+            </div>
+          </div>
+          <div v-if="!allDay" class="create-dialog__grid">
+            <div class="create-dialog__field">
+              <label class="create-dialog__label" for="create-dialog-series-start">开始时刻</label>
+              <input
+                id="create-dialog-series-start"
+                v-model="startTime"
+                class="create-dialog__input create-dialog__input--single"
+                data-series-start
+                type="time"
+              />
+              <p
+                v-if="eventSeriesForm.startTimeError"
+                class="create-dialog__field-error"
+                data-field-error="seriesStart"
+              >
+                {{ eventSeriesForm.startTimeError }}
+              </p>
+            </div>
+            <div class="create-dialog__field">
+              <label class="create-dialog__label" for="create-dialog-series-end">结束时刻</label>
+              <input
+                id="create-dialog-series-end"
+                v-model="endTime"
+                class="create-dialog__input create-dialog__input--single"
+                data-series-end
+                type="time"
+              />
+              <p
+                v-if="eventSeriesForm.endTimeError"
+                class="create-dialog__field-error"
+                data-field-error="seriesEnd"
+              >
+                {{ eventSeriesForm.endTimeError }}
+              </p>
+            </div>
+          </div>
+          <p v-else class="create-dialog__hint">全天重复日程没有起止时刻，只占当天全天行。</p>
+        </template>
+
+        <template v-if="type === 'repeat' || type === 'eventSeries'">
           <div class="create-dialog__field">
             <span class="create-dialog__label">重复规则</span>
             <div class="create-dialog__frequency" role="group" aria-label="重复频率">
@@ -500,11 +615,11 @@ function onKeydown(event: KeyboardEvent): void {
               </span>
             </div>
             <p
-              v-if="repeatForm.intervalError"
+              v-if="ruleForm.intervalError"
               class="create-dialog__field-error"
               data-field-error="interval"
             >
-              {{ repeatForm.intervalError }}
+              {{ ruleForm.intervalError }}
             </p>
           </div>
 
@@ -525,11 +640,11 @@ function onKeydown(event: KeyboardEvent): void {
               </button>
             </div>
             <p
-              v-if="repeatForm.weekdaysError"
+              v-if="ruleForm.weekdaysError"
               class="create-dialog__field-error"
               data-field-error="weekdays"
             >
-              {{ repeatForm.weekdaysError }}
+              {{ ruleForm.weekdaysError }}
             </p>
           </div>
 
@@ -544,11 +659,11 @@ function onKeydown(event: KeyboardEvent): void {
                 type="date"
               />
               <p
-                v-if="repeatForm.startDayError"
+                v-if="ruleForm.startDayError"
                 class="create-dialog__field-error"
                 data-field-error="startDay"
               >
-                {{ repeatForm.startDayError }}
+                {{ ruleForm.startDayError }}
               </p>
             </div>
             <div class="create-dialog__field">
@@ -563,17 +678,18 @@ function onKeydown(event: KeyboardEvent): void {
                 type="date"
               />
               <p
-                v-if="repeatForm.untilDayError"
+                v-if="ruleForm.untilDayError"
                 class="create-dialog__field-error"
                 data-field-error="untilDay"
               >
-                {{ repeatForm.untilDayError }}
+                {{ ruleForm.untilDayError }}
               </p>
             </div>
           </div>
         </template>
 
         <button
+          v-if="type !== 'eventSeries'"
           class="create-dialog__more"
           data-more-toggle
           type="button"
@@ -594,7 +710,7 @@ function onKeydown(event: KeyboardEvent): void {
           </svg>
         </button>
 
-        <div v-if="moreOpen" class="create-dialog__more-panel">
+        <div v-if="moreOpen && type !== 'eventSeries'" class="create-dialog__more-panel">
           <div :class="type === 'task' || type === 'repeat' ? 'create-dialog__grid' : ''">
             <template v-if="type !== 'repeat'">
               <div class="create-dialog__field">
@@ -683,12 +799,12 @@ function onKeydown(event: KeyboardEvent): void {
       </template>
 
       <p
-        v-if="type === 'repeat'"
+        v-if="type === 'repeat' || type === 'eventSeries'"
         class="create-dialog__preview"
         data-repeat-preview
       >
         <span class="create-dialog__preview-label">规则预览</span>
-        <span class="create-dialog__preview-text">{{ repeatPreview }}</span>
+        <span class="create-dialog__preview-text">{{ shownRepeatPreview }}</span>
       </p>
 
       <p v-if="error !== null" class="create-dialog__field-error" data-create-error>
@@ -699,7 +815,7 @@ function onKeydown(event: KeyboardEvent): void {
         <template v-if="saving">正在创建…</template>
         <template v-else-if="type === 'plain' && bodyEmpty">正文不能为空，填写内容后才能创建。</template>
         <template v-else-if="titleError !== null">
-          填写{{ type === 'book' ? '本名' : type === 'event' ? '名称' : '任务名' }}后才能创建。
+          填写{{ type === 'book' ? '本名' : type === 'event' || type === 'eventSeries' ? '名称' : '任务名' }}后才能创建。
         </template>
         <template v-else>Ctrl + Enter 也可以创建。</template>
       </p>

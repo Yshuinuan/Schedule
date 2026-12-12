@@ -48,6 +48,45 @@ describe('calendarIpcDataSource：三条命令解包', () => {
       source.saveEvent({ eventDay: TEST_DAY, title: '冲突', allDay: true, startLocal: null, endLocal: null }),
     ).rejects.toBeInstanceOf(BoardDataError)
   })
+
+  it('candidates 调 calendar.candidates() 并解包；createEventSeries 调 series.createEvent', async () => {
+    const { api, calls, state } = makeMockApi()
+    const source = createIpcCalendarDataSource(api)
+    const candidates = await source.candidates()
+    expect(calls.calendarCandidates).toBe(1)
+    expect(candidates[0]).toMatchObject({ kind: 'task' })
+
+    const series = await source.createEventSeries({
+      title: '每周组会',
+      allDay: false,
+      startLocalTime: '09:00',
+      endLocalTime: '10:00',
+      rule: {
+        startDay: TEST_DAY,
+        untilDay: null,
+        frequency: 'weekly',
+        intervalN: 1,
+        weekdays: [1],
+      },
+    })
+    expect(calls.seriesCreateEvent).toBe(1)
+    expect(state.lastCreateEventInput).toMatchObject({
+      title: '每周组会',
+      startLocalTime: '09:00',
+      endLocalTime: '10:00',
+    })
+    expect(series.kind).toBe('event')
+
+    await source.skipEventOccurrence({ seriesId: 'series-1', originDay: TEST_DAY })
+    expect(calls.seriesSkip).toBe(1)
+    expect(state.lastSkipSeriesInput).toEqual({
+      seriesId: 'series-1',
+      originDay: TEST_DAY,
+    })
+
+    api.calendar.candidates = async () => fail('IO_FAILED', '数据库不可用')
+    await expect(source.candidates()).rejects.toBeInstanceOf(BoardDataError)
+  })
 })
 
 describe('calendarMemoryDataSource：弹性块（含冲突计算）', () => {
@@ -186,6 +225,63 @@ describe('calendarIpcDataSource：弹性块两条命令', () => {
         endLocal: '2026-12-10T15:30',
       }),
     ).rejects.toBeInstanceOf(BoardDataError)
+  })
+})
+
+describe('calendarMemoryDataSource：重复日程与候选兜底', () => {
+  it('候选：浏览器内存实现没有事项表 → 空数组', async () => {
+    const source = createMemoryCalendarDataSource()
+    await expect(source.candidates()).resolves.toEqual([])
+  })
+
+  it('createEventSeries 校验并返回 kind=event 的 SeriesDto（ruleLabel 走 formatRepeatRule）', async () => {
+    const source = createMemoryCalendarDataSource()
+    const series = await source.createEventSeries({
+      title: '每周组会',
+      allDay: false,
+      startLocalTime: '09:00',
+      endLocalTime: '10:00',
+      rule: {
+        startDay: '2026-12-07',
+        untilDay: null,
+        frequency: 'weekly',
+        intervalN: 1,
+        weekdays: [1],
+      },
+    })
+    expect(series.kind).toBe('event')
+    expect(series.ruleLabel).toBe('每周一')
+
+    await expect(
+      source.createEventSeries({
+        title: '跨午夜',
+        allDay: false,
+        startLocalTime: '22:00',
+        endLocalTime: '01:00',
+        rule: {
+          startDay: '2026-12-07',
+          untilDay: null,
+          frequency: 'daily',
+          intervalN: 1,
+          weekdays: [],
+        },
+      }),
+    ).rejects.toThrow('跨午夜')
+    await expect(
+      source.createEventSeries({
+        title: '   ',
+        allDay: true,
+        startLocalTime: null,
+        endLocalTime: null,
+        rule: {
+          startDay: '2026-12-07',
+          untilDay: null,
+          frequency: 'daily',
+          intervalN: 1,
+          weekdays: [],
+        },
+      }),
+    ).rejects.toThrow('名称不能为空')
   })
 })
 
