@@ -186,10 +186,23 @@ app/
     的便签本。两者排序：**按 `version` 倒序、同 `version` 按 `id` 倒序**（库中暂无 `archived_at`，
     暂以「近期更新/归档在前」的约定近似；以后加时间列须走迁移并报总控）。
     本轮不做恢复/取消归档命令（记 Q20），由 P1g 实现、P2h 消费。
-- **`src/shared/channels.ts`**：19 个通道名常量（`app.today`、`item.createPlainNote`、
+- **归档恢复与删除契约（P0l 增补）**（回答三件事：谁能恢复 / 恢复后状态怎么变 / 删除范围到哪）：
+  - `item.restore({ itemId, expectedVersion })` → `RestoreResult { item, change: TaskChangeDto | null }`。
+    **仅 `archived=true` 的事项可恢复**（活动项 → `INVALID_INPUT`，不静默成功）；成功后 `archived=0`。
+    **若 `status` 为 `'done'` 或 `'cancelled'`，同时写一条状态变更回 `'pending'`**
+    （`effectiveDay = 今天`、`reason = '从归档恢复'`、`reversesId = null`），并通过 `change` 带回；
+    未改状态时 `change = null`。`work_log` 与既有状态变更历史**全部保留**，恢复不删任何记录。
+    版本不符 → `STALE_VERSION`。
+  - `item.delete({ itemId, expectedVersion })` → `void`。**仅 `archived=true` 的事项可删除**——
+    活动项不给删（`INVALID_INPUT`），这是防误删的最后一道闸，界面只能对归档项显示删除入口。
+  - **永久删除、不可撤销、无回收站**：级联删除该事项的 `board_card`（所有日期）、`task_change`、
+    `work_log`；`kind='book'` 时连带其全部子任务（及其卡片与记录）。版本不符 → `STALE_VERSION`。
+    本轮不做批量恢复/批量删除。由 P1h 实现、P2i 消费。
+- **`src/shared/channels.ts`**：21 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `item.listArchived`、`board.get/place/move/remove`、`book.create/addChild/listTray/detail/confirmDone`、
-  `series.create/skip`）。禁止手写通道名字符串。
+  `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove`、
+  `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip`）。
+  禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。

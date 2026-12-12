@@ -51,6 +51,9 @@ export interface PlaceCardInput { day: Day; itemId: string; x: number; y: number
 export interface MoveCardInput { cardId: string; x: number; y: number; expectedVersion: number }
 export interface RemoveCardInput { day: Day; itemId: string }
 
+export interface RestoreInput { itemId: string; expectedVersion: number }
+export interface DeleteInput { itemId: string; expectedVersion: number }
+
 export interface TransitionInput {
   itemId: string;
   target: TaskStatus;                        // 'done' | 'cancelled' | 'pending'（pending = 撤销完成/撤销取消）
@@ -64,6 +67,10 @@ export interface TaskChangeDto {
   reason: string | null; reversesId: string | null;
 }
 export interface TransitionResult { item: ItemDto; change: TaskChangeDto }
+export interface RestoreResult {
+  item: ItemDto;
+  change: TaskChangeDto | null;              // 状态回退时产生；未改状态为 null
+}
 
 export interface WorkLogInput {
   itemId: string; workDay: Day;
@@ -168,6 +175,24 @@ export interface AppApi {
     record(input: WorkLogInput): Promise<Result<RecordResult>>;
     detail(itemId: string): Promise<Result<ItemDetailDto>>;
     listArchived(): Promise<Result<ArchivedItemsDto>>;
+    /**
+     * 恢复归档项。
+     * - **仅 `archived=true` 的事项可恢复**；活动项（archived=false）返回 `INVALID_INPUT`，不得静默成功。
+     * - 成功：`archived` 置回 `false`；若 `status` 为 `'done'` 或 `'cancelled'`，**同时写一条状态变更回 `'pending'`**
+     *   （`effectiveDay = 今天`、`reason = '从归档恢复'`、`reversesId = null`），并通过返回值的 `change` 带回；
+     *   未改状态时 `change = null`。
+     * - `work_log` 与既有状态变更历史**全部保留**，恢复不删除任何记录。
+     * - `expectedVersion` 与服务端版本不符 → `STALE_VERSION`，`conflict` 带最新事项。
+     */
+    restore(input: RestoreInput): Promise<Result<RestoreResult>>;
+    /**
+     * 永久删除归档项（不可撤销、无回收站）。
+     * - **仅 `archived=true` 的事项可删除**；活动项（archived=false）返回 `INVALID_INPUT`（防误删的最后一道闸）。
+     * - **级联删除**该事项的 `board_card`（所有日期）、`task_change`、`work_log`；
+     *   `kind='book'` 时连带其全部子任务（及其卡片与记录）。
+     * - `expectedVersion` 与服务端版本不符 → `STALE_VERSION`，`conflict` 带最新事项。
+     */
+    delete(input: DeleteInput): Promise<Result<void>>;
   };
   board: {
     get(day: Day): Promise<Result<BoardSnapshotDto>>;

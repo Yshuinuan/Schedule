@@ -17,11 +17,13 @@ import type {
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  DeleteInput,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
   PlaceCardInput,
   RecordResult,
+  RestoreInput,
   Result,
   SeriesDto,
   TaskChangeDto,
@@ -226,6 +228,8 @@ export interface MockApiCalls {
   seriesCreate: number
   seriesSkip: number
   listArchived: number
+  restore: number
+  delete: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -239,6 +243,8 @@ export interface MockApiState {
   lastConfirmBookDoneInput: ConfirmBookDoneInput | null
   lastCreateRepeatInput: CreateRepeatInput | null
   lastSkipSeriesInput: { seriesId: string; originDay: Day } | null
+  lastRestoreInput: RestoreInput | null
+  lastDeleteInput: DeleteInput | null
 }
 
 /**
@@ -267,6 +273,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     seriesCreate: 0,
     seriesSkip: 0,
     listArchived: 0,
+    restore: 0,
+    delete: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -278,6 +286,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastConfirmBookDoneInput: null,
     lastCreateRepeatInput: null,
     lastSkipSeriesInput: null,
+    lastRestoreInput: null,
+    lastDeleteInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -401,6 +411,18 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.listArchived += 1
         // 占位空归档：p2h 需要非空归档样本时直接覆盖此方法。
         return ok({ items: [], books: [] })
+      },
+      restore: async (input) => {
+        calls.restore += 1
+        state.lastRestoreInput = input
+        // 占位：按契约返回 archived=false 的事项、未改状态（change=null）；
+        // p2i 需要“状态回退产生 change”的样本时直接覆盖此方法。
+        return ok({ item: makeItem({ archived: false }), change: null })
+      },
+      delete: async (input) => {
+        calls.delete += 1
+        state.lastDeleteInput = input
+        return ok(undefined)
       },
     },
     board: {

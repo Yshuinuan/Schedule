@@ -17,6 +17,8 @@ export const CHANNELS = {
     record: 'item.record',
     detail: 'item.detail',
     listArchived: 'item.listArchived',
+    restore: 'item.restore',
+    delete: 'item.delete',
   },
   board: {
     get: 'board.get',
@@ -55,6 +57,8 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.item.record,
   CHANNELS.item.detail,
   CHANNELS.item.listArchived,
+  CHANNELS.item.restore,
+  CHANNELS.item.delete,
   CHANNELS.board.get,
   CHANNELS.board.place,
   CHANNELS.board.move,

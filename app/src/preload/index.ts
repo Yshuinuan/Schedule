@@ -11,6 +11,7 @@ import type {
   ItemDetailDto,
   ItemDto,
   RecordResult,
+  RestoreResult,
   Result,
   SeriesDto,
   TransitionResult,
@@ -43,6 +44,8 @@ const api: AppApi = {
     record: (input) => invokeWithInput<RecordResult, typeof input>(CHANNELS.item.record, input),
     detail: (itemId) => invokeWithInput<ItemDetailDto, string>(CHANNELS.item.detail, itemId),
     listArchived: () => invoke<ArchivedItemsDto>(CHANNELS.item.listArchived),
+    restore: (input) => invokeWithInput<RestoreResult, typeof input>(CHANNELS.item.restore, input),
+    delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.item.delete, input),
   },
   board: {
     get: (day) => invokeWithInput<BoardSnapshotDto, Day>(CHANNELS.board.get, day),
