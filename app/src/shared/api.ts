@@ -192,6 +192,7 @@ export interface CalendarRangeDto {
   endDay: Day;                      // 含（查询语义为 [startDay, endDay + 1 天)）
   events: FixedEventDto[];
   deadlines: DeadlineDto[];
+  blocks: PlanBlockDto[];           // 该区间内的弹性时间块（按 startLocal, id 升序；跨日块按与区间的交集出现）
 }
 
 /**
@@ -209,6 +210,66 @@ export interface SaveEventInput {
   startLocal?: string | null;
   endLocal?: string | null;
   expectedVersion?: number;         // id 存在时必填
+}
+
+/**
+ * 弹性时间块（`plan_block`）：把一个任务在日历上安排成一段可执行时间。
+ * 同一任务可以有多段块，允许跨日（例如 22:00 → 次日 01:00）。
+ *
+ * 五条边界（阶段 3 波 2 契约，p1k/p2k 以此实现）：
+ * 1. **只有 `task` / `child` / `repeat` 可排期**；`plain` / `book` 排期 → `INVALID_INPUT`。
+ * 2. `endLocal` 必须 **> `startLocal`**；允许跨到次日（跨午夜）。
+ * 3. **交集为正长度才算重叠**：端点相接（一方的 endLocal == 另一方的 startLocal）**不算**重叠。
+ * 4. 冲突**不阻止保存**：与固定日程/其它块重叠时保存仍成功，只在 `SaveBlockResult.overlaps` 里上报。
+ * 5. **修改块不改变任务内容与完成状态**（R04）：不动 item 的 title/bodyMd/status/archived。
+ */
+export interface PlanBlockDto {
+  id: string;
+  itemId: string;                   // 仅可排期类型：task / child / repeat
+  startLocal: string;               // 本地 'YYYY-MM-DDTHH:mm'
+  endLocal: string;                 // 必须 > startLocal；允许落在次日（跨午夜）
+  version: number;
+}
+
+/**
+ * 保存弹性时间块（新建与修改共用）。
+ * - `id` 省略 = 新建；带 id 时 `expectedVersion` 必填（版本不符 → `STALE_VERSION`）。
+ * - 校验：仅 `task`/`child`/`repeat` 可排期（`plain`/`book` → `INVALID_INPUT`）；
+ *   `endLocal > startLocal`（允许跨日）。
+ */
+export interface SaveBlockInput {
+  id?: string;
+  itemId: string;
+  startLocal: string;
+  endLocal: string;
+  expectedVersion?: number;
+}
+
+/**
+ * 一次保存后与该块重叠的对方：固定日程（`kind='event'`）或其它弹性块（`kind='block'`）。
+ * - **交集只有正长度才上报**：端点相接不算重叠。
+ * - `overlapStartLocal/overlapEndLocal` 是交集区间（半开，正长度）。
+ * - `itemId` 仅 `kind='block'` 有值（块所属任务）；固定日程为 `null`。
+ */
+export interface BlockOverlapDto {
+  kind: 'event' | 'block';          // 与固定日程重叠 / 与其它弹性块重叠
+  id: string;                       // 对方 id
+  title: string;                    // 日程标题或块所属任务标题
+  itemId: string | null;            // 块的重叠对象才有
+  startLocal: string;               // 对方完整区间起点
+  endLocal: string;                 // 对方完整区间终点
+  overlapStartLocal: string;        // 交集区间（正长度才会上报）
+  overlapEndLocal: string;
+}
+
+/**
+ * 保存弹性块的结果。
+ * **冲突不阻止保存**：除校验/版本失败外保存总是成功；`overlaps` 只是保存后要展示给用户的冲突提示。
+ * 排序约定：按 `overlapStartLocal`、`kind`、`id` 升序（稳定，便于 UI 渲染与测试断言）。
+ */
+export interface SaveBlockResult {
+  block: PlanBlockDto;
+  overlaps: BlockOverlapDto[];
 }
 
 export type AppErrorCode =
@@ -280,5 +341,16 @@ export interface AppApi {
     range(input: { startDay: Day; endDay: Day }): Promise<Result<CalendarRangeDto>>;
     saveEvent(input: SaveEventInput): Promise<Result<FixedEventDto>>;
     deleteEvent(input: { id: string; expectedVersion: number }): Promise<Result<void>>;
+  };
+  block: {
+    /**
+     * 保存弹性时间块（新建/修改）。
+     * - **冲突不阻止保存**：`overlaps` 只是保存后的冲突提示（与固定日程/其它块）。
+     * - 仅 `task`/`child`/`repeat` 可排期；`endLocal > startLocal`（允许跨日）。
+     * - **修改块不改变任务内容与完成状态**（R04）；带 id 时 `expectedVersion` 必填。
+     */
+    save(input: SaveBlockInput): Promise<Result<SaveBlockResult>>;
+    /** 删除弹性时间块（只删块，不动任务本身）；版本不符 → `STALE_VERSION`。 */
+    delete(input: { id: string; expectedVersion: number }): Promise<Result<void>>;
   };
 }

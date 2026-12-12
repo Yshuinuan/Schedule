@@ -57,6 +57,9 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
         endDay: input.endDay,
         events: matched,
         deadlines: [],
+        // 值 = 空数组；为什么暂不完整：内存数据源尚未实现弹性块的保存与区间查询；
+        // 谁替换：P2k 实现内存块后改为真实返回并删除本占位（p0o 兼容补丁）。
+        blocks: [],
       })
     },
 

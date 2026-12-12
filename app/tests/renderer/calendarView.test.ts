@@ -6,7 +6,7 @@ import CalendarView from '../../src/renderer/views/CalendarView.vue'
 import { useBoardStore } from '../../src/renderer/stores/board'
 import { useCalendarStore } from '../../src/renderer/stores/calendar'
 import { usePageStore } from '../../src/renderer/stores/page'
-import { FakeCalendarSource, TEST_DAY, makeDeadline, makeFixedEvent } from './testDoubles'
+import { FakeCalendarSource, TEST_DAY, makeDeadline, makeFixedEvent, makePlanBlock } from './testDoubles'
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -14,6 +14,7 @@ async function setup(options: {
   view?: 'week' | 'month'
   events?: ReturnType<typeof makeFixedEvent>[]
   deadlines?: ReturnType<typeof makeDeadline>[]
+  blocks?: ReturnType<typeof makePlanBlock>[]
 } = {}): Promise<{
   store: ReturnType<typeof useCalendarStore>
   page: ReturnType<typeof usePageStore>
@@ -33,6 +34,7 @@ async function setup(options: {
     endDay: TEST_DAY,
     events: options.events ?? [],
     deadlines: options.deadlines ?? [],
+    blocks: options.blocks ?? [],
   }
   if (options.view === 'month') {
     store.setView('month')

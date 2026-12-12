@@ -199,7 +199,7 @@ app/
     `work_log`；`kind='book'` 时连带其全部子任务（及其卡片与记录）。版本不符 → `STALE_VERSION`。
     本轮不做批量恢复/批量删除。由 P1h 实现、P2i 消费。
 - **日历区间与固定日程契约（P0n 增补，阶段 3 波 1）**：
-  - `calendar.range({ startDay, endDay })` → `CalendarRangeDto { startDay, endDay, events, deadlines }`。
+  - `calendar.range({ startDay, endDay })` → `CalendarRangeDto { startDay, endDay, events, deadlines, blocks }`。
     **区间两端都含**：`startDay` 与 `endDay` 均包含（查询语义等价 `[startDay, endDay + 1 天)`）。
   - `FixedEventDto`：单次固定日程（重复日程实例由波 2 物化后同 DTO 返回）。**全天日程
     `allDay=true` 时 `startLocal/endLocal` 必须为 `null`**；非全天必填，本地
@@ -210,12 +210,27 @@ app/
   - `calendar.saveEvent(SaveEventInput)`：新建/修改/改期共用（单次改期保留 id）；省略 `id` = 新建，
     带 `id` 时 `expectedVersion` 必填（不符 → `STALE_VERSION`）。
     `calendar.deleteEvent({ id, expectedVersion })` → `void`。
-  - 弹性时间块（`plan_block`）与重复日程物化留到阶段 3 波 2，本契约不含。由 P1i 实现、P2j 消费。
-- **`src/shared/channels.ts`**：24 个通道名常量（`app.today`、`item.createPlainNote`、
+  - 重复日程物化留到阶段 3 波 3，本契约不含。由 P1i 实现、P2j 消费。
+- **弹性时间块与冲突契约（P0o 增补，阶段 3 波 2）**：
+  - `PlanBlockDto { id, itemId, startLocal, endLocal, version }`：把一个任务安排成一段可执行时间，
+    同一任务可有多段、可跨日。`CalendarRangeDto.blocks` 返回区间内的块（按 `startLocal, id` 升序，
+    跨日块按与区间的交集出现）。
+  - `block.save(SaveBlockInput)` → `SaveBlockResult { block, overlaps }`；
+    `block.delete({ id, expectedVersion })` → `void`（只删块，不动任务本身）。
+  - **五条边界（实现与测试依据）**：
+    1. **只有 `task` / `child` / `repeat` 可排期**；`plain` / `book` 排期 → `INVALID_INPUT`；
+    2. `endLocal > startLocal`，**允许跨到次日**（跨午夜）；
+    3. **交集为正长度才算重叠**：端点相接（一方 `endLocal == 另一方 startLocal`）**不算**重叠；
+    4. **冲突不阻止保存**：保存仍成功，重叠只在 `SaveBlockResult.overlaps` 上报
+       （`BlockOverlapDto.kind` 区分 `'event'` 固定日程 / `'block'` 其它弹性块，并带交集区间）；
+    5. **修改块不改变任务内容与完成状态**（R04）：不动 `title/bodyMd/status/archived`。
+  - `id` 省略 = 新建；带 `id` 时 `expectedVersion` 必填（不符 → `STALE_VERSION`）。
+    由 P1k 实现、P2k 消费；空闲时间计算留到波 3。
+- **`src/shared/channels.ts`**：26 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip`、
-  `calendar.range/saveEvent/deleteEvent`）。禁止手写通道名字符串。
+  `calendar.range/saveEvent/deleteEvent`、`block.save/delete`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
@@ -223,7 +238,7 @@ app/
   「只允许已注册通道 + 只信任主窗口主 frame + Zod 校验 + 任何 throw 变成 `{ ok:false, error }`」。
 - **`src/main/ipc/handlers/index.ts`**：`registerAllHandlers()` 登记点；
   **阶段 0 空实现**，P1 在此登记 `app.today` / `item.*` / `board.*` 的真实 handler。
-- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar }`，只桥接上述通道，
+- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block }`，只桥接上述通道，
   不做业务逻辑；渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
 
 ### 校验库选择：Zod

@@ -205,6 +205,9 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
         endDay,
         events: listFixedEventsInRange(db, startDay, endDayExclusive),
         deadlines: listDeadlines(db, startDay, endDayExclusive),
+        // 值 = 空数组；为什么暂不完整：当前没有写入 plan_block 的路径，空数组即真实结果；
+        // 谁替换：P1k 实现弹性块读模型后改为真实查询并删除本占位（p0o 兼容补丁）。
+        blocks: [],
       }
     },
 

@@ -25,10 +25,12 @@ import type {
   ItemDto,
   MoveCardInput,
   PlaceCardInput,
+  PlanBlockDto,
   RecordResult,
   RestoreInput,
   RestoreResult,
   Result,
+  SaveBlockInput,
   SaveEventInput,
   SeriesDto,
   TaskChangeDto,
@@ -222,6 +224,18 @@ export function makeFixedEvent(overrides: Partial<FixedEventDto> = {}): FixedEve
   }
 }
 
+/** 弹性时间块替身：默认 09:00–10:00（本地同一天、正长度）。 */
+export function makePlanBlock(overrides: Partial<PlanBlockDto> = {}): PlanBlockDto {
+  return {
+    id: 'block-1',
+    itemId: 'item-1',
+    startLocal: `${TEST_DAY}T09:00`,
+    endLocal: `${TEST_DAY}T10:00`,
+    version: 1,
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -257,6 +271,8 @@ export interface MockApiCalls {
   calendarRange: number
   calendarSaveEvent: number
   calendarDeleteEvent: number
+  blockSave: number
+  blockDelete: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -275,6 +291,8 @@ export interface MockApiState {
   lastRangeInput: { startDay: Day; endDay: Day } | null
   lastSaveEventInput: SaveEventInput | null
   lastDeleteEventInput: { id: string; expectedVersion: number } | null
+  lastBlockSaveInput: SaveBlockInput | null
+  lastBlockDeleteInput: { id: string; expectedVersion: number } | null
 }
 
 /**
@@ -308,6 +326,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     calendarRange: 0,
     calendarSaveEvent: 0,
     calendarDeleteEvent: 0,
+    blockSave: 0,
+    blockDelete: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -324,6 +344,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastRangeInput: null,
     lastSaveEventInput: null,
     lastDeleteEventInput: null,
+    lastBlockSaveInput: null,
+    lastBlockDeleteInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -563,7 +585,13 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       range: async (input) => {
         calls.calendarRange += 1
         state.lastRangeInput = input
-        return ok({ startDay: input.startDay, endDay: input.endDay, events: [], deadlines: [] })
+        return ok({
+          startDay: input.startDay,
+          endDay: input.endDay,
+          events: [],
+          deadlines: [],
+          blocks: [],
+        })
       },
       saveEvent: async (input) => {
         calls.calendarSaveEvent += 1
@@ -584,6 +612,27 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       deleteEvent: async (input) => {
         calls.calendarDeleteEvent += 1
         state.lastDeleteEventInput = input
+        return ok(undefined)
+      },
+    },
+    block: {
+      save: async (input) => {
+        calls.blockSave += 1
+        state.lastBlockSaveInput = input
+        return ok({
+          block: makePlanBlock({
+            id: input.id ?? 'block-1',
+            itemId: input.itemId,
+            startLocal: input.startLocal,
+            endLocal: input.endLocal,
+            version: (input.expectedVersion ?? 0) + 1,
+          }),
+          overlaps: [],
+        })
+      },
+      delete: async (input) => {
+        calls.blockDelete += 1
+        state.lastBlockDeleteInput = input
         return ok(undefined)
       },
     },
@@ -963,6 +1012,7 @@ export class FakeCalendarSource implements CalendarDataSource {
     endDay: TEST_DAY,
     events: [],
     deadlines: [],
+    blocks: [],
   }
   readonly calls = { range: 0, saveEvent: 0, deleteEvent: 0 }
   rangeImpl: ((input: { startDay: Day; endDay: Day }) => Promise<CalendarRangeDto>) | null = null

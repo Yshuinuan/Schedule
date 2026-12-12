@@ -160,6 +160,7 @@ describe('calendar：周视图定位与全天行', () => {
       endDay: '2026-12-13',
       events: [event],
       deadlines: [deadline],
+      blocks: [],
     })
     expect(indexed.eventsByDay.get('2026-12-10')).toHaveLength(1)
     expect(indexed.deadlinesByDay.get('2026-12-11')).toHaveLength(1)

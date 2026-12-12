@@ -63,6 +63,7 @@ describe('calendar store：区间拉取（闭区间原样传出）', () => {
       endDay: '2026-12-13',
       events: [event],
       deadlines: [deadline],
+      blocks: [],
     }
     await store.load()
     expect(store.eventsOf(ANCHOR)).toHaveLength(1)

@@ -15,6 +15,7 @@ import type {
   RecordResult,
   RestoreResult,
   Result,
+  SaveBlockResult,
   SeriesDto,
   TransitionResult,
 } from '../shared/api'
@@ -73,6 +74,10 @@ const api: AppApi = {
       invokeWithInput<FixedEventDto, typeof input>(CHANNELS.calendar.saveEvent, input),
     deleteEvent: (input) =>
       invokeWithInput<void, typeof input>(CHANNELS.calendar.deleteEvent, input),
+  },
+  block: {
+    save: (input) => invokeWithInput<SaveBlockResult, typeof input>(CHANNELS.block.save, input),
+    delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.block.delete, input),
   },
 }
 

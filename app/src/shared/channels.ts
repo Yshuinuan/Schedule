@@ -42,6 +42,10 @@ export const CHANNELS = {
     saveEvent: 'calendar.saveEvent',
     deleteEvent: 'calendar.deleteEvent',
   },
+  block: {
+    save: 'block.save',
+    delete: 'block.delete',
+  },
 } as const
 
 type ChannelDomain = keyof typeof CHANNELS
@@ -49,7 +53,7 @@ type ChannelDomain = keyof typeof CHANNELS
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book / series / calendar。 */
+/** 通道归属域：app / item / board / book / series / calendar / block。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -78,6 +82,8 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.calendar.range,
   CHANNELS.calendar.saveEvent,
   CHANNELS.calendar.deleteEvent,
+  CHANNELS.block.save,
+  CHANNELS.block.delete,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)
