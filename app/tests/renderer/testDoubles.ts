@@ -12,11 +12,13 @@ import type {
   BoardSnapshotDto,
   BookDetailDto,
   BookSummaryDto,
+  CalendarRangeDto,
   ConfirmBookDoneInput,
   CreateBookInput,
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  DeadlineDto,
   DeleteInput,
   FixedEventDto,
   ItemDetailDto,
@@ -37,6 +39,7 @@ import type {
   WorkLogInput,
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
+import type { CalendarDataSource } from '../../src/renderer/data/CalendarDataSource'
 import type { BoardViewData } from '../../src/renderer/data/types'
 import { formatRepeatRule } from '../../src/shared/repeat'
 
@@ -656,6 +659,7 @@ export class FakeBoardSource implements BoardDataSource {
   lastSkipRepeatInput: { seriesId: string; originDay: Day } | null = null
   lastRestoreInput: RestoreInput | null = null
   lastDeleteInput: DeleteInput | null = null
+  lastBoardDay: Day | null = null
 
   async today(): Promise<Day> {
     this.calls.today += 1
@@ -688,8 +692,9 @@ export class FakeBoardSource implements BoardDataSource {
     return this.tray
   }
 
-  async getBoard(): Promise<BoardViewData> {
+  async getBoard(day: Day = TEST_DAY): Promise<BoardViewData> {
     this.calls.getBoard += 1
+    this.lastBoardDay = day
     if (this.getBoardImpl) return this.getBoardImpl()
     return this.board
   }
@@ -922,6 +927,18 @@ export class FakeBoardSource implements BoardDataSource {
   }
 }
 
+/** 截止提醒替身（默认未完成）。 */
+export function makeDeadline(overrides: Partial<DeadlineDto> = {}): DeadlineDto {
+  return {
+    itemId: 'item-1',
+    dueDay: TEST_DAY,
+    title: '替身截止任务',
+    kind: 'task',
+    statusOnDay: 'pending',
+    ...overrides,
+  }
+}
+
 /** 便于测试构造某日状态不同的板面事项。 */
 export function makeBoardItemOnDay(
   item: ItemDto,
@@ -936,5 +953,51 @@ export function makeBoardItemOnDay(
     parentTitle: null,
     // 非重复实例没有规则标签；重复实例用例请显式传 repeatLabel。
     repeatLabel: null,
+  }
+}
+
+/** 可注入行为/结果的日历数据源替身。 */
+export class FakeCalendarSource implements CalendarDataSource {
+  rangeResult: CalendarRangeDto = {
+    startDay: TEST_DAY,
+    endDay: TEST_DAY,
+    events: [],
+    deadlines: [],
+  }
+  readonly calls = { range: 0, saveEvent: 0, deleteEvent: 0 }
+  rangeImpl: ((input: { startDay: Day; endDay: Day }) => Promise<CalendarRangeDto>) | null = null
+  saveEventImpl: ((input: SaveEventInput) => Promise<FixedEventDto>) | null = null
+  deleteEventImpl: ((input: { id: string; expectedVersion: number }) => Promise<void>) | null = null
+  lastRangeInput: { startDay: Day; endDay: Day } | null = null
+  lastSaveEventInput: SaveEventInput | null = null
+  lastDeleteEventInput: { id: string; expectedVersion: number } | null = null
+
+  async range(input: { startDay: Day; endDay: Day }): Promise<CalendarRangeDto> {
+    this.calls.range += 1
+    this.lastRangeInput = input
+    if (this.rangeImpl) return this.rangeImpl(input)
+    return { ...this.rangeResult, startDay: input.startDay, endDay: input.endDay }
+  }
+
+  async saveEvent(input: SaveEventInput): Promise<FixedEventDto> {
+    this.calls.saveEvent += 1
+    this.lastSaveEventInput = input
+    if (this.saveEventImpl) return this.saveEventImpl(input)
+    return makeFixedEvent({
+      id: input.id ?? 'event-new',
+      eventDay: input.eventDay,
+      title: input.title,
+      description: input.description ?? '',
+      allDay: input.allDay,
+      startLocal: input.startLocal ?? null,
+      endLocal: input.endLocal ?? null,
+      version: (input.expectedVersion ?? 0) + 1,
+    })
+  }
+
+  async deleteEvent(input: { id: string; expectedVersion: number }): Promise<void> {
+    this.calls.deleteEvent += 1
+    this.lastDeleteEventInput = input
+    if (this.deleteEventImpl) return this.deleteEventImpl(input)
   }
 }

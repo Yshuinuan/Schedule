@@ -11,17 +11,19 @@ import type {
   CreateTaskInput,
   Day,
   ItemDto,
+  SaveEventInput,
 } from '../../shared/api'
 import { isValidDay } from '../../shared/date'
 
-export type NoteType = 'plain' | 'task' | 'book' | 'repeat'
+export type NoteType = 'plain' | 'task' | 'book' | 'repeat' | 'event'
 
-/** 新建面板提交给页面的载荷：四条创建路径不混用。 */
+/** 新建面板提交给页面的载荷：普通便签/任务/本/重复任务/日程五条路径不混用。 */
 export type CreateNotePayload =
   | { kind: 'plain'; bodyMd: string }
   | { kind: 'task'; input: CreateTaskInput }
   | { kind: 'book'; input: CreateBookInput }
   | { kind: 'repeat'; input: CreateRepeatInput }
+  | { kind: 'event'; input: SaveEventInput }
 
 export const TASK_TITLE_MAX = 200
 export const ESTIMATE_MIN_MIN = 1

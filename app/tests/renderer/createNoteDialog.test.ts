@@ -402,3 +402,87 @@ describe('CreateNoteDialog：重复任务类型', () => {
     wrapper.unmount()
   })
 })
+
+describe('CreateNoteDialog：日程类型（含日历页限定类型）', () => {
+  it('默认五类都出现（含「日程」）；切到日程时标题变为「新建日程」（Q22）', async () => {
+    const wrapper = mountDialog()
+    expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建便签')
+    const types = wrapper.findAll('[data-note-type]').map((button) => button.attributes('data-note-type'))
+    expect(types).toEqual(['plain', 'task', 'book', 'repeat', 'event'])
+    expect(wrapper.find('[data-note-type="event"]').text()).toBe('日程')
+    await wrapper.find('[data-note-type="event"]').trigger('click')
+    expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建日程')
+    wrapper.unmount()
+  })
+
+  it('日历页只给「日程」类型；新建态标题为「新建日程」，默认日期=板日，全天开关隐藏时分', async () => {
+    const wrapper = mount(CreateNoteDialog, {
+      props: { saving: false, boardDay: '2026-12-10', allowedTypes: ['event'] },
+    }) as unknown as DialogWrapper
+    expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建日程')
+    expect(wrapper.findAll('[data-note-type]')).toHaveLength(1)
+    expect(wrapper.find('[data-note-type="event"]').classes()).toContain('is-active')
+    expect((wrapper.find('[data-event-day]').element as HTMLInputElement).value).toBe('2026-12-10')
+    expect(wrapper.find('[data-event-start]').exists()).toBe(true)
+
+    await wrapper.find('[data-event-allday]').setValue(true)
+    expect(wrapper.find('[data-event-start]').exists()).toBe(false)
+    expect(wrapper.find('[data-event-end]').exists()).toBe(false)
+    await fillTitle(wrapper, '全天日程')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'event',
+      input: {
+        eventDay: '2026-12-10',
+        title: '全天日程',
+        allDay: true,
+        startLocal: null,
+        endLocal: null,
+      },
+    })
+    wrapper.unmount()
+  })
+
+  it('定时日程 payload 含 startLocal/endLocal；结束早于开始禁用并给原因', async () => {
+    const wrapper = mount(CreateNoteDialog, {
+      props: { saving: false, boardDay: '2026-12-10', allowedTypes: ['event'] },
+    }) as unknown as DialogWrapper
+    await fillTitle(wrapper, '组会')
+    await wrapper.find('[data-event-start]').setValue('14:00')
+    await wrapper.find('[data-event-end]').setValue('15:30')
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'event',
+      input: {
+        eventDay: '2026-12-10',
+        title: '组会',
+        allDay: false,
+        startLocal: '2026-12-10T14:00',
+        endLocal: '2026-12-10T15:30',
+      },
+    })
+    wrapper.unmount()
+
+    const invalid = mount(CreateNoteDialog, {
+      props: { saving: false, boardDay: '2026-12-10', allowedTypes: ['event'] },
+    }) as unknown as DialogWrapper
+    await fillTitle(invalid, '组会')
+    await invalid.find('[data-event-end]').setValue('08:00')
+    expect(invalid.find('[data-field-error="end"]').text()).toBe('结束时间必须晚于开始时间')
+    expect(invalid.find('.create-dialog__button--primary').attributes('disabled')).toBeDefined()
+    invalid.unmount()
+  })
+
+  it('外部错误（日程保存失败）就地显示', () => {
+    const wrapper = mount(CreateNoteDialog, {
+      props: {
+        saving: false,
+        boardDay: '2026-12-10',
+        allowedTypes: ['event'],
+        error: '日程已在别处更新，已刷新',
+      },
+    }) as unknown as DialogWrapper
+    expect(wrapper.find('[data-create-error]').text()).toBe('日程已在别处更新，已刷新')
+    wrapper.unmount()
+  })
+})

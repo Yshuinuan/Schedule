@@ -45,3 +45,23 @@ export function canStep(current: Day, today: Day, delta: -1 | 1): boolean {
   const base = normalizeCurrentDay(current, today)
   return delta < 0 ? base !== range.yesterday : base !== range.tomorrow
 }
+
+/** 是否在白板「昨天/今天/明天」窗口之外（日历跳转过来的日期可以自由前后翻）。 */
+export function isOutsideDayWindow(current: Day, today: Day): boolean {
+  return normalizeCurrentDay(current, today) !== current
+}
+
+/**
+ * 白板日期导航（日历跳转后扩展）：
+ * - 在昨天/今天/明天窗口内：保持原来的三窗口边界语义；
+ * - 窗口外（从日历双击跳到某日）：按 ±1 自由翻动，便于继续看相邻日期。
+ */
+export function stepBoardDay(current: Day, today: Day, delta: -1 | 1): Day {
+  if (isOutsideDayWindow(current, today)) return addDays(current, delta)
+  return stepDay(current, today, delta)
+}
+
+export function canBoardStep(current: Day, today: Day, delta: -1 | 1): boolean {
+  if (isOutsideDayWindow(current, today)) return true
+  return canStep(current, today, delta)
+}

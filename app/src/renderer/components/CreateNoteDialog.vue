@@ -10,8 +10,9 @@
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
-import type { Day, RepeatFrequency } from '../../shared/api'
+import type { Day, RepeatFrequency, SaveEventInput } from '../../shared/api'
 import { parseQuickList, validateBookForm } from '../lib/book'
+import { defaultEventForm, validateEventForm } from '../lib/calendar'
 import {
   WEEKDAY_OPTIONS,
   formatRepeatPreview,
@@ -28,20 +29,43 @@ import {
   type NoteType,
 } from '../lib/taskNote'
 
-interface Props {
-  saving: boolean
-  /** 当前板日：重复任务的起始日默认值。 */
-  boardDay: Day
+const NOTE_TYPE_LABELS: Record<NoteType, string> = {
+  plain: '普通便签',
+  task: '独立任务',
+  book: '便签本',
+  repeat: '重复任务',
+  event: '日程',
 }
 
-const props = defineProps<Props>()
+const DEFAULT_TYPES_INLINE: NoteType[] = ['plain', 'task', 'book', 'repeat', 'event']
+
+interface Props {
+  saving: boolean
+  /** 当前板日：重复任务起始日 / 新建日程的默认日期。 */
+  boardDay: Day
+  /** 允许的类型（日历页只允许「日程」；默认为全部五类）。 */
+  allowedTypes?: NoteType[]
+  /** 外部错误（例如日程保存失败）就地显示。 */
+  error?: string | null
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  allowedTypes: () => ['plain', 'task', 'book', 'repeat', 'event'],
+  error: null,
+})
 
 const emit = defineEmits<{
   cancel: []
   submit: [payload: CreateNotePayload]
 }>()
 
-const type = ref<NoteType>('plain')
+const typeOptions = computed<NoteType[]>(() =>
+  props.allowedTypes.length > 0 ? props.allowedTypes : DEFAULT_TYPES_INLINE,
+)
+/** 日程创建态明确写「新建日程」，避免与编辑态混淆（Q22）。 */
+const dialogTitle = computed(() => (type.value === 'event' ? '新建日程' : '新建便签'))
+
+const type = ref<NoteType>(typeOptions.value[0] ?? 'plain')
 const body = ref('')
 const title = ref('')
 const dueDay = ref('')
@@ -58,6 +82,12 @@ const intervalN = ref<string | number>('1')
 const weekdays = ref<number[]>([])
 const startDay = ref('')
 const untilDay = ref('')
+
+// 日程表单（名称复用 title；全天时隐藏时分）。
+const eventDay = ref<Day>(props.boardDay)
+const allDay = ref(false)
+const startTime = ref('09:00')
+const endTime = ref('10:00')
 
 const bodyEmpty = computed(() => body.value.trim() === '')
 const taskForm = computed(() =>
@@ -91,18 +121,29 @@ const repeatForm = computed(() =>
     untilDay: untilDay.value,
   }),
 )
+const eventForm = computed(() =>
+  validateEventForm({
+    title: title.value,
+    eventDay: eventDay.value,
+    allDay: allDay.value,
+    startTime: startTime.value,
+    endTime: endTime.value,
+  }),
+)
 const quickCount = computed(() => parseQuickList(quickList.value).length)
 const canCreate = computed(() => {
   if (props.saving) return false
   if (type.value === 'plain') return !bodyEmpty.value
   if (type.value === 'task') return taskForm.value.canCreate
   if (type.value === 'book') return bookForm.value.canCreate
+  if (type.value === 'event') return eventForm.value.canSave
   return repeatForm.value.canCreate
 })
 const titleError = computed(() => {
   if (type.value === 'task') return taskForm.value.titleError
   if (type.value === 'book') return bookForm.value.titleError
   if (type.value === 'repeat') return repeatForm.value.titleError
+  if (type.value === 'event') return eventForm.value.titleError
   return null
 })
 const estimateError = computed(() =>
@@ -143,12 +184,22 @@ function toggleWeekday(value: number): void {
   weekdays.value = [...current].sort((a, b) => a - b)
 }
 
+function initEventDefaults(): void {
+  if (eventDay.value === '') {
+    const defaults = defaultEventForm(props.boardDay)
+    eventDay.value = defaults.eventDay
+    startTime.value = defaults.startTime
+    endTime.value = defaults.endTime
+  }
+}
+
 onMounted(() => {
   bodyInput.value?.focus()
 })
 
 watch(type, async (next) => {
   if (next === 'repeat') initRepeatDefaults()
+  if (next === 'event') initEventDefaults()
   await nextTick()
   if (next === 'plain') bodyInput.value?.focus()
   else titleInput.value?.focus()
@@ -191,6 +242,12 @@ function submit(): void {
     emit('submit', { kind: 'repeat', input: result.input })
     return
   }
+  if (type.value === 'event') {
+    const result = eventForm.value
+    if (result.input === null) return
+    emit('submit', { kind: 'event', input: result.input as SaveEventInput })
+    return
+  }
   const bookResult = bookForm.value
   if (bookResult.input === null) return
   emit('submit', { kind: 'book', input: bookResult.input })
@@ -219,49 +276,23 @@ function onKeydown(event: KeyboardEvent): void {
       aria-labelledby="create-dialog-heading"
     >
       <header class="create-dialog__header">
-        <h2 id="create-dialog-heading" class="create-dialog__title">新建便签</h2>
+        <h2 id="create-dialog-heading" class="create-dialog__title" data-create-dialog-title>
+          {{ dialogTitle }}
+        </h2>
       </header>
 
-      <div class="create-dialog__types" role="group" aria-label="便签类型">
+      <div class="create-dialog__types" role="group" aria-label="新建类型">
         <button
+          v-for="option in typeOptions"
+          :key="option"
           class="create-dialog__type-option"
-          :class="{ 'is-active': type === 'plain' }"
-          data-note-type="plain"
+          :class="{ 'is-active': type === option }"
+          :data-note-type="option"
           type="button"
-          :aria-pressed="type === 'plain'"
-          @click="switchType('plain')"
+          :aria-pressed="type === option"
+          @click="switchType(option)"
         >
-          普通便签
-        </button>
-        <button
-          class="create-dialog__type-option"
-          :class="{ 'is-active': type === 'task' }"
-          data-note-type="task"
-          type="button"
-          :aria-pressed="type === 'task'"
-          @click="switchType('task')"
-        >
-          独立任务
-        </button>
-        <button
-          class="create-dialog__type-option"
-          :class="{ 'is-active': type === 'book' }"
-          data-note-type="book"
-          type="button"
-          :aria-pressed="type === 'book'"
-          @click="switchType('book')"
-        >
-          便签本
-        </button>
-        <button
-          class="create-dialog__type-option"
-          :class="{ 'is-active': type === 'repeat' }"
-          data-note-type="repeat"
-          type="button"
-          :aria-pressed="type === 'repeat'"
-          @click="switchType('repeat')"
-        >
-          重复任务
+          {{ NOTE_TYPE_LABELS[option] }}
         </button>
       </div>
 
@@ -277,6 +308,80 @@ function onKeydown(event: KeyboardEvent): void {
             placeholder="写点什么…（支持 # 标题、**粗体**、*斜体*、- 列表、~~删除线~~）"
           ></textarea>
         </div>
+      </template>
+
+      <template v-else-if="type === 'event'">
+        <div class="create-dialog__field">
+          <div class="create-dialog__label-row">
+            <label class="create-dialog__label" for="create-dialog-title">名称</label>
+            <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
+          </div>
+          <input
+            id="create-dialog-title"
+            ref="titleInput"
+            v-model="title"
+            class="create-dialog__input create-dialog__input--single"
+            type="text"
+            maxlength="200"
+            placeholder="例如：组会 / 健身"
+          />
+          <p v-if="eventForm.titleError" class="create-dialog__field-error" data-field-error="title">
+            {{ eventForm.titleError }}
+          </p>
+        </div>
+
+        <div class="create-dialog__grid">
+          <div class="create-dialog__field">
+            <label class="create-dialog__label" for="create-dialog-event-day">日期</label>
+            <input
+              id="create-dialog-event-day"
+              v-model="eventDay"
+              class="create-dialog__input create-dialog__input--single"
+              data-event-day
+              type="date"
+            />
+            <p v-if="eventForm.dayError" class="create-dialog__field-error" data-field-error="day">
+              {{ eventForm.dayError }}
+            </p>
+          </div>
+          <div class="create-dialog__field">
+            <span class="create-dialog__label">全天</span>
+            <label class="create-dialog__checkbox">
+              <input v-model="allDay" data-event-allday type="checkbox" />
+              <span>{{ allDay ? '全天日程' : '定时日程' }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div v-if="!allDay" class="create-dialog__grid">
+          <div class="create-dialog__field">
+            <label class="create-dialog__label" for="create-dialog-event-start">开始时间</label>
+            <input
+              id="create-dialog-event-start"
+              v-model="startTime"
+              class="create-dialog__input create-dialog__input--single"
+              data-event-start
+              type="time"
+            />
+            <p v-if="eventForm.startError" class="create-dialog__field-error" data-field-error="start">
+              {{ eventForm.startError }}
+            </p>
+          </div>
+          <div class="create-dialog__field">
+            <label class="create-dialog__label" for="create-dialog-event-end">结束时间</label>
+            <input
+              id="create-dialog-event-end"
+              v-model="endTime"
+              class="create-dialog__input create-dialog__input--single"
+              data-event-end
+              type="time"
+            />
+            <p v-if="eventForm.endError" class="create-dialog__field-error" data-field-error="end">
+              {{ eventForm.endError }}
+            </p>
+          </div>
+        </div>
+        <p v-else class="create-dialog__hint">全天日程只占当天全天行，没有起止时间。</p>
       </template>
 
       <template v-else>
@@ -586,11 +691,15 @@ function onKeydown(event: KeyboardEvent): void {
         <span class="create-dialog__preview-text">{{ repeatPreview }}</span>
       </p>
 
+      <p v-if="error !== null" class="create-dialog__field-error" data-create-error>
+        {{ error }}
+      </p>
+
       <p class="create-dialog__hint" :class="{ 'is-warning': !canCreate && !saving }">
         <template v-if="saving">正在创建…</template>
         <template v-else-if="type === 'plain' && bodyEmpty">正文不能为空，填写内容后才能创建。</template>
         <template v-else-if="titleError !== null">
-          填写{{ type === 'book' ? '本名' : '任务名' }}后才能创建。
+          填写{{ type === 'book' ? '本名' : type === 'event' ? '名称' : '任务名' }}后才能创建。
         </template>
         <template v-else>Ctrl + Enter 也可以创建。</template>
       </p>
@@ -656,7 +765,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 .create-dialog__types {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 3px;
   margin-bottom: var(--space-group);
   padding: 3px;
@@ -991,6 +1100,15 @@ function onKeydown(event: KeyboardEvent): void {
   color: var(--color-muted);
   font-size: var(--text-aux);
   line-height: 1.6;
+}
+
+.create-dialog__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--hit-area-min);
+  color: var(--color-ink);
+  font-size: var(--text-body);
 }
 
 .create-dialog__hint.is-warning {

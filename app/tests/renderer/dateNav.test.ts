@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { canStep, dayRange, normalizeCurrentDay, stepDay } from '../../src/renderer/lib/dateNav'
+import {
+  canBoardStep,
+  canStep,
+  dayRange,
+  normalizeCurrentDay,
+  stepBoardDay,
+  stepDay,
+} from '../../src/renderer/lib/dateNav'
 import { formatBoardDate, weekdayLabel } from '../../src/renderer/lib/dateFormat'
 
 const TODAY = '2026-12-10'
@@ -54,7 +61,6 @@ describe('白板顶部日期格式', () => {
   it('按任务书示例排版', () => {
     expect(formatBoardDate('2026-12-10')).toBe('12 月 10 日 · 周四')
   })
-
   it('星期按本地日历计算，不补零', () => {
     expect(weekdayLabel('2026-12-13')).toBe('周日')
     expect(formatBoardDate('2026-01-05')).toBe('1 月 5 日 · 周一')
@@ -64,5 +70,22 @@ describe('白板顶部日期格式', () => {
     expect(weekdayLabel('2026-02-30')).toBe('')
     expect(formatBoardDate('')).toBe('')
     expect(formatBoardDate('not-a-day')).toBe('')
+  })
+})
+
+describe('日历跳转后的白板日期导航（窗口外自由前后翻）', () => {
+  it('窗口外按 ±1 自由翻动，仍可跨月/跨年', () => {
+    expect(stepBoardDay('2026-01-01', TODAY, -1)).toBe('2025-12-31')
+    expect(stepBoardDay('2026-01-31', TODAY, 1)).toBe('2026-02-01')
+    expect(stepBoardDay('2027-01-01', TODAY, 1)).toBe('2027-01-02')
+  })
+
+  it('窗口外两个方向都可点；窗口内保持原边界语义', () => {
+    expect(canBoardStep('2026-01-01', TODAY, -1)).toBe(true)
+    expect(canBoardStep('2026-01-01', TODAY, 1)).toBe(true)
+    expect(canBoardStep(YESTERDAY, TODAY, -1)).toBe(false)
+    expect(canBoardStep(TOMORROW, TODAY, 1)).toBe(false)
+    expect(stepBoardDay(YESTERDAY, TODAY, -1)).toBe(YESTERDAY)
+    expect(stepBoardDay(TOMORROW, TODAY, 1)).toBe(TOMORROW)
   })
 })

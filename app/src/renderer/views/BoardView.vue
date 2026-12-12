@@ -21,8 +21,12 @@ import { formatBoardDate } from '../lib/dateFormat'
 import type { CreateNotePayload } from '../lib/taskNote'
 import type { TaskActionTarget } from '../lib/taskStatus'
 import { useBoardStore } from '../stores/board'
+import { useCalendarStore } from '../stores/calendar'
+import { usePageStore } from '../stores/page'
 
 const store = useBoardStore()
+const calendar = useCalendarStore()
+const page = usePageStore()
 const {
   cards,
   showTray,
@@ -44,6 +48,8 @@ onMounted(() => {
 })
 
 const dateLabel = computed(() => (currentDay.value === '' ? '' : formatBoardDate(currentDay.value)))
+const dialogSaving = computed(() => saving.value || calendar.saving)
+const dialogError = computed(() => lastError.value ?? calendar.error)
 const feedbackText = computed(() => lastError.value ?? (saving.value ? '正在保存…' : ''))
 const feedbackTone = computed(() => (lastError.value ? 'error' : 'info'))
 const ghostItem = computed<ItemDto | null>(() => dragState.value?.item ?? null)
@@ -98,8 +104,9 @@ async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
   if (payload.kind === 'plain') created = await store.createPlainNote(payload.bodyMd)
   else if (payload.kind === 'task') created = await store.createTask(payload.input)
   else if (payload.kind === 'repeat') created = await store.createRepeat(payload.input)
+  else if (payload.kind === 'event') created = await calendar.saveEvent(payload.input)
   else created = await store.createBook(payload.input)
-  // 失败时保留面板与已填内容，原因由 store 的 lastError 就地显示。
+  // 失败时保留面板与已填内容，原因由对应 store 的错误就地显示。
   if (created) store.closeCreate()
 }
 
@@ -173,7 +180,21 @@ function onNext(): void {
           @prev="onPrev"
           @next="onNext"
         />
-        <span class="board__header-tail" aria-hidden="true"></span>
+        <!-- Q21：页面切换器尚未设计，这里只是临时入口（阶段 4 加资源库时整块替换），
+             不接入悬浮工具排序逻辑；保留稳定的 data-open-calendar 供将来替换/测试。 -->
+        <button
+          class="board__page-link"
+          data-open-calendar
+          type="button"
+          aria-label="打开日历"
+          @click="page.goCalendar()"
+        >
+          <svg class="board__page-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="3.4" y="5" width="13.2" height="11.2" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" />
+            <path d="M3.8 8.6h12.4M7 3.6v2.6M13 3.6v2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          <span class="board__page-label">日历</span>
+        </button>
         <div class="board__divider" aria-hidden="true">
           <svg viewBox="0 0 1000 10" preserveAspectRatio="none">
             <path
@@ -280,8 +301,9 @@ function onNext(): void {
 
       <CreateNoteDialog
         v-if="createOpen"
-        :saving="saving"
+        :saving="dialogSaving"
         :board-day="store.currentDay"
+        :error="dialogError"
         @cancel="store.closeCreate()"
         @submit="onSubmitCreate"
       />
@@ -333,6 +355,37 @@ function onNext(): void {
 
 .board__header-tail {
   min-width: 1px;
+  text-align: right;
+}
+
+/* 日历入口：白板右上角（产品/视觉未指定入口，P2j 自定的最小页面切换落点）。 */
+.board__page-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  cursor: pointer;
+}
+
+.board__page-link:hover {
+  background: var(--color-hover-fill);
+  color: var(--color-ink);
+}
+
+.board__page-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.board__page-label {
+  line-height: 1;
 }
 
 .board__divider {

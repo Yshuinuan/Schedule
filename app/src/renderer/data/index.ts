@@ -7,6 +7,9 @@
  */
 import type { AppApi } from '../../shared/api'
 import type { BoardDataSource } from './BoardDataSource'
+import type { CalendarDataSource } from './CalendarDataSource'
+import { createIpcCalendarDataSource } from './calendarIpcDataSource'
+import { createMemoryCalendarDataSource } from './calendarMemoryDataSource'
 import { createIpcDataSource } from './ipcDataSource'
 import { createMemoryDataSource } from './memoryDataSource'
 
@@ -24,3 +27,13 @@ export function createBoardDataSource(api: AppApi | undefined = readInjectedApi(
 
 /** 页面与 store 实际使用的单例。 */
 export const boardDataSource: BoardDataSource = createBoardDataSource()
+
+/** 日历数据源工厂：有 `window.api` 走 IPC，否则内存实现（单测/浏览器预览）。 */
+export function createCalendarDataSource(
+  api: AppApi | undefined = readInjectedApi(),
+): CalendarDataSource {
+  return api ? createIpcCalendarDataSource(api) : createMemoryCalendarDataSource()
+}
+
+/** 日历页与 store 实际使用的单例。 */
+export const calendarDataSource: CalendarDataSource = createCalendarDataSource()

@@ -28,9 +28,10 @@ import type {
 } from '../../shared/api'
 import type { BoardDataSource } from '../data/BoardDataSource'
 import { isBoardDataError, type BoardDataError } from '../data/errors'
+import { isValidDay } from '../../shared/date'
 import { ARCHIVE_STALE_MESSAGE } from '../lib/archive'
 import { mergeTrayEntries } from '../lib/book'
-import { canStep, stepDay } from '../lib/dateNav'
+import { canBoardStep, stepBoardDay } from '../lib/dateNav'
 import type { Point, RelativePosition, RelativeSize, PixelSize } from '../lib/geometry'
 import { actionsForStatus, statusHint, type TaskAction, type TaskActionTarget } from '../lib/taskStatus'
 import { filterTrayItems } from '../lib/tray'
@@ -166,10 +167,10 @@ export const useBoardStore = defineStore('board', () => {
   const showTray = computed(() => trayOpen.value && dragState.value?.kind !== 'tray')
   const isDragging = computed(() => dragState.value !== null)
   const canGoPrevious = computed(
-    () => currentDay.value !== '' && today.value !== '' && canStep(currentDay.value, today.value, -1),
+    () => currentDay.value !== '' && today.value !== '' && canBoardStep(currentDay.value, today.value, -1),
   )
   const canGoNext = computed(
-    () => currentDay.value !== '' && today.value !== '' && canStep(currentDay.value, today.value, 1),
+    () => currentDay.value !== '' && today.value !== '' && canBoardStep(currentDay.value, today.value, 1),
   )
 
   /** 子任务所属本名：先查框内本列表，再查已打开的本详情；其它事项为 null。 */
@@ -322,7 +323,7 @@ export const useBoardStore = defineStore('board', () => {
     if (!dataSource || today.value === '' || currentDay.value === '') return
     if (detailOpen.value) closeDetail()
     if (bookOpen.value) closeBook()
-    const next = stepDay(currentDay.value, today.value, delta)
+    const next = stepBoardDay(currentDay.value, today.value, delta)
     if (next === currentDay.value) return
     const previous = currentDay.value
     currentDay.value = next
@@ -337,6 +338,34 @@ export const useBoardStore = defineStore('board', () => {
       currentDay.value = previous
       try {
         await loadDay(previous)
+      } catch (reloadError) {
+        lastError.value = mapDataError(reloadError)
+      }
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /** 从日历双击跳转到任意日期（可超出昨天/今天/明天窗口）；返回白板时日期保持不变。 */
+  async function openDay(day: Day): Promise<void> {
+    if (!dataSource || !isValidDay(day)) return
+    if (detailOpen.value) closeDetail()
+    if (bookOpen.value) closeBook()
+    if (day === currentDay.value) return
+    const previous = currentDay.value
+    currentDay.value = day
+    cards.value = []
+    trayItems.value = []
+    loading.value = true
+    lastError.value = null
+    try {
+      await loadDay(day)
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      const fallback = previous === '' ? today.value : previous
+      currentDay.value = fallback
+      try {
+        await loadDay(fallback)
       } catch (reloadError) {
         lastError.value = mapDataError(reloadError)
       }
@@ -1006,6 +1035,7 @@ export const useBoardStore = defineStore('board', () => {
     itemFor,
     init,
     switchDay,
+    openDay,
     createPlainNote,
     createTask,
     placeCard,

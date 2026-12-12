@@ -1,9 +1,19 @@
 <script setup lang="ts">
+import { storeToRefs } from 'pinia'
+
+import CalendarView from './views/CalendarView.vue'
 import BoardView from './views/BoardView.vue'
+import { usePageStore } from './stores/page'
+
+const page = usePageStore()
+const { currentPage } = storeToRefs(page)
 </script>
 
 <template>
-  <BoardView />
+  <div class="app-shell">
+    <BoardView v-show="currentPage === 'board'" />
+    <CalendarView v-show="currentPage === 'calendar'" :active="currentPage === 'calendar'" />
+  </div>
 </template>
 
 <style>
@@ -39,6 +49,11 @@ button {
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+.app-shell {
+  position: relative;
+  height: 100%;
 }
 
 @media (prefers-reduced-motion: reduce) {
