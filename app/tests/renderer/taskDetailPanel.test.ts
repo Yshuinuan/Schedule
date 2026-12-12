@@ -33,12 +33,13 @@ function mountPanel(options: {
   loading?: boolean
   seriesId?: string | null
   readonly?: boolean
+  saving?: boolean
 }): PanelWrapper {
   const item = options.item ?? baseItem({ statusOnDay: options.status ?? 'pending' })
   return mount(TaskDetailPanel, {
     props: {
       loading: options.loading ?? false,
-      saving: false,
+      saving: options.saving ?? false,
       error: options.error ?? null,
       item,
       detail: makeDetail(item, options.workLogs ?? []),
@@ -304,9 +305,55 @@ describe('TaskDetailPanel：归档只读', () => {
     wrapper.unmount()
   })
 
-  it('非只读不显示 banner', () => {
+  it('非只读不显示 banner，也没有恢复/删除入口（防误删落点只在归档页）', () => {
     const wrapper = mountPanel({})
     expect(wrapper.find('[data-detail-readonly]').exists()).toBe(false)
+    expect(wrapper.find('[data-restore-button]').exists()).toBe(false)
+    expect(wrapper.find('[data-delete-button]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('恢复：直接发出 restore，并说明会回「待处理」/保留投入与复盘', async () => {
+    const wrapper = mountPanel({
+      item: baseItem({ statusOnDay: 'done', status: 'done', archived: true }),
+      readonly: true,
+    })
+    expect(wrapper.find('[data-restore-hint]').text()).toContain('回到「待处理」')
+    expect(wrapper.find('[data-restore-hint]').text()).toContain('投入与复盘保留')
+    await wrapper.find('[data-restore-button]').trigger('click')
+    expect(wrapper.emitted('restore')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('删除：必须先二次确认；取消不调用 delete，确认后发出 delete', async () => {
+    const wrapper = mountPanel({
+      item: baseItem({ statusOnDay: 'done', status: 'done', archived: true }),
+      readonly: true,
+    })
+    expect(wrapper.find('[data-delete-confirm]').exists()).toBe(false)
+    await wrapper.find('[data-delete-button]').trigger('click')
+    expect(wrapper.find('[data-delete-confirm-text]').text()).toContain('永久删除')
+    expect(wrapper.find('[data-delete-confirm-text]').text()).toContain('投入与复盘')
+    expect(wrapper.find('[data-delete-confirm-text]').text()).toContain('无法恢复')
+
+    await wrapper.find('[data-delete-cancel]').trigger('click')
+    expect(wrapper.find('[data-delete-confirm]').exists()).toBe(false)
+    expect(wrapper.emitted('delete')).toBeUndefined()
+
+    await wrapper.find('[data-delete-button]').trigger('click')
+    await wrapper.find('[data-delete-confirm-yes]').trigger('click')
+    expect(wrapper.emitted('delete')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('操作期间（saving）恢复/删除按钮禁用', () => {
+    const wrapper = mountPanel({
+      item: baseItem({ statusOnDay: 'done', status: 'done', archived: true }),
+      readonly: true,
+      saving: true,
+    })
+    expect(wrapper.find('[data-restore-button]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-delete-button]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })

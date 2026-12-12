@@ -136,6 +136,22 @@ function onOpenArchivedBook(bookId: string): void {
   void store.openArchivedBook(bookId)
 }
 
+function onRestoreArchivedItem(): void {
+  void store.restoreArchivedItem()
+}
+
+function onDeleteArchivedItem(): void {
+  void store.deleteArchivedItem()
+}
+
+function onRestoreArchivedBook(): void {
+  void store.restoreArchivedBook()
+}
+
+function onDeleteArchivedBook(): void {
+  void store.deleteArchivedBook()
+}
+
 function onPrev(): void {
   void store.switchDay(-1)
 }
@@ -215,6 +231,8 @@ function onNext(): void {
           @open-book="onOpenBook"
           @open-archived-item="onOpenArchivedItem"
           @open-archived-book="onOpenArchivedBook"
+          @restore-book="onRestoreArchivedBook"
+          @delete-book="onDeleteArchivedBook"
           @close-book="store.closeBook()"
           @add-child="onAddBookChild"
           @confirm-book="onConfirmBook"
@@ -237,6 +255,8 @@ function onNext(): void {
           @transition="onTransitionTask"
           @record="onRecordWork"
           @skip="onSkipRepeat"
+          @restore="onRestoreArchivedItem"
+          @delete="onDeleteArchivedItem"
         />
       </div>
 

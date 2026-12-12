@@ -28,6 +28,7 @@ import type {
 } from '../../shared/api'
 import type { BoardDataSource } from '../data/BoardDataSource'
 import { isBoardDataError, type BoardDataError } from '../data/errors'
+import { ARCHIVE_STALE_MESSAGE } from '../lib/archive'
 import { mergeTrayEntries } from '../lib/book'
 import { canStep, stepDay } from '../lib/dateNav'
 import type { Point, RelativePosition, RelativeSize, PixelSize } from '../lib/geometry'
@@ -625,6 +626,141 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
+  /**
+   * 恢复归档事项（仅 readonly 详情）：成功后关闭详情、重拉归档列表与当前板/框。
+   * `change === null` 表示未改状态，本方法不本地猜状态，只以重拉结果为准。
+   */
+  async function restoreArchivedItem(): Promise<boolean> {
+    if (!dataSource || detail.value === null) return false
+    const item = detail.value.item
+    if (!item.archived) {
+      detailError.value = '只有已归档的内容可以恢复'
+      return false
+    }
+    detailSaving.value = true
+    detailError.value = null
+    try {
+      await dataSource.restore({ itemId: item.id, expectedVersion: item.version })
+      closeDetail()
+      await loadArchived()
+      await loadDay(currentDay.value)
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        const message = ARCHIVE_STALE_MESSAGE
+        detailError.value = message
+        await refreshDetail()
+        await loadArchived()
+        // refreshDetail 成功会清空错误位；恢复本次提示，面板保持打开。
+        if (detailOpen.value) detailError.value = message
+      } else {
+        detailError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      detailSaving.value = false
+    }
+  }
+
+  /** 永久删除归档事项：成功后关闭详情、重拉归档列表与板面（卡片/记录级联已由数据层处理）。 */
+  async function deleteArchivedItem(): Promise<boolean> {
+    if (!dataSource || detail.value === null) return false
+    const item = detail.value.item
+    if (!item.archived) {
+      detailError.value = '只有已归档的内容可以删除'
+      return false
+    }
+    detailSaving.value = true
+    detailError.value = null
+    try {
+      await dataSource.delete({ itemId: item.id, expectedVersion: item.version })
+      closeDetail()
+      await loadArchived()
+      await loadDay(currentDay.value)
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        const message = ARCHIVE_STALE_MESSAGE
+        detailError.value = message
+        await refreshDetail()
+        await loadArchived()
+        // refreshDetail 成功会清空错误位；恢复本次提示，面板保持打开。
+        if (detailOpen.value) detailError.value = message
+      } else {
+        detailError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      detailSaving.value = false
+    }
+  }
+
+  /** 恢复归档本：成功后关闭本内视图、重拉归档列表与框/板。 */
+  async function restoreArchivedBook(): Promise<boolean> {
+    if (!dataSource || bookDetail.value === null) return false
+    const book = bookDetail.value.book
+    if (!book.archived) {
+      bookError.value = '只有已归档的便签本可以恢复'
+      return false
+    }
+    bookSaving.value = true
+    bookError.value = null
+    try {
+      await dataSource.restore({ itemId: book.id, expectedVersion: book.version })
+      closeBook()
+      await loadArchived()
+      await loadDay(currentDay.value)
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        const message = ARCHIVE_STALE_MESSAGE
+        bookError.value = message
+        await refreshBookDetail()
+        await loadArchived()
+        // refreshBookDetail 成功会清空错误位；恢复本次提示，本内视图保持打开。
+        if (bookOpen.value) bookError.value = message
+      } else {
+        bookError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      bookSaving.value = false
+    }
+  }
+
+  /** 永久删除归档本（连带子任务）：成功后关闭本内视图、重拉归档列表与框/板。 */
+  async function deleteArchivedBook(): Promise<boolean> {
+    if (!dataSource || bookDetail.value === null) return false
+    const book = bookDetail.value.book
+    if (!book.archived) {
+      bookError.value = '只有已归档的便签本可以删除'
+      return false
+    }
+    bookSaving.value = true
+    bookError.value = null
+    try {
+      await dataSource.delete({ itemId: book.id, expectedVersion: book.version })
+      closeBook()
+      await loadArchived()
+      await loadDay(currentDay.value)
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        const message = ARCHIVE_STALE_MESSAGE
+        bookError.value = message
+        await refreshBookDetail()
+        await loadArchived()
+        // refreshBookDetail 成功会清空错误位；恢复本次提示，本内视图保持打开。
+        if (bookOpen.value) bookError.value = message
+      } else {
+        bookError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      bookSaving.value = false
+    }
+  }
+
   /** 新建便签本：成功后刷新框（本进框末位）。 */
   async function createBook(input: CreateBookInput): Promise<boolean> {
     if (!dataSource) return false
@@ -887,6 +1023,10 @@ export const useBoardStore = defineStore('board', () => {
     setTrayTab,
     openArchivedItem,
     openArchivedBook,
+    restoreArchivedItem,
+    deleteArchivedItem,
+    restoreArchivedBook,
+    deleteArchivedBook,
     openBook,
     closeBook,
     refreshBookDetail,

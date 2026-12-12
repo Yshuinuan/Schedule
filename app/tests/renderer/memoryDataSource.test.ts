@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { Day, RepeatRuleDto } from '../../src/shared/api'
+import type { Day, ItemDto, RepeatRuleDto } from '../../src/shared/api'
 import { createMemoryDataSource } from '../../src/renderer/data/memoryDataSource'
 
 const TODAY: Day = '2026-12-10'
@@ -906,5 +906,129 @@ describe('memoryDataSource：归档列表（只读）', () => {
     const archived = await source.listArchived()
     expect(archived.items.map((item) => item.title)).toEqual(['B', 'A'])
     expect(archived.items[0]?.version ?? 0).toBeGreaterThan(archived.items[1]?.version ?? 0)
+  })
+})
+
+describe('memoryDataSource：归档恢复与删除', () => {
+  async function archivedTask(source: ReturnType<typeof makeSource>): Promise<ItemDto> {
+    const task = await source.createTask({ title: '归档任务' })
+    await source.record({ itemId: task.id, workDay: TODAY, minutes: 45, outcome: '做了一半' })
+    await source.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    const detail = await source.detail(task.id)
+    return detail.item
+  }
+
+  it('恢复已完成任务：archived=false、状态回 pending、change 记从归档恢复；投入保留且回框', async () => {
+    const source = makeSource()
+    const archived = await archivedTask(source)
+    const restored = await source.restore({
+      itemId: archived.id,
+      expectedVersion: archived.version,
+    })
+
+    expect(restored.item).toMatchObject({
+      archived: false,
+      status: 'pending',
+      version: archived.version + 1,
+    })
+    expect(restored.change).toMatchObject({
+      fromState: 'done',
+      toState: 'pending',
+      effectiveDay: TODAY,
+      reason: '从归档恢复',
+      reversesId: null,
+    })
+
+    const detail = await source.detail(archived.id)
+    expect(detail.item.status).toBe('pending')
+    expect(detail.totals.actualMin).toBe(45)
+    expect(detail.workLogs).toHaveLength(1)
+    expect(await source.listArchived()).toEqual({ items: [], books: [] })
+    expect((await source.listTray(TODAY)).map((item) => item.id)).toContain(archived.id)
+  })
+
+  it('恢复未归档项/版本过期都拒绝且不改库', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '活动任务' })
+    await expect(
+      source.restore({ itemId: task.id, expectedVersion: task.version }),
+    ).rejects.toThrow('只有已归档')
+    const archived = await archivedTask(source)
+    await expect(
+      source.restore({ itemId: archived.id, expectedVersion: archived.version + 99 }),
+    ).rejects.toThrow('别处更新')
+    expect((await source.listArchived()).items).toHaveLength(1)
+  })
+
+  it('删除已归档任务：卡片（多日）/状态变更/投入全部级联消失', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '待删任务' })
+    await source.place({ day: TODAY, itemId: task.id, x: 0.2, y: 0.2, w: 0.2, h: 0.2 })
+    await source.place({ day: YESTERDAY, itemId: task.id, x: 0.3, y: 0.3, w: 0.2, h: 0.2 })
+    await source.record({ itemId: task.id, workDay: TODAY, minutes: 30 })
+    await source.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: TODAY,
+      expectedVersion: task.version,
+    })
+    const detail = await source.detail(task.id)
+
+    await source.delete({ itemId: task.id, expectedVersion: detail.item.version })
+    await expect(source.detail(task.id)).rejects.toThrow('不存在')
+    expect((await source.getBoard(TODAY)).cards).toHaveLength(0)
+    expect((await source.getBoard(YESTERDAY)).cards).toHaveLength(0)
+    expect(await source.listArchived()).toEqual({ items: [], books: [] })
+  })
+
+  it('恢复/删除归档本：恢复回框；删除连同子任务一起消失', async () => {
+    const source = makeSource()
+    const book = await source.createBook({ title: '归档本', children: ['子一', '子二'] })
+    const before = await source.bookDetail(book.id)
+    await source.confirmBookDone({
+      bookId: book.id,
+      expectedVersion: before.book.version,
+      confirmedRemaining: before.book.remainingCount,
+    })
+
+    const restored = await source.restore({
+      itemId: book.id,
+      expectedVersion: (await source.bookDetail(book.id)).book.version,
+    })
+    expect(restored.item.archived).toBe(false)
+    expect(restored.change).toBeNull()
+    expect((await source.listBookTray()).map((summary) => summary.id)).toContain(book.id)
+
+    // 再归档后删除本：本与两个子任务都不在。
+    const again = await source.bookDetail(book.id)
+    await source.confirmBookDone({
+      bookId: book.id,
+      expectedVersion: again.book.version,
+      confirmedRemaining: again.book.remainingCount,
+    })
+    await source.delete({ itemId: book.id, expectedVersion: again.book.version + 1 })
+    await expect(source.bookDetail(book.id)).rejects.toThrow('不存在')
+    expect(await source.listArchived()).toEqual({ items: [], books: [] })
+  })
+
+  it('删除未归档项/版本过期拒绝；重复删除报不存在', async () => {
+    const source = makeSource()
+    const task = await source.createTask({ title: '活动任务' })
+    await expect(
+      source.delete({ itemId: task.id, expectedVersion: task.version }),
+    ).rejects.toThrow('只有已归档')
+    const archived = await archivedTask(source)
+    await expect(
+      source.delete({ itemId: archived.id, expectedVersion: archived.version + 1 }),
+    ).rejects.toThrow('别处更新')
+    await source.delete({ itemId: archived.id, expectedVersion: archived.version })
+    await expect(
+      source.delete({ itemId: archived.id, expectedVersion: archived.version }),
+    ).rejects.toThrow('不存在')
   })
 })

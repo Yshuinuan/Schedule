@@ -21,12 +21,15 @@ import type {
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  DeleteInput,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
   PlaceCardInput,
   RecordResult,
   RemoveCardInput,
+  RestoreInput,
+  RestoreResult,
   SeriesDto,
   TransitionInput,
   TransitionResult,
@@ -73,4 +76,8 @@ export interface BoardDataSource {
   skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void>
   /** 归档列表（只读）：已归档事项与已归档便签本。 */
   listArchived(): Promise<ArchivedItemsDto>
+  /** 恢复归档项（仅 archived=true）：取消归档；done/cancelled 时状态回 pending，投入与复盘保留。 */
+  restore(input: RestoreInput): Promise<RestoreResult>
+  /** 永久删除归档项（仅 archived=true，不可撤销）：级联删除卡片/状态变更/投入；本连带子任务。 */
+  delete(input: DeleteInput): Promise<void>
 }

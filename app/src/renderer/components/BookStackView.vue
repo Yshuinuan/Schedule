@@ -9,6 +9,7 @@
 import { computed, ref, watch } from 'vue'
 
 import type { BookSummaryDto, ItemDto } from '../../shared/api'
+import { formatArchiveDeleteConfirm } from '../lib/archive'
 import { formatBookTotals } from '../lib/book'
 import { statusLabel } from '../lib/taskStatus'
 import { formatWorkDayLabel } from '../lib/workLog'
@@ -34,6 +35,8 @@ const emit = defineEmits<{
   openDetail: [child: ItemDto]
   addChild: [title: string]
   confirm: [confirmedRemaining: number]
+  restore: []
+  delete: []
 }>()
 
 /** 每层标题条露出高度（自定数值，视觉稿未给）。 */
@@ -44,6 +47,21 @@ const STRIP_INDENT = 6
 const frontId = ref<string>(props.children[0]?.id ?? '')
 const newChildTitle = ref('')
 const confirmOpen = ref(false)
+const bookDeleteConfirmOpen = ref(false)
+const bookDeleteConfirmText = computed(() => formatArchiveDeleteConfirm(props.book.childCount))
+
+watch(
+  () => props.book.id,
+  () => {
+    bookDeleteConfirmOpen.value = false
+  },
+)
+
+function confirmBookDelete(): void {
+  if (props.saving) return
+  bookDeleteConfirmOpen.value = false
+  emit('delete')
+}
 
 watch(
   () => props.children.map((child) => child.id).join(','),
@@ -130,6 +148,54 @@ function closeConfirm(): void {
     </header>
 
     <p v-if="readonly" class="book-view__readonly" data-book-readonly>已归档 · 只读</p>
+
+    <div v-if="readonly" class="book-view__archive" data-book-archive-actions>
+      <p class="book-view__archive-hint">恢复后本会回到便签框；删除会连同全部子任务永久移除。</p>
+      <div class="book-view__archive-buttons">
+        <button
+          class="book-view__archive-button"
+          data-book-restore
+          type="button"
+          :disabled="saving"
+          @click="emit('restore')"
+        >
+          恢复到活动集
+        </button>
+        <button
+          class="book-view__archive-button book-view__archive-button--danger"
+          data-book-delete
+          type="button"
+          :disabled="saving"
+          @click="bookDeleteConfirmOpen = true"
+        >
+          删除
+        </button>
+      </div>
+      <div v-if="bookDeleteConfirmOpen" class="book-view__confirm-box" data-book-delete-confirm>
+        <p class="book-view__confirm-text" data-book-delete-confirm-text>
+          {{ bookDeleteConfirmText }}
+        </p>
+        <div class="book-view__confirm-actions">
+          <button
+            class="book-view__confirm-cancel"
+            data-book-delete-cancel
+            type="button"
+            @click="bookDeleteConfirmOpen = false"
+          >
+            取消
+          </button>
+          <button
+            class="book-view__confirm-yes"
+            data-book-delete-confirm-yes
+            type="button"
+            :disabled="saving"
+            @click="confirmBookDelete"
+          >
+            删除
+          </button>
+        </div>
+      </div>
+    </div>
 
     <p class="book-view__totals" data-book-view-totals>
       <span>{{ totals.estimate }}</span>
@@ -319,6 +385,49 @@ function closeConfirm(): void {
   color: var(--color-muted);
   font-size: var(--text-aux);
   line-height: 1.5;
+}
+
+/* 归档本操作区：恢复 / 永久删除（含子任务数量确认）。 */
+.book-view__archive {
+  margin-bottom: 8px;
+}
+
+.book-view__archive-hint {
+  margin: 0 0 6px;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.book-view__archive-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.book-view__archive-button {
+  flex: 1;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+
+.book-view__archive-button:hover:not(:disabled) {
+  background: var(--color-hover-fill);
+}
+
+.book-view__archive-button--danger {
+  border-color: rgba(150, 63, 56, 0.5);
+  color: var(--color-error);
+}
+
+.book-view__archive-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
 }
 
 .book-view__totals {

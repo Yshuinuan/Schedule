@@ -23,12 +23,15 @@ import type {
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  DeleteInput,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
   PlaceCardInput,
   RecordResult,
   RemoveCardInput,
+  RestoreInput,
+  RestoreResult,
   Result,
   SeriesDto,
   TransitionInput,
@@ -159,6 +162,14 @@ export function createIpcDataSource(
 
     async listArchived(): Promise<ArchivedItemsDto> {
       return unwrapResult(await api.item.listArchived())
+    },
+
+    async restore(input: RestoreInput): Promise<RestoreResult> {
+      return unwrapResult(await api.item.restore(input))
+    },
+
+    async delete(input: DeleteInput): Promise<void> {
+      return unwrapResult(await api.item.delete(input))
     },
   }
 }

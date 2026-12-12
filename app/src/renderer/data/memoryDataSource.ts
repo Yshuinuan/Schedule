@@ -21,6 +21,7 @@ import type {
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  DeleteInput,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
@@ -28,6 +29,8 @@ import type {
   RecordResult,
   RemoveCardInput,
   RepeatRuleDto,
+  RestoreInput,
+  RestoreResult,
   SeriesDto,
   TaskChangeDto,
   TaskStatus,
@@ -495,6 +498,21 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     return { startDay, untilDay, frequency: rule.frequency, intervalN: rule.intervalN, weekdays }
   }
 
+  /** 永久删除一个事项的关联数据与行（不处理书的子任务）。 */
+  function cascadeDeleteItemRow(item: ItemDto): void {
+    db.cards = db.cards.filter((card) => card.itemId !== item.id)
+    db.changes = db.changes.filter((change) => change.itemId !== item.id)
+    db.workLogs = db.workLogs.filter((workLog) => workLog.itemId !== item.id)
+    db.items = db.items.filter((candidate) => candidate.id !== item.id)
+  }
+
+  function requireArchivedItem(itemId: string, action: string): ItemDto {
+    const item = db.items.find((candidate) => candidate.id === itemId)
+    if (!item) throw new Error('内容不存在，可能已被删除')
+    if (!item.archived) throw new Error(`只有已归档的内容可以${action}`)
+    return item
+  }
+
   return {
     async today(): Promise<Day> {
       return readToday()
@@ -925,6 +943,51 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         items: archivedItems,
         books: archivedBooks.map((book) => bookSummary(book)),
       })
+    },
+
+    async restore(input: RestoreInput): Promise<RestoreResult> {
+      const item = requireArchivedItem(input.itemId, '恢复')
+      if (item.version !== input.expectedVersion) {
+        throw new Error('内容已在别处更新，请刷新后重试')
+      }
+      item.archived = false
+      item.version += 1
+      let change: TaskChangeDto | null = null
+      if (item.status === 'done' || item.status === 'cancelled') {
+        const fromState = item.status
+        db.changeSeq += 1
+        change = {
+          id: `change-${db.changeSeq}`,
+          itemId: item.id,
+          effectiveDay: readToday(),
+          recordedAt: readNow().toISOString(),
+          seq: db.changeSeq,
+          fromState,
+          toState: 'pending',
+          reason: '从归档恢复',
+          reversesId: null,
+        }
+        db.changes.push(change)
+        item.status = 'pending'
+      }
+      persist()
+      return clone({ item, change })
+    },
+
+    async delete(input: DeleteInput): Promise<void> {
+      const item = requireArchivedItem(input.itemId, '删除')
+      if (item.version !== input.expectedVersion) {
+        throw new Error('内容已在别处更新，请刷新后重试')
+      }
+      // 本：连带删除全部子任务及其卡片/状态变更/投入。
+      if (item.kind === 'book') {
+        const children = db.items.filter(
+          (candidate) => candidate.kind === 'child' && candidate.parentId === item.id,
+        )
+        for (const child of children) cascadeDeleteItemRow(child)
+      }
+      cascadeDeleteItemRow(item)
+      persist()
     },
   }
 }

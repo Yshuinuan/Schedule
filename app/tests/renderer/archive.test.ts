@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import {
   ARCHIVED_EMPTY_MESSAGE,
+  ARCHIVE_STALE_MESSAGE,
   READONLY_BANNER,
   archivedItemMeta,
   archivedItemTitle,
   archivedTotal,
+  formatArchiveDeleteConfirm,
   formatReturnedFromDay,
   isArchivedEmpty,
 } from '../../src/renderer/lib/archive'
@@ -52,8 +54,25 @@ describe('归档空态与计数', () => {
     expect(archivedTotal(archived)).toBe(2)
   })
 
-  it('固定文案：空态与只读 banner', () => {
+  it('固定文案：空态、只读 banner 与 STALE 提示', () => {
     expect(ARCHIVED_EMPTY_MESSAGE).toBe('还没有归档的内容')
     expect(READONLY_BANNER).toBe('已归档 · 只读')
+    expect(ARCHIVE_STALE_MESSAGE).toBe('内容已变化，已刷新')
+  })
+})
+
+describe('删除归档项二次确认文案', () => {
+  it('事项：写清永久、含投入与复盘、无法恢复', () => {
+    const text = formatArchiveDeleteConfirm()
+    expect(text).toContain('永久删除')
+    expect(text).toContain('投入与复盘')
+    expect(text).toContain('无法恢复')
+  })
+
+  it('便签本：额外带上子任务数量', () => {
+    expect(formatArchiveDeleteConfirm(3)).toBe(
+      '本内的 3 个子任务会一起删除。永久删除，包含它的投入与复盘，无法恢复。确定删除吗？',
+    )
+    expect(formatArchiveDeleteConfirm(0)).toContain('本内的 0 个子任务会一起删除')
   })
 })

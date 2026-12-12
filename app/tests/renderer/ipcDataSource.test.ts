@@ -96,7 +96,7 @@ describe('Result<T> 解包', () => {
     expect(() => unwrapResult(fail<number>('BUSY', '数据库忙', true))).toThrow(BoardDataError)
   })
 
-  it('19 个方法成功时都返回解包后的数据', async () => {
+  it('21 个方法成功时都返回解包后的数据', async () => {
     const { api, calls, state } = makeMockApi()
     const source = createIpcDataSource(api)
 
@@ -222,6 +222,15 @@ describe('Result<T> 解包', () => {
     const archived = await source.listArchived()
     expect(archived).toEqual({ items: [], books: [] })
 
+    // 恢复/删除归档项：入参透传、返回值解包。
+    const restored = await source.restore({ itemId: 'archived-1', expectedVersion: 3 })
+    expect(state.lastRestoreInput).toEqual({ itemId: 'archived-1', expectedVersion: 3 })
+    expect(restored.item.archived).toBe(false)
+    expect(restored.change).toBeNull()
+
+    await source.delete({ itemId: 'archived-1', expectedVersion: 4 })
+    expect(state.lastDeleteInput).toEqual({ itemId: 'archived-1', expectedVersion: 4 })
+
     expect(calls).toMatchObject({
       today: 1,
       createPlainNote: 1,
@@ -242,6 +251,8 @@ describe('Result<T> 解包', () => {
       seriesCreate: 1,
       seriesSkip: 1,
       listArchived: 1,
+      restore: 1,
+      delete: 1,
     })
   })
 
@@ -264,7 +275,7 @@ describe('Result<T> 解包', () => {
     expect(caught.conflict).toEqual(latest)
   })
 
-  it('19 个方法都不吞错（每个都 reject BoardDataError）', async () => {
+  it('21 个方法都不吞错（每个都 reject BoardDataError）', async () => {
     const { api } = makeMockApi()
     api.app.today = async () => fail('IO_FAILED', '读失败')
     api.item.createPlainNote = async () => fail('IO_FAILED', '写失败')
@@ -285,6 +296,8 @@ describe('Result<T> 解包', () => {
     api.series.create = async () => fail('IO_FAILED', '写失败')
     api.series.skip = async () => fail('IO_FAILED', '写失败')
     api.item.listArchived = async () => fail('IO_FAILED', '读失败')
+    api.item.restore = async () => fail('IO_FAILED', '写失败')
+    api.item.delete = async () => fail('IO_FAILED', '写失败')
     const source = createIpcDataSource(api)
 
     const failures = [
@@ -316,6 +329,8 @@ describe('Result<T> 解包', () => {
       }),
       source.skipRepeat({ seriesId: 'series-1', originDay: TEST_DAY }),
       source.listArchived(),
+      source.restore({ itemId: 'archived-1', expectedVersion: 1 }),
+      source.delete({ itemId: 'archived-1', expectedVersion: 1 }),
     ]
     for (const failure of failures) {
       await expect(failure).rejects.toBeInstanceOf(BoardDataError)

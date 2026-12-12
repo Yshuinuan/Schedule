@@ -14,6 +14,14 @@ import { formatWorkDayLabel } from './workLog'
 export const ARCHIVED_EMPTY_MESSAGE = '还没有归档的内容'
 export const ARCHIVED_LOADING_MESSAGE = '正在读取归档…'
 export const READONLY_BANNER = '已归档 · 只读'
+/** 归档恢复/删除遇到 STALE_VERSION 的固定提示（随后重拉，不关闭面板）。 */
+export const ARCHIVE_STALE_MESSAGE = '内容已变化，已刷新'
+/** 删除归档项的二次确认文案（不可撤销，写清级联范围）。 */
+export function formatArchiveDeleteConfirm(childCount?: number): string {
+  const base = '永久删除，包含它的投入与复盘，无法恢复。确定删除吗？'
+  if (childCount === undefined) return base
+  return `本内的 ${childCount} 个子任务会一起删除。${base}`
+}
 
 /** 「来自 12 月 11 日」；null（未整理过/非独立任务）返回 null，不渲染。 */
 export function formatReturnedFromDay(day: Day | null | undefined): string | null {

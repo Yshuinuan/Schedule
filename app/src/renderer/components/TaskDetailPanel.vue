@@ -9,7 +9,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
 import type { BoardItemDto, Day, ItemDetailDto, WorkLogInput } from '../../shared/api'
-import { READONLY_BANNER } from '../lib/archive'
+import { READONLY_BANNER, formatArchiveDeleteConfirm } from '../lib/archive'
 import { statusLabel } from '../lib/taskStatus'
 import type { TaskAction, TaskActionTarget } from '../lib/taskStatus'
 import { formatDueDay, formatEstimateMin, formatPriority } from '../lib/taskNote'
@@ -42,9 +42,13 @@ const emit = defineEmits<{
   transition: [target: TaskActionTarget]
   record: [input: WorkLogInput]
   skip: []
+  restore: []
+  delete: []
 }>()
 
 const skipConfirmOpen = ref(false)
+const deleteConfirmOpen = ref(false)
+const deleteConfirmText = formatArchiveDeleteConfirm()
 
 const form = reactive({
   workDay: props.defaultDay,
@@ -67,6 +71,7 @@ watch(
   () => {
     resetForm()
     skipConfirmOpen.value = false
+    deleteConfirmOpen.value = false
   },
 )
 
@@ -108,6 +113,12 @@ function confirmSkip(): void {
   emit('skip')
 }
 
+function confirmDelete(): void {
+  if (props.saving) return
+  deleteConfirmOpen.value = false
+  emit('delete')
+}
+
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
 })
@@ -137,9 +148,56 @@ onUnmounted(() => {
     </header>
 
     <div class="task-detail__body">
-      <p v-if="readonly" class="task-detail__readonly" data-detail-readonly>
-        {{ READONLY_BANNER }}
-      </p>
+      <div v-if="readonly" class="task-detail__archive" data-detail-archive-actions>
+        <p class="task-detail__readonly" data-detail-readonly>{{ READONLY_BANNER }}</p>
+        <p class="task-detail__archive-hint" data-restore-hint>
+          恢复后：已完成的任务会回到「待处理」并出现在便签框，投入与复盘保留。
+        </p>
+        <div class="task-detail__archive-buttons">
+          <button
+            class="task-detail__button"
+            data-restore-button
+            type="button"
+            :disabled="saving"
+            @click="emit('restore')"
+          >
+            恢复到活动集
+          </button>
+          <button
+            class="task-detail__button task-detail__button--danger"
+            data-delete-button
+            type="button"
+            :disabled="saving"
+            @click="deleteConfirmOpen = true"
+          >
+            删除
+          </button>
+        </div>
+        <div v-if="deleteConfirmOpen" class="task-detail__confirm" data-delete-confirm>
+          <p class="task-detail__confirm-text" data-delete-confirm-text>
+            {{ deleteConfirmText }}
+          </p>
+          <div class="task-detail__confirm-actions">
+            <button
+              class="task-detail__button"
+              data-delete-cancel
+              type="button"
+              @click="deleteConfirmOpen = false"
+            >
+              取消
+            </button>
+            <button
+              class="task-detail__button task-detail__button--danger"
+              data-delete-confirm-yes
+              type="button"
+              :disabled="saving"
+              @click="confirmDelete"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      </div>
       <p v-if="loading" class="task-detail__state" data-detail-loading>正在读取详情…</p>
       <p v-if="error !== null" class="task-detail__error" data-detail-error>{{ error }}</p>
       <p v-if="item === null && !loading && error === null" class="task-detail__state">
@@ -382,7 +440,7 @@ onUnmounted(() => {
 }
 
 .task-detail__readonly {
-  margin: 8px var(--space-panel) 0;
+  margin: 0;
   padding: 4px 8px;
   border: 1px dashed var(--color-line);
   border-radius: 6px;
@@ -390,6 +448,27 @@ onUnmounted(() => {
   color: var(--color-muted);
   font-size: var(--text-aux);
   line-height: 1.5;
+}
+
+/* 归档项轻量操作区：恢复 / 永久删除（只读面板里唯一可操作区域）。 */
+.task-detail__archive {
+  margin: 8px var(--space-panel) 0;
+}
+
+.task-detail__archive-hint {
+  margin: 6px 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.task-detail__archive-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.task-detail__archive-buttons .task-detail__button {
+  flex: 1;
 }
 
 .task-detail__title {

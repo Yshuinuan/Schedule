@@ -56,6 +56,8 @@ const emit = defineEmits<{
   closeBook: []
   addChild: [title: string]
   confirmBook: [confirmedRemaining: number]
+  restoreBook: []
+  deleteBook: []
 }>()
 
 const bookHint = ref<string | null>(null)
@@ -258,6 +260,8 @@ onUnmounted(() => {
         @open-detail="(child) => emit('openDetail', child)"
         @add-child="onAddChild"
         @confirm="onConfirm"
+        @restore="emit('restoreBook')"
+        @delete="emit('deleteBook')"
       />
       <p v-else class="note-tray__empty">
         <template v-if="bookLoading">正在读取本内子任务…</template>

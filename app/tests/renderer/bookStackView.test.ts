@@ -227,4 +227,36 @@ describe('BookStackView：归档本只读', () => {
     expect(wrapper.find('[data-book-front] [data-note-title]').text()).toBe('第二章')
     wrapper.unmount()
   })
+
+  it('只读：恢复直接发出 restore', async () => {
+    const wrapper = mountStack({ readonly: true })
+    await wrapper.find('[data-book-restore]').trigger('click')
+    expect(wrapper.emitted('restore')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('只读删除：确认文案含子任务数量；取消不发 delete，确认才发', async () => {
+    const wrapper = mountStack({ readonly: true, book: { childCount: 3 } })
+    await wrapper.find('[data-book-delete]').trigger('click')
+    const confirmText = wrapper.find('[data-book-delete-confirm-text]').text()
+    expect(confirmText).toContain('本内的 3 个子任务会一起删除')
+    expect(confirmText).toContain('永久删除')
+    expect(confirmText).toContain('无法恢复')
+
+    await wrapper.find('[data-book-delete-cancel]').trigger('click')
+    expect(wrapper.find('[data-book-delete-confirm]').exists()).toBe(false)
+    expect(wrapper.emitted('delete')).toBeUndefined()
+
+    await wrapper.find('[data-book-delete]').trigger('click')
+    await wrapper.find('[data-book-delete-confirm-yes]').trigger('click')
+    expect(wrapper.emitted('delete')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('只读：saving 时恢复/删除按钮禁用', () => {
+    const wrapper = mountStack({ readonly: true, saving: true })
+    expect(wrapper.find('[data-book-restore]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-book-delete]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
 })

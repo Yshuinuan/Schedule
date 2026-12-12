@@ -24,6 +24,7 @@ import type {
   PlaceCardInput,
   RecordResult,
   RestoreInput,
+  RestoreResult,
   Result,
   SeriesDto,
   TaskChangeDto,
@@ -561,6 +562,8 @@ export class FakeBoardSource implements BoardDataSource {
     bookConfirmDone: 0,
     seriesCreate: 0,
     seriesSkip: 0,
+    restore: 0,
+    delete: 0,
   }
   todayImpl: (() => Promise<Day>) | null = null
   createImpl: (() => Promise<ItemDto>) | null = null
@@ -575,6 +578,8 @@ export class FakeBoardSource implements BoardDataSource {
   recordImpl: ((input: WorkLogInput) => Promise<RecordResult>) | null = null
   detailImpl: ((itemId: string) => Promise<ItemDetailDto>) | null = null
   listArchivedImpl: (() => Promise<ArchivedItemsDto>) | null = null
+  restoreImpl: ((input: RestoreInput) => Promise<RestoreResult>) | null = null
+  deleteImpl: ((input: DeleteInput) => Promise<void>) | null = null
   bookDetailImpl: ((bookId: string) => Promise<BookDetailDto>) | null = null
   confirmBookDoneImpl: ((input: ConfirmBookDoneInput) => Promise<BookSummaryDto>) | null = null
   createRepeatImpl: ((input: CreateRepeatInput) => Promise<SeriesDto>) | null = null
@@ -589,6 +594,8 @@ export class FakeBoardSource implements BoardDataSource {
   lastConfirmBookDoneInput: ConfirmBookDoneInput | null = null
   lastCreateRepeatInput: CreateRepeatInput | null = null
   lastSkipRepeatInput: { seriesId: string; originDay: Day } | null = null
+  lastRestoreInput: RestoreInput | null = null
+  lastDeleteInput: DeleteInput | null = null
 
   async today(): Promise<Day> {
     this.calls.today += 1
@@ -726,6 +733,37 @@ export class FakeBoardSource implements BoardDataSource {
     this.calls.listArchived += 1
     if (this.listArchivedImpl) return this.listArchivedImpl()
     return this.archivedResult
+  }
+
+  /** 默认：从 archivedResult 移除并返回 archived=false（change=null）。 */
+  async restore(input: RestoreInput): Promise<RestoreResult> {
+    this.calls.restore += 1
+    this.lastRestoreInput = input
+    if (this.restoreImpl) return this.restoreImpl(input)
+    const archivedItem = this.archivedResult.items.find((item) => item.id === input.itemId)
+    this.archivedResult = {
+      items: this.archivedResult.items.filter((item) => item.id !== input.itemId),
+      books: this.archivedResult.books,
+    }
+    return {
+      item: {
+        ...(archivedItem ?? makeItem({ id: input.itemId })),
+        archived: false,
+        version: input.expectedVersion + 1,
+      },
+      change: null,
+    }
+  }
+
+  /** 默认：从 archivedResult 移除事项或本。 */
+  async delete(input: DeleteInput): Promise<void> {
+    this.calls.delete += 1
+    this.lastDeleteInput = input
+    if (this.deleteImpl) return this.deleteImpl(input)
+    this.archivedResult = {
+      items: this.archivedResult.items.filter((item) => item.id !== input.itemId),
+      books: this.archivedResult.books.filter((book) => book.id !== input.itemId),
+    }
   }
 
   async listBookTray(): Promise<BookSummaryDto[]> {
