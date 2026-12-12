@@ -23,16 +23,14 @@ import {
   nextZOrder,
   updateCardPosition,
 } from '../db/repositories/boardRepository'
-import {
-  listBaselineFromStateForBoardDay,
-  listStatusFoldsForBoardDay,
-} from '../db/repositories/changeRepository'
+import { listChangesForItems } from '../db/repositories/changeRepository'
 import { findItemById, listItemsOnBoard, listParentTitlesForBoardDay, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
 import { listRepeatLabelsForBoardDay } from '../db/repositories/seriesRepository'
 import type { Clock } from './clock'
 import { clampCardRect } from './cardGeometry'
 import { materializeRepeatTasksForDay } from './seriesMaterializer'
 import { settleOverdueBoards } from './settleService'
+import { foldStatusesOnDay, groupChangesByItem } from './statusFold'
 
 /**
  * 白板领域服务：按日读模型（board.get）与取放/移动/收纳写命令。
@@ -82,19 +80,19 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
         // 一次查出卡片与卡片对应事项；items 与 cards 同序，只含当日已上板事项。
         const cards = listCards(db, day)
         const items = listItemsOnBoard(db, day)
-        // 按日生效状态：一次批量折叠 effective_day <= day 的 task_change（无 N+1）。
-        // - 有该日及以前的变更：取 (effective_day DESC, seq DESC) 最后一条的 to_state；
-        // - 变更全部晚于该日（例如任务今天才完成）：回退到最早一条事件的 from_state，
-        //   不能把「现在已完成」倒推画到更早的历史板上；
-        // - 从未变更：回退当前 item.status 且 statusChangeDay=null。
-        const foldByItemId = new Map(
-          listStatusFoldsForBoardDay(db, day).map((fold) => [fold.itemId, fold]),
+        // 按日生效状态：唯一实现见 services/statusFold.ts（批量版，无 N+1）。
+        // 规则：effective_day <= day 的最后一条 (effective_day, seq)；若事件全部晚于该日，
+        // 回退最早一条事件的 from_state（不把“现在已完成”倒推给历史板）；无事件用当前 status。
+        const changesByItemId = groupChangesByItem(
+          listChangesForItems(
+            db,
+            items.map((item) => item.id),
+          ),
         )
-        const baselineByItemId = new Map(
-          listBaselineFromStateForBoardDay(db, day).map((row) => [
-            row.itemId,
-            row.baselineState,
-          ]),
+        const statusByItemId = foldStatusesOnDay(
+          day,
+          items.map((item) => ({ itemId: item.id, currentStatus: item.status })),
+          changesByItemId,
         )
         // parentTitle：仅 child 有值，取所属便签本标题（批量一次查询，无 N+1）。
         const parentTitleByChildId = new Map(
@@ -108,20 +106,14 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
             item.kind === 'child' ? (parentTitleByChildId.get(item.id) ?? null) : null
           const repeatLabel =
             item.kind === 'repeat' ? (repeatLabelByItemId.get(item.id) ?? null) : null
-          const fold = foldByItemId.get(item.id)
-          if (fold !== undefined) {
-            return {
-              ...item,
-              statusOnDay: fold.toState,
-              statusChangeDay: fold.effectiveDay,
-              parentTitle,
-              repeatLabel,
-            }
+          const status = statusByItemId.get(item.id)
+          if (status === undefined) {
+            throw new Error('按日状态折叠缺少事项，数据库状态异常')
           }
           return {
             ...item,
-            statusOnDay: baselineByItemId.get(item.id) ?? item.status,
-            statusChangeDay: null,
+            statusOnDay: status.statusOnDay,
+            statusChangeDay: status.statusChangeDay,
             parentTitle,
             repeatLabel,
           }

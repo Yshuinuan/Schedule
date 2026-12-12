@@ -9,8 +9,6 @@ import type {
   FixedEventDto,
   ItemKind,
   SaveEventInput,
-  TaskChangeDto,
-  TaskStatus,
 } from '../../shared/api'
 import { addDays, isValidDay } from '../../shared/date'
 import { throwAppError } from '../../shared/validation'
@@ -23,13 +21,14 @@ import {
   listFixedEventsInRange,
   updateFixedEvent,
 } from '../db/repositories/eventRepository'
-import { listDeadlineItemsInRange, type DeadlineItemRow } from '../db/repositories/itemRepository'
+import { listDeadlineItemsInRange } from '../db/repositories/itemRepository'
 import {
   MAX_BODY_MD_LENGTH,
   MAX_TITLE_LENGTH,
   MIN_TITLE_LENGTH,
 } from './itemService'
 import { isValidLocalDateTime, localDayOf } from './localDateTime'
+import { foldStatusOnDay, groupChangesByItem } from './statusFold'
 
 /**
  * 日历域服务（阶段 3 波 1）：
@@ -149,10 +148,8 @@ function requireEvent(db: SqliteDatabase, eventId: string): FixedEventDto {
 
 /**
  * 批量把截止投影补上「该日生效状态」。
- * 一次查全部 item、一次查这些 item 的全部 task_change，再在内存按 (effective_day, seq) 折叠：
- * - 有 `effective_day <= dueDay` 的变更 → 取最后一条的 to_state；
- * - 变更都在 dueDay 之后 → 回退最早一条的 from_state（同 board.get 口径，历史不倒推）；
- * - 从未变更 → 当前 item.status。
+ * 一次查全部 item、一次查这些 item 的全部 task_change，再交给
+ * `statusFold.foldStatusOnDay`（与 board.get 完全同一份折叠规则，无第二套实现）。
  */
 function listDeadlines(
   db: SqliteDatabase,
@@ -162,40 +159,24 @@ function listDeadlines(
   const items = listDeadlineItemsInRange(db, startDay, endDayExclusive)
   if (items.length === 0) return []
 
-  const changes = listChangesForItems(
-    db,
-    items.map((item) => item.id),
+  const changesByItemId = groupChangesByItem(
+    listChangesForItems(
+      db,
+      items.map((item) => item.id),
+    ),
   )
-  const changesByItem = new Map<string, TaskChangeDto[]>()
-  for (const change of changes) {
-    const list = changesByItem.get(change.itemId) ?? []
-    list.push(change)
-    changesByItem.set(change.itemId, list)
-  }
 
   return items.map((item) => ({
     itemId: item.id,
     dueDay: item.dueDay,
     title: item.title,
     kind: item.kind as ItemKind,
-    statusOnDay: computeStatusOnDay(item, changesByItem.get(item.id) ?? []),
+    statusOnDay: foldStatusOnDay(
+      item.status,
+      changesByItemId.get(item.id) ?? [],
+      item.dueDay,
+    ).statusOnDay,
   }))
-}
-
-function computeStatusOnDay(
-  item: DeadlineItemRow,
-  changes: readonly TaskChangeDto[],
-): TaskStatus {
-  // changes 已按 (effective_day, seq) 升序。
-  let earliest: TaskChangeDto | undefined
-  let lastAtOrBefore: TaskChangeDto | undefined
-  for (const change of changes) {
-    if (earliest === undefined) earliest = change
-    if (change.effectiveDay <= item.dueDay) lastAtOrBefore = change
-  }
-  if (lastAtOrBefore !== undefined) return lastAtOrBefore.toState
-  if (earliest !== undefined) return earliest.fromState
-  return item.status
 }
 
 /** 日历服务对外接口（IPC handler 消费）。 */

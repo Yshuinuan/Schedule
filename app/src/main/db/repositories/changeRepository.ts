@@ -138,13 +138,6 @@ export function listChangesForItems(
   return rows.map(mapChangeRow)
 }
 
-/** 某个白板日折叠后的状态行。 */
-export interface StatusFoldRow {
-  readonly itemId: string
-  readonly toState: TaskStatus
-  readonly effectiveDay: Day
-}
-
 /**
  * 删除某事项的全部状态事件（永久删除级联用）。
  * `reverses_id` 是自引用外键：先把本事项事件的 `reverses_id` 置 NULL 再删，
@@ -153,97 +146,4 @@ export interface StatusFoldRow {
 export function deleteChangesForItem(db: SqliteDatabase, itemId: string): number {
   db.prepare('UPDATE task_change SET reverses_id = NULL WHERE item_id = ?').run(itemId)
   return db.prepare('DELETE FROM task_change WHERE item_id = ?').run(itemId).changes
-}
-
-/** 某个白板日在首次变更之前的历史状态行（from_state 基线）。 */
-export interface StatusBaselineRow {
-  readonly itemId: string
-  readonly baselineState: TaskStatus
-}
-
-/**
- * 批量计算某日白板上各事项的「该日生效状态」：一次查询、无 N+1。
- *
- * 对当日有卡片的每个事项，取 `effective_day <= day` 的 task_change 中
- * `(effective_day DESC, seq DESC)` 的第一条，即该日最后生效的状态；
- * 没有该日之前变更的事项不出现在结果里，由调用方用
- * `listBaselineFromStateForBoardDay` / `item.status` 兜底。
- *
- * 历史补记的语义：变更只影响 `effective_day` 当天及之后的白板，
- * 「之后才完成」不会倒推划掉更早的历史板。
- */
-export function listStatusFoldsForBoardDay(db: SqliteDatabase, day: Day): StatusFoldRow[] {
-  const rows = db
-    .prepare(
-      `SELECT folded.item_id AS item_id,
-              folded.to_state AS to_state,
-              folded.effective_day AS effective_day
-       FROM (
-         SELECT c.item_id,
-                c.to_state,
-                c.effective_day,
-                ROW_NUMBER() OVER (
-                  PARTITION BY c.item_id
-                  ORDER BY c.effective_day DESC, c.seq DESC
-                ) AS rn
-         FROM task_change c
-         WHERE c.effective_day <= @day
-           AND c.item_id IN (
-             SELECT bc.item_id FROM board_card bc WHERE bc.board_day = @day
-           )
-       ) AS folded
-       WHERE folded.rn = 1`,
-    )
-    .all({ day }) as Array<{
-    readonly item_id: string
-    readonly to_state: TaskStatus
-    readonly effective_day: Day
-  }>
-
-  return rows.map((row) => ({
-    itemId: row.item_id,
-    toState: row.to_state,
-    effectiveDay: row.effective_day,
-  }))
-}
-
-/**
- * 某日早于某事项「首次变更」时，该事项当天应显示的基线状态：
- * 取该事项最早一条事件的 from_state（事件链的起点）。
- *
- * 场景：任务今天才完成 —— 昨天没有 `effective_day <= 昨天` 的事件，
- * 昨天的板不能画成「当前已完成」，应回退到最早事件的 from_state（通常是 pending）。
- * 只返回有事件、但没有该日及以前事件的事项；一件查询、无 N+1。
- */
-export function listBaselineFromStateForBoardDay(
-  db: SqliteDatabase,
-  day: Day,
-): StatusBaselineRow[] {
-  const rows = db
-    .prepare(
-      `SELECT first_change.item_id AS item_id, first_change.from_state AS from_state
-       FROM (
-         SELECT c.item_id,
-                c.from_state,
-                ROW_NUMBER() OVER (
-                  PARTITION BY c.item_id
-                  ORDER BY c.effective_day ASC, c.seq ASC
-                ) AS rn
-         FROM task_change c
-         WHERE c.item_id IN (
-             SELECT bc.item_id FROM board_card bc WHERE bc.board_day = @day
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM task_change earlier
-             WHERE earlier.item_id = c.item_id AND earlier.effective_day <= @day
-           )
-       ) AS first_change
-       WHERE first_change.rn = 1`,
-    )
-    .all({ day }) as Array<{ readonly item_id: string; readonly from_state: TaskStatus }>
-
-  return rows.map((row) => ({
-    itemId: row.item_id,
-    baselineState: row.from_state,
-  }))
 }

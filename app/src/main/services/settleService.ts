@@ -1,18 +1,16 @@
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
-import type { Day } from '../../shared/api'
+import type { Day, TaskStatus } from '../../shared/api'
 import {
   deleteCardByDayAndItem,
   listCardItemEntries,
   listUnsettledBoardDays,
   markBoardClosed,
 } from '../db/repositories/boardRepository'
-import {
-  listBaselineFromStateForBoardDay,
-  listStatusFoldsForBoardDay,
-} from '../db/repositories/changeRepository'
+import { listChangesForItems } from '../db/repositories/changeRepository'
 import { nextTrayOrder, updateReturnedTaskInfo } from '../db/repositories/itemRepository'
 import type { Clock } from './clock'
+import { foldStatusesOnDay, groupChangesByItem } from './statusFold'
 
 /**
  * 跨日整理（阶段 2 子波 8）。
@@ -49,14 +47,28 @@ const EMPTY_RESULT: SettleResult = {
   returnedChildItemIds: [],
 }
 
-/** 某日卡片的「当日折叠状态」（与 board.get 的 statusOnDay 同口径）。 */
-function statusOnDayMap(db: SqliteDatabase, day: Day): Map<string, string> {
-  const statuses = new Map<string, string>()
-  for (const row of listBaselineFromStateForBoardDay(db, day)) {
-    if (!statuses.has(row.itemId)) statuses.set(row.itemId, row.baselineState)
-  }
-  for (const fold of listStatusFoldsForBoardDay(db, day)) {
-    statuses.set(fold.itemId, fold.toState)
+/**
+ * 某日卡片的「当日折叠状态」：与 board.get 的 statusOnDay 同一份实现
+ * （`services/statusFold.ts`；批量取事件一次、无 N+1）。
+ */
+function statusOnDayMap(db: SqliteDatabase, day: Day): Map<string, TaskStatus> {
+  const entries = listCardItemEntries(db, day)
+  const statuses = new Map<string, TaskStatus>()
+  if (entries.length === 0) return statuses
+
+  const changesByItemId = groupChangesByItem(
+    listChangesForItems(
+      db,
+      entries.map((entry) => entry.itemId),
+    ),
+  )
+  const folded = foldStatusesOnDay(
+    day,
+    entries.map((entry) => ({ itemId: entry.itemId, currentStatus: entry.status })),
+    changesByItemId,
+  )
+  for (const [itemId, status] of folded) {
+    statuses.set(itemId, status.statusOnDay)
   }
   return statuses
 }
