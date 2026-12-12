@@ -144,9 +144,25 @@ export interface CreateRepeatInput {
   rule: RepeatRuleDto;
 }
 
+/**
+ * 创建重复日程（阶段 3 波 3；与重复任务**共用** `RepeatRuleDto` 与 `formatRepeatRule`，标签唯一来源）。
+ * 三条边界：
+ * 1. `allDay = true` 时 `startLocalTime/endLocalTime` **必须为空**；
+ * 2. `allDay = false` 时两者**必填**，仅时刻 `'HH:mm'`，且 `endLocalTime > startLocalTime`（**同日**）；
+ * 3. **本轮不支持跨午夜的重复日程**（不允许 `endLocalTime <= startLocalTime`，也不接受跨到次日）。
+ */
+export interface CreateEventSeriesInput {
+  title: string;                    // trim 后 1–200
+  description?: string;
+  allDay: boolean;                  // true 时 startLocalTime/endLocalTime 必须为空
+  startLocalTime?: string | null;   // 仅时刻 'HH:mm'（非全天必填）
+  endLocalTime?: string | null;     // 必须 > startLocalTime（同日，跨午夜不支持）
+  rule: RepeatRuleDto;              // 复用既有重复规则（weekdays 0=周日）
+}
+
 export interface SeriesDto {
   id: string;
-  kind: 'task';
+  kind: 'task' | 'event';           // 'task' = 重复任务（物化 item 实例）；'event' = 重复日程（物化日历事件）；既有重复任务调用方仍按 'task' 使用
   rule: RepeatRuleDto;
   ruleLabel: string;                // 规则标签，由 shared/repeat.ts 的 formatRepeatRule 生成：「每日」「每 2 天」「每周一」「每周一、三」；无法解释的规则为「自定义」
   version: number;
@@ -193,6 +209,21 @@ export interface CalendarRangeDto {
   events: FixedEventDto[];
   deadlines: DeadlineDto[];
   blocks: PlanBlockDto[];           // 该区间内的弹性时间块（按 startLocal, id 升序；跨日块按与区间的交集出现）
+}
+
+/**
+ * 可排期候选（`calendar.candidates` 的返回元素）。
+ * **全库未归档可排期项**：所有 `kind` 为 `task` / `child` / `repeat` 且 `archived=false` 的事项，
+ * **不受「今天板上」限制**（可跨日期、跨板面选任务；拖选排期必用它，而不是只看今日板/框）。
+ * 排序：按 `kind`（固定顺序 task → child → repeat）、`title` 升序，便于 UI 分组。
+ */
+export interface SchedulableItemDto {
+  id: string;
+  kind: 'task' | 'child' | 'repeat';
+  title: string;                    // 子任务用子标题
+  parentTitle: string | null;       // 子任务所属本名；其它为 null
+  status: TaskStatus;               // 当前状态
+  archived: boolean;                // 恒 false（归档项不可排期），保留字段便于 UI 分组
 }
 
 /**
@@ -330,6 +361,11 @@ export interface AppApi {
   series: {
     create(input: CreateRepeatInput): Promise<Result<SeriesDto>>;
     skip(input: { seriesId: string; originDay: Day }): Promise<Result<void>>;
+    /**
+     * 创建重复日程（返回 `kind='event'` 的 SeriesDto）。
+     * 标签统一由 `shared/repeat.ts` 的 `formatRepeatRule` 生成；本轮不支持跨午夜。
+     */
+    createEvent(input: CreateEventSeriesInput): Promise<Result<SeriesDto>>;
   };
   calendar: {
     /**
@@ -341,6 +377,11 @@ export interface AppApi {
     range(input: { startDay: Day; endDay: Day }): Promise<Result<CalendarRangeDto>>;
     saveEvent(input: SaveEventInput): Promise<Result<FixedEventDto>>;
     deleteEvent(input: { id: string; expectedVersion: number }): Promise<Result<void>>;
+    /**
+     * 全部可排期候选：未归档的 `task`/`child`/`repeat`（**不受「今天板上」限制**，全库范围）。
+     * 按 `kind`（task → child → repeat）、`title` 升序；无参数。
+     */
+    candidates(): Promise<Result<SchedulableItemDto[]>>;
   };
   block: {
     /**

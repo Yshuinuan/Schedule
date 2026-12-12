@@ -16,6 +16,7 @@ import type {
   CalendarRangeDto,
   ConfirmBookDoneInput,
   CreateBookInput,
+  CreateEventSeriesInput,
   CreateRepeatInput,
   CreateTaskInput,
   Day,
@@ -34,6 +35,7 @@ import type {
   SaveBlockInput,
   SaveBlockResult,
   SaveEventInput,
+  SchedulableItemDto,
   SeriesDto,
   TaskChangeDto,
   TaskStatus,
@@ -238,6 +240,21 @@ export function makePlanBlock(overrides: Partial<PlanBlockDto> = {}): PlanBlockD
   }
 }
 
+/** 可排期候选替身：默认一个未归档独立任务。 */
+export function makeSchedulableItem(
+  overrides: Partial<SchedulableItemDto> = {},
+): SchedulableItemDto {
+  return {
+    id: 'item-1',
+    kind: 'task',
+    title: '替身任务',
+    parentTitle: null,
+    status: 'pending',
+    archived: false,
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -275,6 +292,8 @@ export interface MockApiCalls {
   calendarDeleteEvent: number
   blockSave: number
   blockDelete: number
+  seriesCreateEvent: number
+  calendarCandidates: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -295,6 +314,7 @@ export interface MockApiState {
   lastDeleteEventInput: { id: string; expectedVersion: number } | null
   lastBlockSaveInput: SaveBlockInput | null
   lastBlockDeleteInput: { id: string; expectedVersion: number } | null
+  lastCreateEventInput: CreateEventSeriesInput | null
 }
 
 /**
@@ -330,6 +350,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     calendarDeleteEvent: 0,
     blockSave: 0,
     blockDelete: 0,
+    seriesCreateEvent: 0,
+    calendarCandidates: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -348,6 +370,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastDeleteEventInput: null,
     lastBlockSaveInput: null,
     lastBlockDeleteInput: null,
+    lastCreateEventInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -582,6 +605,17 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         state.lastSkipSeriesInput = input
         return ok(undefined)
       },
+      createEvent: async (input) => {
+        calls.seriesCreateEvent += 1
+        state.lastCreateEventInput = input
+        return ok({
+          id: 'series-event-1',
+          kind: 'event',
+          rule: input.rule,
+          ruleLabel: formatRepeatRule(input.rule),
+          version: 1,
+        })
+      },
     },
     calendar: {
       range: async (input) => {
@@ -615,6 +649,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.calendarDeleteEvent += 1
         state.lastDeleteEventInput = input
         return ok(undefined)
+      },
+      candidates: async () => {
+        calls.calendarCandidates += 1
+        // 占位：默认给一个未归档独立任务；p2l 需要更多候选时覆盖此方法。
+        return ok([makeSchedulableItem()])
       },
     },
     block: {

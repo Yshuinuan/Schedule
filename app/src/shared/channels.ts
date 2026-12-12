@@ -36,11 +36,13 @@ export const CHANNELS = {
   series: {
     create: 'series.create',
     skip: 'series.skip',
+    createEvent: 'series.createEvent',
   },
   calendar: {
     range: 'calendar.range',
     saveEvent: 'calendar.saveEvent',
     deleteEvent: 'calendar.deleteEvent',
+    candidates: 'calendar.candidates',
   },
   block: {
     save: 'block.save',
@@ -79,9 +81,11 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.book.confirmDone,
   CHANNELS.series.create,
   CHANNELS.series.skip,
+  CHANNELS.series.createEvent,
   CHANNELS.calendar.range,
   CHANNELS.calendar.saveEvent,
   CHANNELS.calendar.deleteEvent,
+  CHANNELS.calendar.candidates,
   CHANNELS.block.save,
   CHANNELS.block.delete,
 ]

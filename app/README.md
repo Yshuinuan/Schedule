@@ -226,11 +226,24 @@ app/
     5. **修改块不改变任务内容与完成状态**（R04）：不动 `title/bodyMd/status/archived`。
   - `id` 省略 = 新建；带 `id` 时 `expectedVersion` 必填（不符 → `STALE_VERSION`）。
     由 P1k 实现、P2k 消费；空闲时间计算留到波 3。
-- **`src/shared/channels.ts`**：26 个通道名常量（`app.today`、`item.createPlainNote`、
+- **可排期候选与重复日程契约（P0p 增补，阶段 3 波 3）**：
+  - `calendar.candidates()`（无参）→ `SchedulableItemDto[]`：**全库未归档可排期项**——所有
+    `kind` 为 `task` / `child` / `repeat` 且 `archived=false` 的事项，**不受「今天板上」限制**
+    （跨日期、跨板面都能选到）。排序：按 `kind`（task → child → repeat）、`title` 升序。
+    `SchedulableItemDto { id, kind, title, parentTitle, status, archived }`，其中 `archived` 恒 false
+    （归档项不可排期），保留字段便于 UI 分组；子任务 `title` 用子标题、`parentTitle` 为所属本名。
+  - `series.createEvent(CreateEventSeriesInput)` → `SeriesDto`（`SeriesDto.kind` 从 `'task'` 放宽为
+    `'task' | 'event'`；既有重复任务调用方仍按 `'task'` 使用，类型不受影响）。
+    `CreateEventSeriesInput { title, description?, allDay, startLocalTime?, endLocalTime?, rule }`：
+    **与重复任务共用 `RepeatRuleDto` 与 `formatRepeatRule`**（规则标签唯一来源，不要另写一套）。
+    边界：`allDay=true` 时 `startLocalTime/endLocalTime` 必须为空；非全天必填，仅时刻 `'HH:mm'`，
+    且 `endLocalTime > startLocalTime`（**同日**）；**本轮不支持跨午夜的重复日程**。
+    重复日程物化由 P1l 实现、P2l 消费。
+- **`src/shared/channels.ts`**：28 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove`、
-  `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip`、
-  `calendar.range/saveEvent/deleteEvent`、`block.save/delete`）。禁止手写通道名字符串。
+  `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
+  `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。

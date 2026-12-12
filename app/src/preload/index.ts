@@ -16,6 +16,7 @@ import type {
   RestoreResult,
   Result,
   SaveBlockResult,
+  SchedulableItemDto,
   SeriesDto,
   TransitionResult,
 } from '../shared/api'
@@ -67,6 +68,8 @@ const api: AppApi = {
   series: {
     create: (input) => invokeWithInput<SeriesDto, typeof input>(CHANNELS.series.create, input),
     skip: (input) => invokeWithInput<void, typeof input>(CHANNELS.series.skip, input),
+    createEvent: (input) =>
+      invokeWithInput<SeriesDto, typeof input>(CHANNELS.series.createEvent, input),
   },
   calendar: {
     range: (input) => invokeWithInput<CalendarRangeDto, typeof input>(CHANNELS.calendar.range, input),
@@ -74,6 +77,7 @@ const api: AppApi = {
       invokeWithInput<FixedEventDto, typeof input>(CHANNELS.calendar.saveEvent, input),
     deleteEvent: (input) =>
       invokeWithInput<void, typeof input>(CHANNELS.calendar.deleteEvent, input),
+    candidates: () => invoke<SchedulableItemDto[]>(CHANNELS.calendar.candidates),
   },
   block: {
     save: (input) => invokeWithInput<SaveBlockResult, typeof input>(CHANNELS.block.save, input),
