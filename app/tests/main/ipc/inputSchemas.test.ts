@@ -10,6 +10,7 @@ import {
   createPlainNoteSchema,
   createRepeatSchema,
   createTaskSchema,
+  deleteBlockSchema,
   deleteEventSchema,
   itemIdSchema,
   MAX_BODY_MD_LENGTH,
@@ -17,6 +18,7 @@ import {
   placeCardSchema,
   recordSchema,
   removeCardSchema,
+  saveBlockSchema,
   saveEventSchema,
   seriesSkipSchema,
   transitionSchema,
@@ -443,5 +445,51 @@ describe('calendarRangeSchema / saveEventSchema / deleteEventSchema', () => {
     expect(deleteEventSchema.safeParse({ id: 'event-1', expectedVersion: 1 }).success).toBe(true)
     expect(deleteEventSchema.safeParse({ id: '', expectedVersion: 1 }).success).toBe(false)
     expect(deleteEventSchema.safeParse({ id: 'event-1', expectedVersion: 0 }).success).toBe(false)
+  })
+})
+
+describe('saveBlockSchema / deleteBlockSchema', () => {
+  it('saveBlock 接受新建/改块入参，拒绝空 itemId 与非法版本', () => {
+    expect(
+      saveBlockSchema.safeParse({
+        itemId: 'task-1',
+        startLocal: '2026-12-10T09:00',
+        endLocal: '2026-12-10T10:00',
+      }).success,
+    ).toBe(true)
+    expect(
+      saveBlockSchema.safeParse({
+        id: 'block-1',
+        itemId: 'task-1',
+        expectedVersion: 1,
+        startLocal: '2026-12-10T09:00',
+        endLocal: '2026-12-11T01:00',
+      }).success,
+    ).toBe(true)
+    expect(
+      saveBlockSchema.safeParse({ itemId: '', startLocal: 'x', endLocal: 'y' }).success,
+    ).toBe(false)
+    expect(
+      saveBlockSchema.safeParse({
+        itemId: 'task-1',
+        expectedVersion: 0,
+        startLocal: 'x',
+        endLocal: 'y',
+      }).success,
+    ).toBe(false)
+    expect(
+      saveBlockSchema.safeParse({
+        itemId: 'task-1',
+        expectedVersion: 1.5,
+        startLocal: 'x',
+        endLocal: 'y',
+      }).success,
+    ).toBe(false)
+  })
+
+  it('deleteBlock 要求非空 id 与正整数版本', () => {
+    expect(deleteBlockSchema.safeParse({ id: 'block-1', expectedVersion: 1 }).success).toBe(true)
+    expect(deleteBlockSchema.safeParse({ id: '', expectedVersion: 1 }).success).toBe(false)
+    expect(deleteBlockSchema.safeParse({ id: 'block-1', expectedVersion: 0 }).success).toBe(false)
   })
 })

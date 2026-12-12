@@ -22,6 +22,7 @@ import {
   updateFixedEvent,
 } from '../db/repositories/eventRepository'
 import { listDeadlineItemsInRange } from '../db/repositories/itemRepository'
+import { listPlanBlocksInTimeRange } from '../db/repositories/planBlockRepository'
 import {
   MAX_BODY_MD_LENGTH,
   MAX_TITLE_LENGTH,
@@ -200,14 +201,15 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
       }
       // 两端都含 ⇒ [startDay, endDay + 1 天)。
       const endDayExclusive = addDays(endDay, 1)
+      // 块按实际时间交集查：区间 = [startDay 00:00, endDay+1 00:00)；跨日块两天都命中。
+      const rangeStartLocal = `${startDay}T00:00`
+      const rangeEndLocal = `${endDayExclusive}T00:00`
       return {
         startDay,
         endDay,
         events: listFixedEventsInRange(db, startDay, endDayExclusive),
         deadlines: listDeadlines(db, startDay, endDayExclusive),
-        // 值 = 空数组；为什么暂不完整：当前没有写入 plan_block 的路径，空数组即真实结果；
-        // 谁替换：P1k 实现弹性块读模型后改为真实查询并删除本占位（p0o 兼容补丁）。
-        blocks: [],
+        blocks: listPlanBlocksInTimeRange(db, rangeStartLocal, rangeEndLocal),
       }
     },
 

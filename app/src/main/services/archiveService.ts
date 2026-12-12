@@ -22,6 +22,7 @@ import {
   listChildItems,
   updateItemState,
 } from '../db/repositories/itemRepository'
+import { deletePlanBlocksForItem } from '../db/repositories/planBlockRepository'
 import { deleteWorkLogsForItem } from '../db/repositories/workLogRepository'
 import { summarizeBookRows } from './bookService'
 import type { Clock } from './clock'
@@ -75,12 +76,14 @@ function assertExpectedVersion(item: ItemDto, expectedVersion: number): void {
  * 1. task_change：先解开 `reverses_id` 自引用，再删本事项的全部变更；
  * 2. work_log；
  * 3. board_card（所有日期，不只是某天）；
- * 4. item 行本身。
+ * 4. plan_block（阶段 3 波 2：排期块属于该事项，不先删外键会拦住 item 删除）；
+ * 5. item 行本身。
  */
 function deleteItemGraph(db: SqliteDatabase, itemId: string): void {
   deleteChangesForItem(db, itemId)
   deleteWorkLogsForItem(db, itemId)
   deleteCardsByItemId(db, itemId)
+  deletePlanBlocksForItem(db, itemId)
   deleteItemRow(db, itemId)
 }
 

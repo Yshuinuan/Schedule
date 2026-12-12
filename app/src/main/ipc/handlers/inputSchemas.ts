@@ -285,3 +285,21 @@ export const deleteEventSchema = z.object({
   id: z.string().min(1, '日程 ID 不能为空').max(100, '日程 ID 过长'),
   expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
 })
+
+/**
+ * `block.save` 入参：新建（无 id）/ 改块（有 id 且必带 expectedVersion）。
+ * 时间边界（本地格式、end > start、只允许 task/child/repeat）在服务层校验。
+ */
+export const saveBlockSchema = z.object({
+  id: z.string().min(1, '时间块 ID 不能为空').max(100, '时间块 ID 过长').optional(),
+  itemId: idSchema,
+  startLocal: z.string().min(1, '开始时间不能为空'),
+  endLocal: z.string().min(1, '结束时间不能为空'),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数').optional(),
+})
+
+/** `block.delete` 入参。 */
+export const deleteBlockSchema = z.object({
+  id: z.string().min(1, '时间块 ID 不能为空').max(100, '时间块 ID 过长'),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+})
