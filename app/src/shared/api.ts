@@ -265,6 +265,44 @@ export interface SaveDocumentInput {
 /** 文档详情：`doc` + 历史版本（`revisions` 按 version 倒序，最新在前）。 */
 export interface DocumentDetailDto { doc: DocumentDto; revisions: DocumentRevisionDto[] }
 
+export type ResourceKind = 'file' | 'url' | 'markdown';
+
+/**
+ * 资源库条目（R09）。`kind` 决定哪些字段有效——**按 kind 取字段，不要假设都存在**：
+ * - `kind='file'`：`sizeBytes` / `mediaType` 有值，`canonicalUrl` / `docId` 为 null；
+ * - `kind='url'`：`canonicalUrl` 有值（仅 http/https），其余字段为 null；
+ * - `kind='markdown'`：`docId` 有值（指向 document），其余字段为 null。
+ *
+ * 四条边界（p1n/p2o 以此实现）：
+ * 1. 文件**只存一份副本**：按**内容哈希**复用既有副本，同内容不新建文件；**用户源文件永不进入删除队列**
+ *    （副本落在资源目录，导入与删除都不碰用户原始文件）。
+ * 2. 导入是「**选定即复制**」：主进程弹系统选择器，用户确认后复制；中断可重来，不产生半成品条目。
+ * 3. `linkedItemCount` **含归档事项**（删除前核对要用全部引用，不能只看活动项）。
+ * 4. 本轮**不含删除资源与全文检索**（波 3/4）。
+ */
+export interface ResourceDto {
+  id: string;
+  kind: ResourceKind;
+  name: string;                     // 显示名；文件默认原名，网址可自定义
+  // 各 kind 的有效字段（其余为 null）
+  sizeBytes: number | null;         // 仅 kind='file'
+  mediaType: string | null;         // 仅 kind='file'
+  canonicalUrl: string | null;      // 仅 kind='url'（仅 http/https）
+  docId: string | null;             // 仅 kind='markdown'（指向 document）
+  createdAt: string;
+  linkedItemCount: number;          // 关联事项数（含归档），供列表显示与删除前核对
+}
+
+/** 一次文件导入的结果：`deduped=true` 表示命中已有同内容副本（未新建文件），`resource` 为已有条目。 */
+export interface ImportedResourceDto {
+  resource: ResourceDto;
+  deduped: boolean;
+}
+
+export type ResourceFilter = 'all' | 'file' | 'url' | 'markdown' | 'unlinked';
+
+export interface LinkResourceInput { resourceId: string; itemId: string }
+
 /**
  * 创建/修改固定日程（新建与修改共用；改期也走这里，单次改期保留 id）。
  * - `id` 省略 = 新建；id 存在时必须带 `expectedVersion`（版本不符 → `STALE_VERSION`）。
@@ -465,5 +503,25 @@ export interface AppApi {
      * 归档后才能跨日/跨卡引用；版本不符 → `STALE_VERSION`。
      */
     archive(input: { id: string; expectedVersion: number }): Promise<Result<DocumentDto>>;
+  };
+  resource: {
+    /**
+     * 弹系统文件选择器并把选中的文件导入资源库。
+     * - **由主进程弹选择器，renderer 不传路径**（技术路线：preload 只桥接允许的调用）。
+     * - 选定即复制；中断可重来；同内容（内容哈希）只存一份副本，命中时 `deduped=true`。
+     * - 用户源文件永不进入删除队列。
+     */
+    pickAndImport(): Promise<Result<ImportedResourceDto[]>>;
+    /** 添加网址资源（仅 `http`/`https`；其它协议 → `INVALID_INPUT`）。 */
+    addUrl(input: { name: string; url: string }): Promise<Result<ResourceDto>>;
+    /**
+     * 资源列表：`filter` 省略 = `'all'`；`query` 按名称子串匹配（大小写与 NFKC 归一化）。
+     * 本轮不做全文检索（波 3 再做）；`unlinked` = 尚未关联任何事项的资源。
+     */
+    list(input: { filter?: ResourceFilter; query?: string }): Promise<Result<ResourceDto[]>>;
+    /** 把资源关联到事项；已关联时幂等成功。 */
+    link(input: LinkResourceInput): Promise<Result<void>>;
+    /** 解除资源与事项的关联；未关联时幂等成功（不报错）。 */
+    unlink(input: LinkResourceInput): Promise<Result<void>>;
   };
 }

@@ -260,12 +260,29 @@ app/
     **只移除该日的卡，文档本身与版本历史不动**（R26：移除引用不删原文），归档文档被移除后仍可从资源库引用；
     该日没有这张卡时**幂等成功**（与 `board.remove` 的事项语义一致）。不删文档（删除共享正文属后续「删除影响核对」）。
     由 P1m 实现、P2m 消费。
-- **`src/shared/channels.ts`**：34 个通道名常量（`app.today`、`item.createPlainNote`、
+- **资源导入与资源库契约（P0s 增补，阶段 4 波 2）**：
+  - `ResourceDto { id, kind, name, sizeBytes, mediaType, canonicalUrl, docId, createdAt, linkedItemCount }`，
+    `kind: 'file' | 'url' | 'markdown'`。**按 kind 取字段，不要假设都存在**：`file` 只有
+    `sizeBytes/mediaType`，`url` 只有 `canonicalUrl`（仅 http/https），`markdown` 只有 `docId`，
+    其余字段为 `null`。
+  - 五条命令：`resource.pickAndImport()`（无参，**主进程弹系统选择器，renderer 不传路径**）、
+    `addUrl({ name, url })`、`list({ filter?, query? })`、`link({ resourceId, itemId })`、
+    `unlink({ resourceId, itemId })`。
+  - 四条边界：
+    1. **文件只存一份副本**：按内容哈希复用，同内容不新建文件；**用户源文件永不进入删除队列**；
+    2. 导入是「**选定即复制**」（主进程选择器 → 复制），中断可重来；
+    3. `linkedItemCount` **含归档事项**（删除前核对要算全部引用）；
+    4. 本轮**不含删除资源与全文检索**（波 3/4）；`list.query` 仅按名称子串（大小写与 NFKC 归一化）。
+  - `ImportedResourceDto { resource, deduped }`：`deduped=true` = 命中已有同内容副本。
+    `ResourceFilter = 'all' | 'file' | 'url' | 'markdown' | 'unlinked'`；`link`/`unlink` 幂等。
+    由 P1n 实现、P2o 消费。
+- **`src/shared/channels.ts`**：39 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
-  `document.create/save/detail/archive`）。禁止手写通道名字符串。
+  `document.create/save/detail/archive`、`resource.pickAndImport/addUrl/list/link/unlink`）。
+  禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
@@ -273,7 +290,7 @@ app/
   「只允许已注册通道 + 只信任主窗口主 frame + Zod 校验 + 任何 throw 变成 `{ ok:false, error }`」。
 - **`src/main/ipc/handlers/index.ts`**：`registerAllHandlers()` 登记点；
   **阶段 0 空实现**，P1 在此登记 `app.today` / `item.*` / `board.*` 的真实 handler。
-- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block, document }`，只桥接上述通道，
+- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block, document, resource }`，只桥接上述通道，
   不做业务逻辑；渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
 
 ### 校验库选择：Zod

@@ -27,10 +27,12 @@ import type {
   FixedEventDto,
   ItemDetailDto,
   ItemDto,
+  LinkResourceInput,
   MoveCardInput,
   PlaceCardInput,
   PlanBlockDto,
   RecordResult,
+  ResourceDto,
   RestoreInput,
   RestoreResult,
   Result,
@@ -274,6 +276,22 @@ export function makeDocument(overrides: Partial<DocumentDto> = {}): DocumentDto 
   }
 }
 
+/** 资源库条目替身：默认是一个文件资源（按 kind 取字段，其余为 null）。 */
+export function makeResource(overrides: Partial<ResourceDto> = {}): ResourceDto {
+  return {
+    id: 'resource-1',
+    kind: 'file',
+    name: '替身讲义.pdf',
+    sizeBytes: 1024,
+    mediaType: 'application/pdf',
+    canonicalUrl: null,
+    docId: null,
+    createdAt: '2026-12-12T00:00:00.000Z',
+    linkedItemCount: 0,
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -319,6 +337,11 @@ export interface MockApiCalls {
   documentSave: number
   documentDetail: number
   documentArchive: number
+  resourcePickAndImport: number
+  resourceAddUrl: number
+  resourceList: number
+  resourceLink: number
+  resourceUnlink: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -345,6 +368,10 @@ export interface MockApiState {
   lastCreateDocumentInput: SaveDocumentInput | null
   lastSaveDocumentInput: SaveDocumentInput | null
   lastArchiveDocumentInput: { id: string; expectedVersion: number } | null
+  lastAddUrlInput: { name: string; url: string } | null
+  lastResourceListInput: { filter?: 'all' | 'file' | 'url' | 'markdown' | 'unlinked'; query?: string } | null
+  lastLinkInput: LinkResourceInput | null
+  lastUnlinkInput: LinkResourceInput | null
 }
 
 /**
@@ -388,6 +415,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     documentSave: 0,
     documentDetail: 0,
     documentArchive: 0,
+    resourcePickAndImport: 0,
+    resourceAddUrl: 0,
+    resourceList: 0,
+    resourceLink: 0,
+    resourceUnlink: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -412,6 +444,10 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastCreateDocumentInput: null,
     lastSaveDocumentInput: null,
     lastArchiveDocumentInput: null,
+    lastAddUrlInput: null,
+    lastResourceListInput: null,
+    lastLinkInput: null,
+    lastUnlinkInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -781,6 +817,42 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
             version: input.expectedVersion + 1,
           }),
         )
+      },
+    },
+    resource: {
+      pickAndImport: async () => {
+        calls.resourcePickAndImport += 1
+        // 占位：默认返回一个新建文件资源（deduped=false）；p2o 需要去重样本时覆盖此方法。
+        return ok([{ resource: makeResource(), deduped: false }])
+      },
+      addUrl: async (input) => {
+        calls.resourceAddUrl += 1
+        state.lastAddUrlInput = input
+        return ok(
+          makeResource({
+            id: 'resource-url-1',
+            kind: 'url',
+            name: input.name,
+            sizeBytes: null,
+            mediaType: null,
+            canonicalUrl: input.url,
+          }),
+        )
+      },
+      list: async (input) => {
+        calls.resourceList += 1
+        state.lastResourceListInput = input
+        return ok([makeResource()])
+      },
+      link: async (input) => {
+        calls.resourceLink += 1
+        state.lastLinkInput = input
+        return ok(undefined)
+      },
+      unlink: async (input) => {
+        calls.resourceUnlink += 1
+        state.lastUnlinkInput = input
+        return ok(undefined)
       },
     },
   }

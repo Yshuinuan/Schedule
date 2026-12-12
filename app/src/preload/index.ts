@@ -12,9 +12,11 @@ import type {
   DocumentDetailDto,
   DocumentDto,
   FixedEventDto,
+  ImportedResourceDto,
   ItemDetailDto,
   ItemDto,
   RecordResult,
+  ResourceDto,
   RestoreResult,
   Result,
   SaveBlockResult,
@@ -94,6 +96,13 @@ const api: AppApi = {
     save: (input) => invokeWithInput<DocumentDto, typeof input>(CHANNELS.document.save, input),
     detail: (docId) => invokeWithInput<DocumentDetailDto, string>(CHANNELS.document.detail, docId),
     archive: (input) => invokeWithInput<DocumentDto, typeof input>(CHANNELS.document.archive, input),
+  },
+  resource: {
+    pickAndImport: () => invoke<ImportedResourceDto[]>(CHANNELS.resource.pickAndImport),
+    addUrl: (input) => invokeWithInput<ResourceDto, typeof input>(CHANNELS.resource.addUrl, input),
+    list: (input) => invokeWithInput<ResourceDto[], typeof input>(CHANNELS.resource.list, input),
+    link: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.link, input),
+    unlink: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.unlink, input),
   },
 }
 

@@ -56,6 +56,13 @@ export const CHANNELS = {
     detail: 'document.detail',
     archive: 'document.archive',
   },
+  resource: {
+    pickAndImport: 'resource.pickAndImport',
+    addUrl: 'resource.addUrl',
+    list: 'resource.list',
+    link: 'resource.link',
+    unlink: 'resource.unlink',
+  },
 } as const
 
 type ChannelDomain = keyof typeof CHANNELS
@@ -63,7 +70,7 @@ type ChannelDomain = keyof typeof CHANNELS
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book / series / calendar / block / document。 */
+/** 通道归属域：app / item / board / book / series / calendar / block / document / resource。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -102,6 +109,11 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.document.save,
   CHANNELS.document.detail,
   CHANNELS.document.archive,
+  CHANNELS.resource.pickAndImport,
+  CHANNELS.resource.addUrl,
+  CHANNELS.resource.list,
+  CHANNELS.resource.link,
+  CHANNELS.resource.unlink,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)
