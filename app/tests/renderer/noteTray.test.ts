@@ -247,6 +247,19 @@ describe('NoteTray：便签 / 归档页签', () => {
     expect(wrapper.find('[data-tray-archived]').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('归档页提示文案与「恢复到活动集 / 删除」功能一致，不得再说“暂不支持恢复”', () => {
+    const archivedTray = mountTray({ tab: 'archived' })
+    const archivedHint = archivedTray.find('.note-tray__hint').text()
+    expect(archivedHint).toBe('归档内容可查看；点开条目可「恢复到活动集」或「删除」')
+    expect(archivedHint).not.toContain('暂不支持恢复')
+    expect(archivedHint).not.toContain('只读')
+    archivedTray.unmount()
+
+    const notesTray = mountTray({ tab: 'notes' })
+    expect(notesTray.find('.note-tray__hint').text()).toBe('拖到白板放置 · 拖回图标收纳')
+    notesTray.unmount()
+  })
 })
 
 describe('NoteTray：归档本内视图只读', () => {

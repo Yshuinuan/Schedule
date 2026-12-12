@@ -123,7 +123,7 @@ onUnmounted(() => {
       </button>
     </header>
     <p class="note-tray__hint">
-      {{ tab === 'archived' ? '归档内容只读；暂不支持恢复' : '拖到白板放置 · 拖回图标收纳' }}
+      {{ tab === 'archived' ? '归档内容可查看；点开条目可「恢复到活动集」或「删除」' : '拖到白板放置 · 拖回图标收纳' }}
     </p>
 
     <div class="note-tray__tabs" role="tablist" aria-label="便签框视图">
