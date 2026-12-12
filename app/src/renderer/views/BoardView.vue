@@ -24,11 +24,9 @@ import type { CreateNotePayload } from '../lib/taskNote'
 import type { TaskActionTarget } from '../lib/taskStatus'
 import { useBoardStore } from '../stores/board'
 import { useCalendarStore } from '../stores/calendar'
-import { usePageStore } from '../stores/page'
 
 const store = useBoardStore()
 const calendar = useCalendarStore()
-const page = usePageStore()
 const {
   cards,
   showTray,
@@ -226,21 +224,7 @@ function onNext(): void {
           @prev="onPrev"
           @next="onNext"
         />
-        <!-- Q21：页面切换器尚未设计，这里只是临时入口（阶段 4 加资源库时整块替换），
-             不接入悬浮工具排序逻辑；保留稳定的 data-open-calendar 供将来替换/测试。 -->
-        <button
-          class="board__page-link"
-          data-open-calendar
-          type="button"
-          aria-label="打开日历"
-          @click="page.goCalendar()"
-        >
-          <svg class="board__page-icon" viewBox="0 0 20 20" aria-hidden="true">
-            <rect x="3.4" y="5" width="13.2" height="11.2" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" />
-            <path d="M3.8 8.6h12.4M7 3.6v2.6M13 3.6v2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-          </svg>
-          <span class="board__page-label">日历</span>
-        </button>
+        <span class="board__header-tail" aria-hidden="true"></span>
         <div class="board__divider" aria-hidden="true">
           <svg viewBox="0 0 1000 10" preserveAspectRatio="none">
             <path
@@ -449,35 +433,6 @@ function onNext(): void {
   color: var(--color-muted);
   font-size: var(--text-aux);
   transform: translate(-50%, -50%);
-}
-
-.board__page-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 30px;
-  margin-left: auto;
-  padding: 0 8px;
-  border: 1px solid var(--color-line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--color-muted);
-  font-size: var(--text-aux);
-  cursor: pointer;
-}
-
-.board__page-link:hover {
-  background: var(--color-hover-fill);
-  color: var(--color-ink);
-}
-
-.board__page-icon {
-  width: 16px;
-  height: 16px;
-}
-
-.board__page-label {
-  line-height: 1;
 }
 
 .board__divider {

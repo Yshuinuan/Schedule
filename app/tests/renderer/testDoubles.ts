@@ -25,6 +25,7 @@ import type {
   DocumentDetailDto,
   DocumentDto,
   FixedEventDto,
+  ImportedResourceDto,
   ItemDetailDto,
   ItemDto,
   LinkResourceInput,
@@ -33,6 +34,7 @@ import type {
   PlanBlockDto,
   RecordResult,
   ResourceDto,
+  ResourceFilter,
   RestoreInput,
   RestoreResult,
   Result,
@@ -51,6 +53,7 @@ import type {
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
 import type { CalendarDataSource } from '../../src/renderer/data/CalendarDataSource'
+import type { ResourceDataSource } from '../../src/renderer/data/ResourceDataSource'
 import type { BoardViewData } from '../../src/renderer/data/types'
 import { formatRepeatRule } from '../../src/shared/repeat'
 
@@ -1430,5 +1433,51 @@ export class FakeCalendarSource implements CalendarDataSource {
     this.calls.deleteBlock += 1
     this.lastDeleteBlockInput = input
     if (this.deleteBlockImpl) return this.deleteBlockImpl(input)
+  }
+}
+
+/** 可注入结果的资源库数据源替身。 */
+export class FakeResourceSource implements ResourceDataSource {
+  listResult: ResourceDto[] = []
+  importResult: ImportedResourceDto[] = []
+  readonly calls = { pickAndImport: 0, addUrl: 0, list: 0, link: 0, unlink: 0 }
+  lastListInput: { filter?: ResourceFilter; query?: string } | null = null
+  lastAddUrlInput: { name: string; url: string } | null = null
+  lastLinkInput: LinkResourceInput | null = null
+  lastUnlinkInput: LinkResourceInput | null = null
+
+  async pickAndImport(): Promise<ImportedResourceDto[]> {
+    this.calls.pickAndImport += 1
+    return this.importResult
+  }
+
+  async addUrl(input: { name: string; url: string }): Promise<ResourceDto> {
+    this.calls.addUrl += 1
+    this.lastAddUrlInput = input
+    return makeResource({
+      id: 'resource-url-new',
+      kind: 'url',
+      name: input.name,
+      sizeBytes: null,
+      mediaType: null,
+      canonicalUrl: input.url,
+      docId: null,
+    })
+  }
+
+  async list(input: { filter?: ResourceFilter; query?: string }): Promise<ResourceDto[]> {
+    this.calls.list += 1
+    this.lastListInput = input
+    return this.listResult
+  }
+
+  async link(input: LinkResourceInput): Promise<void> {
+    this.calls.link += 1
+    this.lastLinkInput = input
+  }
+
+  async unlink(input: LinkResourceInput): Promise<void> {
+    this.calls.unlink += 1
+    this.lastUnlinkInput = input
   }
 }

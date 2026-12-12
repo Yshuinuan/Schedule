@@ -1,0 +1,496 @@
+<script setup lang="ts">
+/**
+ * 资源库页（第三个主页面）：搜索（200ms 防抖）+ 筛选 + 列表行 + 导入/添加网址 + 关联/解除。
+ * 三个页面由 App 用 v-show 保留，本页滚动位置与对话框状态在切页后不丢。
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+
+import AddUrlDialog from '../components/AddUrlDialog.vue'
+import ResourceLinkPicker from '../components/ResourceLinkPicker.vue'
+import type { ResourceDto, ResourceFilter } from '../../shared/api'
+import {
+  RESOURCE_FILTERS,
+  linkedCountLabel,
+  resourceDetailLine,
+  resourceKindLabel,
+} from '../lib/resource'
+import { useResourcesStore } from '../stores/resources'
+
+const props = defineProps<{ active: boolean }>()
+
+const store = useResourcesStore()
+const {
+  filter,
+  resources,
+  loading,
+  error,
+  notice,
+  noticeTone,
+  pickerOpen,
+  pickerMode,
+  pickerResource,
+  targets,
+  targetsLoading,
+  pickerError,
+  saving,
+} = storeToRefs(store)
+
+const searchInput = ref('')
+const loaded = ref(false)
+const urlOpen = ref(false)
+let debounceTimer: ReturnType<typeof setTimeout> | null = null
+
+onMountedOnce()
+function onMountedOnce(): void {
+  // 由 active 首次变为 true 时再拉列表（避免应用启动时无谓请求）。
+  if (props.active) {
+    loaded.value = true
+    void store.load()
+  }
+}
+
+watch(
+  () => props.active,
+  (active) => {
+    if (active && !loaded.value) {
+      loaded.value = true
+      void store.load()
+    }
+  },
+)
+
+watch(searchInput, (value) => {
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    store.setQuery(value)
+  }, 200)
+})
+
+onBeforeUnmount(() => {
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+})
+
+const emptyText = computed(() => {
+  if (loading.value) return '正在读取资源…'
+  if (store.query.trim() !== '' || filter.value !== 'all') return '没有符合条件的资源'
+  return '资源库还是空的；可以先导入文件或添加网址'
+})
+
+function chooseFilter(next: ResourceFilter): void {
+  if (filter.value === next) return
+  store.setFilter(next)
+}
+
+async function importFiles(): Promise<void> {
+  await store.importFiles()
+}
+
+function openUrlDialog(): void {
+  urlOpen.value = true
+  store.setNotice(null)
+}
+
+async function submitUrl(payload: { name: string; url: string }): Promise<void> {
+  if (await store.addUrl(payload.name, payload.url)) urlOpen.value = false
+}
+
+function link(resource: ResourceDto): void {
+  store.openPicker(resource, 'link')
+}
+
+function unlink(resource: ResourceDto): void {
+  if (resource.linkedItemCount === 0) return
+  store.openPicker(resource, 'unlink')
+}
+
+async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]): Promise<void> {
+  await store.confirmTarget(target)
+}
+</script>
+
+<template>
+  <main class="resources-page" :class="{ 'is-active': active }" data-resources-page>
+    <section class="resources" aria-label="资源库">
+      <header class="resources__header">
+        <p class="resources__brand">资源库</p>
+        <p class="resources__count" data-resources-count>
+          {{ resources.length }} 项{{ loading ? ' · 读取中' : '' }}
+        </p>
+        <div class="resources__actions">
+          <button class="resources__button" data-resource-import type="button" @click="importFiles">
+            导入文件
+          </button>
+          <button class="resources__button" data-resource-add-url type="button" @click="openUrlDialog">
+            添加网址
+          </button>
+        </div>
+      </header>
+
+      <div class="resources__toolbar">
+        <input
+          v-model="searchInput"
+          class="resources__search"
+          data-resource-search
+          type="search"
+          placeholder="按名称搜索…"
+        />
+        <div class="resources__filters" role="group" aria-label="资源筛选">
+          <button
+            v-for="option in RESOURCE_FILTERS"
+            :key="option.value"
+            class="resources__filter"
+            :class="{ 'is-active': filter === option.value }"
+            :data-resource-filter="option.value"
+            type="button"
+            :aria-pressed="filter === option.value"
+            @click="chooseFilter(option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
+
+      <p
+        v-if="notice !== null"
+        class="resources__notice"
+        :class="`is-${noticeTone}`"
+        data-resource-notice
+        role="status"
+      >
+        {{ notice }}
+      </p>
+      <p v-if="error !== null" class="resources__error" data-resource-error>{{ error }}</p>
+
+      <div class="resources__list" data-resource-list>
+        <p v-if="resources.length === 0" class="resources__empty" data-resource-empty>
+          {{ emptyText }}
+        </p>
+        <article
+          v-for="resource in resources"
+          :key="resource.id"
+          class="resource-row"
+          data-resource-row
+          :data-resource-id="resource.id"
+          :data-resource-kind="resource.kind"
+        >
+          <span class="resource-row__icon" :class="`is-${resource.kind}`" aria-hidden="true">
+            <svg v-if="resource.kind === 'file'" viewBox="0 0 20 20">
+              <path d="M5 2.8h6.2L15 6.6v10.6H5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+              <path d="M11.2 2.9v3.8H15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+            </svg>
+            <svg v-else-if="resource.kind === 'url'" viewBox="0 0 20 20">
+              <circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.3" />
+              <path d="M3.4 10h13.2M10 3c2.2 2.2 2.2 11.8 0 14M10 3c-2.2 2.2-2.2 11.8 0 14" fill="none" stroke="currentColor" stroke-width="1.1" />
+            </svg>
+            <svg v-else viewBox="0 0 20 20">
+              <rect x="4" y="3" width="12" height="14" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3" />
+              <path d="M6.6 7h6.8M6.6 10h6.8M6.6 13h4.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+            </svg>
+          </span>
+
+          <div class="resource-row__main">
+            <p class="resource-row__name" data-resource-name>{{ resource.name }}</p>
+            <p class="resource-row__detail" data-resource-detail>{{ resourceDetailLine(resource) }}</p>
+          </div>
+          <span class="resource-row__kind" data-resource-kind-label>
+            {{ resourceKindLabel(resource.kind) }}
+          </span>
+          <span class="resource-row__linked" data-resource-linked>
+            {{ linkedCountLabel(resource.linkedItemCount) }}
+          </span>
+          <div class="resource-row__actions">
+            <button class="resource-row__action" data-resource-link type="button" @click="link(resource)">
+              关联
+            </button>
+            <button
+              class="resource-row__action"
+              data-resource-unlink
+              type="button"
+              :disabled="resource.linkedItemCount === 0"
+              @click="unlink(resource)"
+            >
+              解除
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <ResourceLinkPicker
+      v-if="pickerOpen && pickerResource !== null"
+      :mode="pickerMode"
+      :resource="pickerResource"
+      :targets="targets"
+      :loading="targetsLoading"
+      :saving="saving"
+      :error="pickerError"
+      @close="store.closePicker()"
+      @confirm="confirmTarget"
+    />
+
+    <AddUrlDialog
+      v-if="urlOpen"
+      :saving="saving"
+      :error="error"
+      @close="urlOpen = false"
+      @submit="submitUrl"
+    />
+  </main>
+</template>
+
+<style scoped>
+.resources-page {
+  height: 100%;
+  padding: var(--board-inset);
+  background: var(--color-board-bg);
+}
+
+.resources {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-board-bg);
+}
+
+.resources__header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-group);
+  padding: 12px 22px 6px;
+}
+
+.resources__brand {
+  margin: 0;
+  color: var(--color-muted);
+  font-family: var(--font-hand);
+  font-size: 15px;
+  letter-spacing: 1px;
+  transform: rotate(-1.4deg);
+}
+
+.resources__count {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+}
+
+.resources__actions {
+  display: flex;
+  gap: var(--space-control);
+  margin-left: auto;
+}
+
+.resources__button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  cursor: pointer;
+}
+
+.resources__button:hover {
+  background: var(--color-hover-fill);
+}
+
+.resources__toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-control);
+  padding: 4px 22px 8px;
+}
+
+.resources__search {
+  width: 240px;
+  min-height: var(--hit-area-min);
+  padding: 6px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-paper-white);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+}
+
+.resources__filters {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 3px;
+}
+
+.resources__filter {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  cursor: pointer;
+}
+
+.resources__filter:hover {
+  background: var(--color-hover-fill);
+}
+
+.resources__filter.is-active {
+  border-color: var(--color-line);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.resources__notice {
+  margin: 0 22px 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: rgba(250, 249, 244, 0.9);
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+}
+
+.resources__notice.is-success {
+  border-color: rgba(53, 101, 89, 0.4);
+  color: var(--color-accent);
+}
+
+.resources__error {
+  margin: 0 22px 6px;
+  color: var(--color-error);
+  font-size: var(--text-aux);
+}
+
+.resources__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 64px;
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.resources__empty {
+  margin: 28px 22px;
+  color: var(--color-muted);
+  font-size: var(--text-body);
+}
+
+.resource-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-control);
+  padding: 8px 22px;
+  border-bottom: 1px solid var(--color-line-soft);
+}
+
+.resource-row:hover {
+  background: rgba(255, 253, 246, 0.7);
+}
+
+.resource-row__icon {
+  display: flex;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 6px;
+  background: var(--color-paper-white);
+  color: var(--color-muted);
+}
+
+.resource-row__icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.resource-row__main {
+  min-width: 0;
+  flex: 1;
+}
+
+.resource-row__name {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: var(--text-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-row__detail {
+  margin: 1px 0 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-row__kind {
+  flex: none;
+  min-width: 58px;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  text-align: right;
+}
+
+.resource-row__linked {
+  flex: none;
+  min-width: 74px;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  text-align: right;
+}
+
+.resource-row__actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.resource-row__action {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  cursor: pointer;
+}
+
+.resource-row__action:hover:not(:disabled) {
+  background: var(--color-hover-fill);
+}
+
+.resource-row__action:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+@media (max-width: 1100px) {
+  .resources__search {
+    width: 180px;
+  }
+
+  .resource-row {
+    gap: 6px;
+    padding: 8px 14px;
+  }
+
+  .resource-row__kind {
+    min-width: 46px;
+  }
+
+  .resource-row__linked {
+    min-width: 62px;
+  }
+}
+</style>

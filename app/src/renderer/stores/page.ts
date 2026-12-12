@@ -1,8 +1,8 @@
-/** 主页面切换（白板 / 日历）：App.vue 按它决定渲染哪个主视图。 */
+/** 主页面切换（白板 / 日历 / 资源库）：App.vue 据此用 v-show 保留三个页面各自状态。 */
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 
-export type AppPage = 'board' | 'calendar'
+export type AppPage = 'board' | 'calendar' | 'resources'
 
 export const usePageStore = defineStore('page', () => {
   const currentPage = ref<AppPage>('board')
@@ -15,5 +15,9 @@ export const usePageStore = defineStore('page', () => {
     currentPage.value = 'calendar'
   }
 
-  return { currentPage, goBoard, goCalendar }
+  function goResources(): void {
+    currentPage.value = 'resources'
+  }
+
+  return { currentPage, goBoard, goCalendar, goResources }
 })

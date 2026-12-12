@@ -1,0 +1,291 @@
+/**
+ * 资源库页唯一状态源：列表/筛选/搜索、导入去重提示、网址、关联与解除。
+ *
+ * 关联目标来自现有只读入口：`calendar.candidates()`（任务/子任务/重复任务）+
+ * `board.listBookTray()`（便签本）。契约暂无“查某资源关联清单”的命令，因此解除只按
+ * 已知上下文里的一个事项解除；总数用 `ResourceDto.linkedItemCount` 展示。
+ */
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+
+import type {
+  ItemKind,
+  LinkResourceInput,
+  ResourceDto,
+  ResourceFilter,
+} from '../../shared/api'
+import { boardDataSource, calendarDataSource, resourceDataSource } from '../data'
+import type { BoardDataSource } from '../data/BoardDataSource'
+import type { CalendarDataSource } from '../data/CalendarDataSource'
+import { isBoardDataError } from '../data/errors'
+import type { ResourceDataSource } from '../data/ResourceDataSource'
+
+export type ResourceTargetKind = ItemKind | 'book'
+
+export interface ResourceTarget {
+  id: string
+  name: string
+  kind: ResourceTargetKind
+  /** 子任务显示所属本名；其它为空。 */
+  parentTitle: string | null
+}
+
+function mapResourceError(error: unknown): string {
+  if (!isBoardDataError(error)) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  switch (error.code) {
+    case 'BUSY':
+      return '数据库忙，请重试'
+    case 'IO_FAILED':
+      return `数据库不可用：${error.message}`
+    case 'INVALID_INPUT':
+    case 'API_FAILED':
+    case 'REFERENCED':
+    case 'STALE_VERSION':
+    case 'NOT_IMPLEMENTED':
+    default:
+      return error.message
+  }
+}
+
+function validHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim())
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+export const useResourcesStore = defineStore('resources', () => {
+  let dataSource: ResourceDataSource = resourceDataSource
+  let calendarSource: Pick<CalendarDataSource, 'candidates'> = calendarDataSource
+  let boardSource: Pick<BoardDataSource, 'listBookTray'> = boardDataSource
+
+  const filter = ref<ResourceFilter>('all')
+  const query = ref('')
+  const resources = ref<ResourceDto[]>([])
+  const loading = ref(false)
+  const error = ref<string | null>(null)
+  /** 导入/新增/关联的即时提示（成功或去重）。 */
+  const notice = ref<string | null>(null)
+  const noticeTone = ref<'info' | 'success'>('info')
+
+  /** 关联/解除选择器。 */
+  const pickerOpen = ref(false)
+  const pickerMode = ref<'link' | 'unlink'>('link')
+  const pickerResource = ref<ResourceDto | null>(null)
+  const targets = ref<ResourceTarget[]>([])
+  const targetsLoading = ref(false)
+  const pickerError = ref<string | null>(null)
+  const saving = ref(false)
+
+  const visibleCount = computed(() => resources.value.length)
+
+  function setSource(source: ResourceDataSource): void {
+    dataSource = source
+  }
+
+  /** 测试注入关联目标来源（默认现有 calendar/board 数据源）。 */
+  function setTargetSources(
+    sources: {
+      candidates?: Pick<CalendarDataSource, 'candidates'>
+      books?: Pick<BoardDataSource, 'listBookTray'>
+    },
+  ): void {
+    if (sources.candidates !== undefined) calendarSource = sources.candidates
+    if (sources.books !== undefined) boardSource = sources.books
+  }
+
+  async function load(): Promise<void> {
+    loading.value = true
+    error.value = null
+    try {
+      resources.value = await dataSource.list({
+        filter: filter.value,
+        query: query.value,
+      })
+    } catch (caught) {
+      error.value = mapResourceError(caught)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  function setFilter(next: ResourceFilter): void {
+    filter.value = next
+    void load()
+  }
+
+  function setQuery(next: string): void {
+    query.value = next
+    void load()
+  }
+
+  function setNotice(message: string | null, tone: 'info' | 'success' = 'info'): void {
+    notice.value = message
+    noticeTone.value = tone
+  }
+
+  /** 导入文件：逐条入列；deduped 只提示“已存在”，不重复展示为新资源。 */
+  async function importFiles(): Promise<number> {
+    loading.value = true
+    error.value = null
+    notice.value = null
+    try {
+      const imported = await dataSource.pickAndImport()
+      const fresh = imported.filter((entry) => !entry.deduped)
+      const deduped = imported.filter((entry) => entry.deduped)
+      await load()
+      if (imported.length === 0) {
+        setNotice('没有选择文件')
+        return 0
+      }
+      const parts: string[] = []
+      if (fresh.length > 0) parts.push(`已导入 ${fresh.length} 个文件`)
+      if (deduped.length > 0) {
+        const names = deduped.map((entry) => entry.resource.name).join('、')
+        parts.push(`已存在同内容副本：${names}`)
+      }
+      setNotice(parts.join('；'), fresh.length > 0 ? 'success' : 'info')
+      return fresh.length
+    } catch (caught) {
+      error.value = mapResourceError(caught)
+      return 0
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /** 添加网址：名称必填、仅 http/https（本地先校验，数据层再校验一次）。 */
+  async function addUrl(name: string, url: string): Promise<boolean> {
+    const trimmedName = name.trim()
+    const trimmedUrl = url.trim()
+    if (trimmedName === '') {
+      error.value = '名称不能为空'
+      return false
+    }
+    if (!validHttpUrl(trimmedUrl)) {
+      error.value = '网址需以 http:// 或 https:// 开头'
+      return false
+    }
+    saving.value = true
+    error.value = null
+    notice.value = null
+    try {
+      await dataSource.addUrl({ name: trimmedName, url: trimmedUrl })
+      await load()
+      setNotice(`已添加网址「${trimmedName}」`, 'success')
+      return true
+    } catch (caught) {
+      error.value = mapResourceError(caught)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  async function loadTargets(): Promise<void> {
+    targetsLoading.value = true
+    pickerError.value = null
+    try {
+      const [candidates, books] = await Promise.all([
+        calendarSource.candidates(),
+        boardSource.listBookTray(),
+      ])
+      const merged = new Map<string, ResourceTarget>()
+      for (const candidate of candidates) {
+        merged.set(candidate.id, {
+          id: candidate.id,
+          name: candidate.title,
+          kind: candidate.kind,
+          parentTitle: candidate.parentTitle,
+        })
+      }
+      for (const book of books) {
+        merged.set(book.id, {
+          id: book.id,
+          name: book.title,
+          kind: 'book',
+          parentTitle: null,
+        })
+      }
+      targets.value = [...merged.values()].sort((a, b) =>
+        a.kind === b.kind ? (a.name < b.name ? -1 : 1) : a.kind < b.kind ? -1 : 1,
+      )
+    } catch (caught) {
+      pickerError.value = mapResourceError(caught)
+    } finally {
+      targetsLoading.value = false
+    }
+  }
+
+  function openPicker(resource: ResourceDto, mode: 'link' | 'unlink'): void {
+    pickerMode.value = mode
+    pickerResource.value = resource
+    pickerOpen.value = true
+    pickerError.value = null
+    void loadTargets()
+  }
+
+  function closePicker(): void {
+    pickerOpen.value = false
+    pickerResource.value = null
+    targets.value = []
+    pickerError.value = null
+  }
+
+  /** 选中一个事项：关联或解除，然后重拉列表让 linkedItemCount 就地刷新。 */
+  async function confirmTarget(target: ResourceTarget): Promise<boolean> {
+    const resource = pickerResource.value
+    if (resource === null) return false
+    saving.value = true
+    pickerError.value = null
+    try {
+      const input: LinkResourceInput = { resourceId: resource.id, itemId: target.id }
+      if (pickerMode.value === 'link') await dataSource.link(input)
+      else await dataSource.unlink(input)
+      await load()
+      closePicker()
+      const verb = pickerMode.value === 'link' ? '已关联' : '已解除'
+      // pickerMode 在 closePicker 前语义仍是本次操作。
+      setNotice(`${verb}「${target.name}」`, 'success')
+      return true
+    } catch (caught) {
+      pickerError.value = mapResourceError(caught)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  return {
+    filter,
+    query,
+    resources,
+    loading,
+    error,
+    notice,
+    noticeTone,
+    pickerOpen,
+    pickerMode,
+    pickerResource,
+    targets,
+    targetsLoading,
+    pickerError,
+    saving,
+    visibleCount,
+    setSource,
+    setTargetSources,
+    load,
+    setFilter,
+    setQuery,
+    setNotice,
+    importFiles,
+    addUrl,
+    openPicker,
+    closePicker,
+    confirmTarget,
+  }
+})

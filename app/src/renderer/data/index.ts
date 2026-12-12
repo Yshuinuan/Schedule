@@ -8,10 +8,13 @@
 import type { AppApi } from '../../shared/api'
 import type { BoardDataSource } from './BoardDataSource'
 import type { CalendarDataSource } from './CalendarDataSource'
+import type { ResourceDataSource } from './ResourceDataSource'
 import { createIpcCalendarDataSource } from './calendarIpcDataSource'
 import { createMemoryCalendarDataSource } from './calendarMemoryDataSource'
 import { createIpcDataSource } from './ipcDataSource'
 import { createMemoryDataSource } from './memoryDataSource'
+import { createIpcResourceDataSource } from './resourceIpcDataSource'
+import { createMemoryResourceDataSource } from './resourceMemoryDataSource'
 
 /** 读取 preload 注入的 `window.api`；没有（单测/浏览器预览）返回 undefined。 */
 export function readInjectedApi(): AppApi | undefined {
@@ -37,3 +40,13 @@ export function createCalendarDataSource(
 
 /** 日历页与 store 实际使用的单例。 */
 export const calendarDataSource: CalendarDataSource = createCalendarDataSource()
+
+/** 资源库数据源工厂：有 window.api 走 IPC，否则内存实现。 */
+export function createResourceDataSource(
+  api: AppApi | undefined = readInjectedApi(),
+): ResourceDataSource {
+  return api ? createIpcResourceDataSource(api) : createMemoryResourceDataSource()
+}
+
+/** 资源库页与 store 实际使用的单例。 */
+export const resourceDataSource: ResourceDataSource = createResourceDataSource()
