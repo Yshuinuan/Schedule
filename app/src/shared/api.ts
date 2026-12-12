@@ -152,6 +152,65 @@ export interface SeriesDto {
   version: number;
 }
 
+/**
+ * 固定日程（阶段 3 波 1，单次日程；重复日程实例由波 2 物化后同样用本 DTO 返回）。
+ * 时间边界：`allDay = true` 时 `startLocal/endLocal` **必须为 null**（只按日期占位）；
+ * `allDay = false` 时两者**必填**，本地时间 `YYYY-MM-DDTHH:mm`，且 `endLocal > startLocal`（半开区间，不含 endLocal 那一刻）。
+ */
+export interface FixedEventDto {
+  id: string;
+  seriesId: string | null;          // 来自重复日程时为 series.id；单次日程为 null
+  originDay: Day;                   // 生成键里的原发生日（单次日程 = eventDay）
+  title: string;
+  description: string;
+  eventDay: Day;                    // 该次所在的本地日期
+  allDay: boolean;                  // true 时 startLocal/endLocal 必须为 null
+  startLocal: string | null;        // 本地 'YYYY-MM-DDTHH:mm'，半开区间起点；allDay=true 时必须为 null
+  endLocal: string | null;          // 半开区间终点，必须 > startLocal；allDay=true 时必须为 null
+  cancelled: boolean;
+  version: number;
+}
+
+/**
+ * 截止提醒：只是 `item.due_day` 的**投影**，用于在日历上标截止（划线/提示）。
+ * **不占时间轴、不参与空闲时间计算**；`statusOnDay` 沿用 `board.get` 的按日折叠口径（该日生效状态）。
+ */
+export interface DeadlineDto {
+  itemId: string;
+  dueDay: Day;
+  title: string;
+  kind: ItemKind;                   // task / book / repeat（只有带 due_day 的事项会出现）
+  statusOnDay: TaskStatus;          // 该日的生效状态，用于划线
+}
+
+/**
+ * 日历区间查询结果。
+ * 区间语义：`startDay` 与 `endDay` 两端都**含**（等价于查询 `[startDay, endDay + 1 天)` 的本地日期闭区间）。
+ */
+export interface CalendarRangeDto {
+  startDay: Day;                    // 含
+  endDay: Day;                      // 含（查询语义为 [startDay, endDay + 1 天)）
+  events: FixedEventDto[];
+  deadlines: DeadlineDto[];
+}
+
+/**
+ * 创建/修改固定日程（新建与修改共用；改期也走这里，单次改期保留 id）。
+ * - `id` 省略 = 新建；id 存在时必须带 `expectedVersion`（版本不符 → `STALE_VERSION`）。
+ * - `allDay = true`：`startLocal/endLocal` 必须为 null（或省略）。
+ * - `allDay = false`：`startLocal/endLocal` 必填，本地 `YYYY-MM-DDTHH:mm`，且 `endLocal > startLocal`。
+ */
+export interface SaveEventInput {
+  id?: string;
+  eventDay: Day;
+  title: string;                    // trim 后 1–200
+  description?: string;
+  allDay: boolean;
+  startLocal?: string | null;
+  endLocal?: string | null;
+  expectedVersion?: number;         // id 存在时必填
+}
+
 export type AppErrorCode =
   | 'INVALID_INPUT' | 'STALE_VERSION' | 'REFERENCED' | 'BUSY' | 'IO_FAILED' | 'API_FAILED'
   | 'NOT_IMPLEMENTED';                       // 本轮 P0 桩用，P1 实现后不再返回
@@ -210,5 +269,16 @@ export interface AppApi {
   series: {
     create(input: CreateRepeatInput): Promise<Result<SeriesDto>>;
     skip(input: { seriesId: string; originDay: Day }): Promise<Result<void>>;
+  };
+  calendar: {
+    /**
+     * 取区间内的固定日程与截止提醒。
+     * - **`startDay` 与 `endDay` 两端都含**；实现按 `[startDay, endDay + 1 天)` 查询。
+     * - `deadlines` 只是 `item.due_day` 的投影，**不占时间轴、不参与空闲计算**；
+     *   其 `statusOnDay` 沿用 `board.get` 的按日折叠口径。
+     */
+    range(input: { startDay: Day; endDay: Day }): Promise<Result<CalendarRangeDto>>;
+    saveEvent(input: SaveEventInput): Promise<Result<FixedEventDto>>;
+    deleteEvent(input: { id: string; expectedVersion: number }): Promise<Result<void>>;
   };
 }

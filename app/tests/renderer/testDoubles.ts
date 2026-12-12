@@ -18,6 +18,7 @@ import type {
   CreateTaskInput,
   Day,
   DeleteInput,
+  FixedEventDto,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
@@ -26,6 +27,7 @@ import type {
   RestoreInput,
   RestoreResult,
   Result,
+  SaveEventInput,
   SeriesDto,
   TaskChangeDto,
   TaskStatus,
@@ -199,6 +201,24 @@ export function makeBookSummary(overrides: Partial<BookSummaryDto> = {}): BookSu
   }
 }
 
+/** 固定日程替身：默认全天（startLocal/endLocal 为 null，符合 allDay=true 契约）。 */
+export function makeFixedEvent(overrides: Partial<FixedEventDto> = {}): FixedEventDto {
+  return {
+    id: 'event-1',
+    seriesId: null,
+    originDay: TEST_DAY,
+    title: '替身日程',
+    description: '',
+    eventDay: TEST_DAY,
+    allDay: true,
+    startLocal: null,
+    endLocal: null,
+    cancelled: false,
+    version: 1,
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -231,6 +251,9 @@ export interface MockApiCalls {
   listArchived: number
   restore: number
   delete: number
+  calendarRange: number
+  calendarSaveEvent: number
+  calendarDeleteEvent: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -246,6 +269,9 @@ export interface MockApiState {
   lastSkipSeriesInput: { seriesId: string; originDay: Day } | null
   lastRestoreInput: RestoreInput | null
   lastDeleteInput: DeleteInput | null
+  lastRangeInput: { startDay: Day; endDay: Day } | null
+  lastSaveEventInput: SaveEventInput | null
+  lastDeleteEventInput: { id: string; expectedVersion: number } | null
 }
 
 /**
@@ -276,6 +302,9 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     listArchived: 0,
     restore: 0,
     delete: 0,
+    calendarRange: 0,
+    calendarSaveEvent: 0,
+    calendarDeleteEvent: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -289,6 +318,9 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastSkipSeriesInput: null,
     lastRestoreInput: null,
     lastDeleteInput: null,
+    lastRangeInput: null,
+    lastSaveEventInput: null,
+    lastDeleteEventInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -521,6 +553,34 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       skip: async (input) => {
         calls.seriesSkip += 1
         state.lastSkipSeriesInput = input
+        return ok(undefined)
+      },
+    },
+    calendar: {
+      range: async (input) => {
+        calls.calendarRange += 1
+        state.lastRangeInput = input
+        return ok({ startDay: input.startDay, endDay: input.endDay, events: [], deadlines: [] })
+      },
+      saveEvent: async (input) => {
+        calls.calendarSaveEvent += 1
+        state.lastSaveEventInput = input
+        return ok(
+          makeFixedEvent({
+            id: input.id ?? 'event-1',
+            eventDay: input.eventDay,
+            title: input.title,
+            description: input.description ?? '',
+            allDay: input.allDay,
+            startLocal: input.startLocal ?? null,
+            endLocal: input.endLocal ?? null,
+            version: (input.expectedVersion ?? 0) + 1,
+          }),
+        )
+      },
+      deleteEvent: async (input) => {
+        calls.calendarDeleteEvent += 1
+        state.lastDeleteEventInput = input
         return ok(undefined)
       },
     },

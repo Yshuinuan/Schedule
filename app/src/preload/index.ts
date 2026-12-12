@@ -7,7 +7,9 @@ import type {
   BoardSnapshotDto,
   BookDetailDto,
   BookSummaryDto,
+  CalendarRangeDto,
   Day,
+  FixedEventDto,
   ItemDetailDto,
   ItemDto,
   RecordResult,
@@ -64,6 +66,13 @@ const api: AppApi = {
   series: {
     create: (input) => invokeWithInput<SeriesDto, typeof input>(CHANNELS.series.create, input),
     skip: (input) => invokeWithInput<void, typeof input>(CHANNELS.series.skip, input),
+  },
+  calendar: {
+    range: (input) => invokeWithInput<CalendarRangeDto, typeof input>(CHANNELS.calendar.range, input),
+    saveEvent: (input) =>
+      invokeWithInput<FixedEventDto, typeof input>(CHANNELS.calendar.saveEvent, input),
+    deleteEvent: (input) =>
+      invokeWithInput<void, typeof input>(CHANNELS.calendar.deleteEvent, input),
   },
 }
 
