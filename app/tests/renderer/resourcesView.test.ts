@@ -335,3 +335,61 @@ describe('ResourcesView：搜索片段与删除引用清单', () => {
     wrapper.unmount()
   })
 })
+
+describe('ResourcesView：切回资源库总是重拉（P2q）', () => {
+  it('首次进入 → 离开 → 列表内容变化 → 切回：重拉被调用且新行直接可见', async () => {
+    const { source } = setup([makeResource({ id: 'r-old', name: '旧资源' })])
+    const wrapper = await mountView()
+    expect(source.calls.list).toBe(1)
+    expect(wrapper.findAll('[data-resource-row]')).toHaveLength(1)
+
+    await wrapper.setProps({ active: false })
+    source.listResult = [
+      makeResource({ id: 'r-old', name: '旧资源' }),
+      makeResource({ id: 'r-new', kind: 'markdown', name: '刚归档的文档', docId: 'doc-1' }),
+    ]
+    await wrapper.setProps({ active: true })
+    await flush()
+    await flush()
+    expect(source.calls.list).toBe(2)
+    expect(wrapper.findAll('[data-resource-row]')).toHaveLength(2)
+    expect(wrapper.text()).toContain('刚归档的文档')
+    wrapper.unmount()
+  })
+
+  it('搜索中切走再切回：保留输入/筛选/滚动，按当前搜索词重搜而非回列表', async () => {
+    const { source } = setup([makeResource({ id: 'r-file', name: '讲义.pdf' })])
+    source.searchResult = [
+      makeSearchHit({
+        resource: makeResource({ id: 'r-md', name: '矩阵笔记', kind: 'markdown', docId: 'doc-1' }),
+        snippet: '«矩阵» 内容',
+        matchedIn: 'content',
+      }),
+    ]
+    const wrapper = await mountView()
+    await wrapper.find('[data-resource-filter="file"]').trigger('click')
+    await flush()
+    await wrapper.find('[data-resource-search]').setValue('矩阵')
+    await later(260)
+    await flush()
+    expect(source.lastSearchInput).toEqual({ query: '矩阵', filter: 'file' })
+
+    const list = wrapper.find('[data-resource-list]').element as HTMLElement
+    list.scrollTop = 120
+    const searchCallsBefore = source.calls.search
+    const listCallsBefore = source.calls.list
+    await wrapper.setProps({ active: false })
+    await wrapper.setProps({ active: true })
+    await flush()
+    await flush()
+
+    expect(source.calls.search).toBe(searchCallsBefore + 1)
+    expect(source.calls.list).toBe(listCallsBefore)
+    expect(source.lastSearchInput).toEqual({ query: '矩阵', filter: 'file' })
+    expect((wrapper.find('[data-resource-search]').element as HTMLInputElement).value).toBe('矩阵')
+    expect(wrapper.find('[data-resource-filter="file"]').classes()).toContain('is-active')
+    expect(list.scrollTop).toBe(120)
+    expect(wrapper.findAll('[data-resource-row]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+})

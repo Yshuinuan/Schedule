@@ -3,7 +3,7 @@
  * 资源库页（第三个主页面）：搜索（200ms 防抖）+ 筛选 + 列表行 + 导入/添加网址 + 关联/解除。
  * 三个页面由 App 用 v-show 保留，本页滚动位置与对话框状态在切页后不丢。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import AddUrlDialog from '../components/AddUrlDialog.vue'
@@ -49,26 +49,22 @@ const {
 } = storeToRefs(store)
 
 const searchInput = ref('')
-const loaded = ref(false)
 const urlOpen = ref(false)
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
-onMountedOnce()
-function onMountedOnce(): void {
-  // 由 active 首次变为 true 时再拉列表（避免应用启动时无谓请求）。
-  if (props.active) {
-    loaded.value = true
-    void store.load()
-  }
-}
+/**
+ * 每次切到资源库页都重拉（与日历页一致）。本地 SQLite 列表很便宜，优先正确：
+ * 用户可能先逛空库、再去白板归档文档/建资源，切回时必须直接看到新行。
+ * 重拉只复用 store 里的搜索词/筛选，不重置输入；列表 DOM 由 v-show 保留滚动位置。
+ */
+onMounted(() => {
+  if (props.active) void store.load()
+})
 
 watch(
   () => props.active,
   (active) => {
-    if (active && !loaded.value) {
-      loaded.value = true
-      void store.load()
-    }
+    if (active) void store.load()
   },
 )
 
