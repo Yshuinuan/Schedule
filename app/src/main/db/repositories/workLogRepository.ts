@@ -112,3 +112,8 @@ export function getWorkTotals(db: SqliteDatabase, itemId: string): WorkTotalsDto
     workLogCount: row.work_log_count,
   }
 }
+
+/** 删除某事项的全部执行记录（永久删除级联用）；返回删除条数。 */
+export function deleteWorkLogsForItem(db: SqliteDatabase, itemId: string): number {
+  return db.prepare('DELETE FROM work_log WHERE item_id = ?').run(itemId).changes
+}

@@ -228,3 +228,11 @@ export function deleteCardByDayAndItem(
     .prepare('DELETE FROM board_card WHERE board_day = ? AND item_id = ?')
     .run(day, itemId).changes
 }
+
+/**
+ * 删除某事项在**所有日期**的摆放（永久删除级联用；重复实例/多日摆放都要清）。
+ * 返回受影响行数。
+ */
+export function deleteCardsByItemId(db: SqliteDatabase, itemId: string): number {
+  return db.prepare('DELETE FROM board_card WHERE item_id = ?').run(itemId).changes
+}

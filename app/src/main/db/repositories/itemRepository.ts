@@ -404,3 +404,11 @@ export function listArchivedBooks(db: SqliteDatabase): ItemDto[] {
     .all() as ItemRow[]
   return rows.map(mapItemRow)
 }
+
+/**
+ * 删除事项行本身（永久删除级联的最后一步）。调用方必须先清掉所有引用它的行
+ * （task_change / work_log / board_card / 子任务），否则外键会拦住。
+ */
+export function deleteItemRow(db: SqliteDatabase, itemId: string): number {
+  return db.prepare('DELETE FROM item WHERE id = ?').run(itemId).changes
+}

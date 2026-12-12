@@ -26,7 +26,7 @@ beforeEach(async () => {
   items = createItemService({ db: temp.db, clock: temp.clock })
   books = createBookService({ db: temp.db, clock: temp.clock })
   activity = createItemActivityService({ db: temp.db, clock: temp.clock })
-  archive = createArchiveService({ db: temp.db })
+  archive = createArchiveService({ db: temp.db, clock: temp.clock })
 })
 
 afterEach(() => {
@@ -140,7 +140,7 @@ describe('item.listArchived', () => {
     completeTask('任务二')
 
     const counting = createCountingDatabase(temp.db)
-    const countingArchive = createArchiveService({ db: counting.db })
+    const countingArchive = createArchiveService({ db: counting.db, clock: temp.clock })
     const result = countingArchive.listArchived()
 
     expect(result.items).toHaveLength(2)

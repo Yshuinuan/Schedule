@@ -7,6 +7,7 @@ import type { ItemActivityService } from '../../services/transitionService'
 import type { ItemService } from '../../services/itemService'
 import { registerHandler } from '../router'
 import {
+  archiveItemCommandSchema,
   createPlainNoteSchema,
   createTaskSchema,
   itemIdSchema,
@@ -33,4 +34,10 @@ export function registerItemHandlers(
   registerHandler(CHANNELS.item.record, recordSchema, (input) => activityService.record(input))
   registerHandler(CHANNELS.item.detail, itemIdSchema, (itemId) => activityService.detail(itemId))
   registerHandler(CHANNELS.item.listArchived, z.void(), () => archiveService.listArchived())
+  registerHandler(CHANNELS.item.restore, archiveItemCommandSchema, (input) =>
+    archiveService.restore(input),
+  )
+  registerHandler(CHANNELS.item.delete, archiveItemCommandSchema, (input) =>
+    archiveService.delete(input),
+  )
 }

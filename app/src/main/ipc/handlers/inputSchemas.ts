@@ -246,3 +246,12 @@ export const seriesSkipSchema = z.object({
   seriesId: idSchema,
   originDay: daySchema,
 })
+
+/**
+ * `item.restore` / `item.delete` 共用入参：明确事项 id + 预期版本。
+ * 两者都只允许已归档事项（服务层校验，活动项 → INVALID_INPUT）。
+ */
+export const archiveItemCommandSchema = z.object({
+  itemId: idSchema,
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+})

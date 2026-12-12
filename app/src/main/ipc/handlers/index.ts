@@ -31,7 +31,7 @@ export const registerAllHandlers = (): void => {
   const activityService = createItemActivityService({ db, clock })
   const bookService = createBookService({ db, clock })
   const seriesService = createSeriesService({ db, clock })
-  const archiveService = createArchiveService({ db })
+  const archiveService = createArchiveService({ db, clock })
 
   registerAppHandlers(clock)
   registerItemHandlers(itemService, activityService, archiveService)

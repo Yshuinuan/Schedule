@@ -125,6 +125,16 @@ export interface StatusFoldRow {
   readonly effectiveDay: Day
 }
 
+/**
+ * 删除某事项的全部状态事件（永久删除级联用）。
+ * `reverses_id` 是自引用外键：先把本事项事件的 `reverses_id` 置 NULL 再删，
+ * 否则外键会拦住删除。
+ */
+export function deleteChangesForItem(db: SqliteDatabase, itemId: string): number {
+  db.prepare('UPDATE task_change SET reverses_id = NULL WHERE item_id = ?').run(itemId)
+  return db.prepare('DELETE FROM task_change WHERE item_id = ?').run(itemId).changes
+}
+
 /** 某个白板日在首次变更之前的历史状态行（from_state 基线）。 */
 export interface StatusBaselineRow {
   readonly itemId: string

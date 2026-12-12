@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   addChildSchema,
+  archiveItemCommandSchema,
   bookIdSchema,
   confirmBookDoneSchema,
   createBookSchema,
@@ -362,5 +363,23 @@ describe('createRepeatSchema / seriesSkipSchema', () => {
     expect(
       seriesSkipSchema.safeParse({ seriesId: 'series-1', originDay: '2026-2-3' }).success,
     ).toBe(false)
+  })
+})
+
+describe('archiveItemCommandSchema（item.restore / item.delete）', () => {
+  it('要求非空 itemId 与正整数 expectedVersion', () => {
+    expect(
+      archiveItemCommandSchema.safeParse({ itemId: 'task-1', expectedVersion: 1 }).success,
+    ).toBe(true)
+    expect(archiveItemCommandSchema.safeParse({ itemId: '', expectedVersion: 1 }).success).toBe(
+      false,
+    )
+    expect(archiveItemCommandSchema.safeParse({ itemId: 'task-1', expectedVersion: 0 }).success).toBe(
+      false,
+    )
+    expect(
+      archiveItemCommandSchema.safeParse({ itemId: 'task-1', expectedVersion: 1.5 }).success,
+    ).toBe(false)
+    expect(archiveItemCommandSchema.safeParse({ itemId: 'task-1' }).success).toBe(false)
   })
 })
