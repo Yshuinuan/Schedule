@@ -14,8 +14,14 @@ import {
   listDocumentRevisions,
   updateDocument,
 } from '../db/repositories/documentRepository'
+import {
+  findMarkdownResourceByDocId,
+  insertResource,
+  updateResourceName,
+} from '../db/repositories/resourceRepository'
 import type { Clock } from './clock'
 import { MAX_BODY_MD_LENGTH, MAX_TITLE_LENGTH } from './itemService'
+import { createResourceSearchService, type ResourceSearchService } from './resourceSearchService'
 
 /**
  * 白板文档服务（阶段 4 波 1，R13/R26）。
@@ -85,7 +91,61 @@ function requireExpectedVersion(value: number | undefined): number {
   return value
 }
 
+/** 归档后资源库里的显示名（文档无标题时）。 */
+export const UNNAMED_DOCUMENT_RESOURCE_NAME = '未命名文档'
+
 export function createDocumentService({ db, clock }: DocumentServiceDeps): DocumentService {
+  const searchService: ResourceSearchService = createResourceSearchService({ db, clock })
+
+  /** 文档标题 → 资源库显示名（空标题用「未命名文档」）。 */
+  function resourceNameFor(doc: DocumentDto): string {
+    const title = doc.title.trim()
+    return title.length > 0 ? title : UNNAMED_DOCUMENT_RESOURCE_NAME
+  }
+
+  /**
+   * 归档即入资源库（R26）：
+   * - 该文档尚无 markdown 资源行 → 建一条（name=标题/未命名文档、doc_id 指回）；
+   * - 已有 → 复用（幂等，重复归档不产生第二条），并把 name 同步为当前标题；
+   * - 两种情况都立即 reindex，让 `resource.search` 能按正文搜到。
+   */
+  function ensureMarkdownResource(doc: DocumentDto): void {
+    const desiredName = resourceNameFor(doc)
+    const existing = findMarkdownResourceByDocId(db, doc.id)
+    if (existing === null) {
+      const resourceId = randomUUID()
+      insertResource(db, {
+        id: resourceId,
+        kind: 'markdown',
+        name: desiredName,
+        assetId: null,
+        canonicalUrl: null,
+        docId: doc.id,
+        createdAt: clock.now().toISOString(),
+      })
+      searchService.reindexResource(resourceId)
+      return
+    }
+    if (existing.name !== desiredName) {
+      updateResourceName(db, existing.id, desiredName)
+    }
+    searchService.reindexResource(existing.id)
+  }
+
+  /**
+   * 文档保存后同步「已存在的」markdown 资源（不新建）：改名跟随 + 刷新索引指纹；
+   * 尚未归档的文档还没有资源行，这里什么都不做。
+   */
+  function syncExistingMarkdownResource(doc: DocumentDto): void {
+    const existing = findMarkdownResourceByDocId(db, doc.id)
+    if (existing === null) return
+    const desiredName = resourceNameFor(doc)
+    if (existing.name !== desiredName) {
+      updateResourceName(db, existing.id, desiredName)
+    }
+    searchService.reindexResource(existing.id)
+  }
+
   return {
     create(input) {
       if (input.id !== undefined) {
@@ -142,6 +202,8 @@ export function createDocumentService({ db, clock }: DocumentServiceDeps): Docum
         if (updated === null) {
           throw new Error('保存文档后未能读回，数据库状态异常')
         }
+        // 已归档文档在资源库里有 markdown 资源行：改名跟随 + 刷新索引（正文版本也变）。
+        syncExistingMarkdownResource(updated)
         return updated
       })
     },
@@ -172,6 +234,8 @@ export function createDocumentService({ db, clock }: DocumentServiceDeps): Docum
         if (archived === null) {
           throw new Error('归档文档后未能读回，数据库状态异常')
         }
+        // R26：归档即入资源库（幂等复用 + 立即 reindex），使库中可搜索/跨日引用。
+        ensureMarkdownResource(archived)
         return archived
       })
     },

@@ -210,13 +210,15 @@ describe('resource.delete：REFERENCED 非破坏性拒绝', () => {
     const error = captureAppError(() => resources.delete({ resourceId: 'md-card-ref' }))
     expect(error.code).toBe('REFERENCED')
     expect((error.conflict as ResourceDeleteImpactDto).docCardDays).toEqual([TEST_DAY])
-    expect(countRows('resource')).toBe(1)
+    // archive 现在会自动建一条 markdown 资源（P1p），所以这里共 2 条：自动那条 + 手工 md-card-ref。
+    expect(countRows('resource')).toBe(2)
     expect(countRows('document')).toBe(1)
 
     // 移除文档卡后可删资源；document 必须仍在（正文属文档）。
     boards.removeDocument({ day: TEST_DAY, docId: doc.id })
     resources.delete({ resourceId: 'md-card-ref' })
-    expect(countRows('resource')).toBe(0)
+    // 只剩 archive 自动建的那条 markdown 资源，document 仍在。
+    expect(countRows('resource')).toBe(1)
     expect(countRows('document')).toBe(1)
     expect(documents.detail(doc.id).doc.title).toBe('文档')
   })

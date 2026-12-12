@@ -177,6 +177,31 @@ export function findResourceById(db: SqliteDatabase, resourceId: string): Resour
   return row === undefined ? null : mapResourceJoinRow(row)
 }
 
+/** 按文档 id 取对应的 markdown 资源（归档入资源库的幂等查重点）；不存在返回 null。 */
+export function findMarkdownResourceByDocId(
+  db: SqliteDatabase,
+  docId: string,
+): ResourceDto | null {
+  const row = db
+    .prepare(
+      `${RESOURCE_JOIN_SQL}
+       WHERE r.kind = 'markdown' AND r.doc_id = ?
+       ORDER BY r.created_at ASC, r.id ASC
+       LIMIT 1`,
+    )
+    .get(docId) as ResourceJoinRow | undefined
+  return row === undefined ? null : mapResourceJoinRow(row)
+}
+
+/** 同步资源显示名（文档改名后跟随）；返回受影响行数。 */
+export function updateResourceName(
+  db: SqliteDatabase,
+  resourceId: string,
+  name: string,
+): number {
+  return db.prepare('UPDATE resource SET name = ? WHERE id = ?').run(name, resourceId).changes
+}
+
 /** 关联资源到事项；已关联（主键冲突）时幂等成功。 */
 export function linkItemResource(
   db: SqliteDatabase,
