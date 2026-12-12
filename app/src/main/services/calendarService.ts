@@ -9,6 +9,7 @@ import type {
   FixedEventDto,
   ItemKind,
   SaveEventInput,
+  SchedulableItemDto,
 } from '../../shared/api'
 import { addDays, isValidDay } from '../../shared/date'
 import { throwAppError } from '../../shared/validation'
@@ -21,7 +22,7 @@ import {
   listFixedEventsInRange,
   updateFixedEvent,
 } from '../db/repositories/eventRepository'
-import { listDeadlineItemsInRange } from '../db/repositories/itemRepository'
+import { listDeadlineItemsInRange, listSchedulableCandidates } from '../db/repositories/itemRepository'
 import { listPlanBlocksInTimeRange } from '../db/repositories/planBlockRepository'
 import {
   MAX_BODY_MD_LENGTH,
@@ -29,6 +30,7 @@ import {
   MIN_TITLE_LENGTH,
 } from './itemService'
 import { isValidLocalDateTime, localDayOf } from './localDateTime'
+import { materializeEventSeriesForRange } from './seriesMaterializer'
 import { foldStatusOnDay, groupChangesByItem } from './statusFold'
 
 /**
@@ -185,6 +187,7 @@ export interface CalendarService {
   range(input: { startDay: Day; endDay: Day }): CalendarRangeDto
   saveEvent(input: SaveEventInput): FixedEventDto
   deleteEvent(input: { id: string; expectedVersion: number }): void
+  candidates(): SchedulableItemDto[]
 }
 
 export interface CalendarServiceDeps {
@@ -199,18 +202,27 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
       if (startDay > endDay) {
         throwAppError('INVALID_INPUT', '区间开始日不能晚于结束日', false)
       }
-      // 两端都含 ⇒ [startDay, endDay + 1 天)。
-      const endDayExclusive = addDays(endDay, 1)
-      // 块按实际时间交集查：区间 = [startDay 00:00, endDay+1 00:00)；跨日块两天都命中。
-      const rangeStartLocal = `${startDay}T00:00`
-      const rangeEndLocal = `${endDayExclusive}T00:00`
-      return {
-        startDay,
-        endDay,
-        events: listFixedEventsInRange(db, startDay, endDayExclusive),
-        deadlines: listDeadlines(db, startDay, endDayExclusive),
-        blocks: listPlanBlocksInTimeRange(db, rangeStartLocal, rangeEndLocal),
-      }
+      // 与读同一事务：先物化区间内到期的重复日程实例（幂等），再读 events/deadlines/blocks。
+      return withImmediateTransaction(db, () => {
+        materializeEventSeriesForRange(db, startDay, endDay)
+        // 两端都含 ⇒ [startDay, endDay + 1 天)。
+        const endDayExclusive = addDays(endDay, 1)
+        // 块按实际时间交集查：区间 = [startDay 00:00, endDay+1 00:00)；跨日块两天都命中。
+        const rangeStartLocal = `${startDay}T00:00`
+        const rangeEndLocal = `${endDayExclusive}T00:00`
+        return {
+          startDay,
+          endDay,
+          events: listFixedEventsInRange(db, startDay, endDayExclusive),
+          deadlines: listDeadlines(db, startDay, endDayExclusive),
+          blocks: listPlanBlocksInTimeRange(db, rangeStartLocal, rangeEndLocal),
+        }
+      })
+    },
+
+    candidates() {
+      // 全库未归档可排期项（task/child/repeat），不受「今天板上」限制。
+      return listSchedulableCandidates(db)
     },
 
     saveEvent(input) {

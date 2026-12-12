@@ -1,6 +1,6 @@
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
-import type { Day, ItemDto, ItemKind, TaskStatus } from '../../../shared/api'
+import type { Day, ItemDto, ItemKind, SchedulableItemDto, TaskStatus } from '../../../shared/api'
 
 /**
  * item 表仓储：只做 SQL 与 snake_case ↔ camelCase 映射，不嵌业务规则。
@@ -455,5 +455,44 @@ export function listDeadlineItemsInRange(
     title: row.title,
     dueDay: row.due_day,
     status: row.status,
+  }))
+}
+
+/**
+ * 可排期候选（`calendar.candidates`）：**全库** `archived=0 AND kind IN ('task','child','repeat')`，
+ * **不受「今天板上」限制**（跨日期/跨板面的任务都要能选来排期）。
+ * 子任务 `parentTitle` 用 LEFT JOIN 一次带出所属本标题（无 N+1）。
+ * 排序：kind（task → child → repeat）、title、id。
+ */
+export function listSchedulableCandidates(db: SqliteDatabase): SchedulableItemDto[] {
+  const rows = db
+    .prepare(
+      `SELECT i.id AS id,
+              i.kind AS kind,
+              i.title AS title,
+              i.status AS status,
+              CASE WHEN i.kind = 'child' THEN p.title ELSE NULL END AS parent_title
+       FROM item i
+       LEFT JOIN item p ON p.id = i.parent_id
+       WHERE i.archived = 0
+         AND i.kind IN ('task', 'child', 'repeat')
+       ORDER BY CASE i.kind WHEN 'task' THEN 0 WHEN 'child' THEN 1 ELSE 2 END,
+                i.title ASC,
+                i.id ASC`,
+    )
+    .all() as Array<{
+    readonly id: string
+    readonly kind: 'task' | 'child' | 'repeat'
+    readonly title: string
+    readonly status: TaskStatus
+    readonly parent_title: string | null
+  }>
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    parentTitle: row.parent_title,
+    status: row.status,
+    archived: false,
   }))
 }

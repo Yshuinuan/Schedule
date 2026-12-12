@@ -248,6 +248,22 @@ export const seriesSkipSchema = z.object({
 })
 
 /**
+ * `series.createEvent` 入参（重复日程）：标题/说明/全天/时刻 + 复用重复规则。
+ * 时刻为仅时分 `HH:mm`，非全天必填且 `endLocalTime > startLocalTime`（同日，跨午夜不支持）。
+ */
+export const createEventSeriesSchema = z.object({
+  title: titleSchema('重复日程标题'),
+  description: z
+    .string()
+    .max(MAX_BODY_MD_LENGTH, `重复日程说明不能超过 ${MAX_BODY_MD_LENGTH} 字符`)
+    .optional(),
+  allDay: z.boolean(),
+  startLocalTime: z.string().nullable().optional(),
+  endLocalTime: z.string().nullable().optional(),
+  rule: repeatRuleSchema,
+})
+
+/**
  * `item.restore` / `item.delete` 共用入参：明确事项 id + 预期版本。
  * 两者都只允许已归档事项（服务层校验，活动项 → INVALID_INPUT）。
  */

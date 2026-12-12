@@ -1,6 +1,7 @@
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
 import type { Day, FixedEventDto } from '../../../shared/api'
+import { seriesOriginKey } from './seriesRepository'
 
 /**
  * fixed_event 表仓储：单次固定日程读写（重复日程实例由波 2 物化后复用本表/DTO）。
@@ -183,4 +184,85 @@ export function listFixedEventsInRange(
     )
     .all({ startDay, endDayExclusive }) as FixedEventRow[]
   return rows.map(mapFixedEventRow)
+}
+
+/**
+ * 幂等插入重复日程实例：`INSERT OR IGNORE` 依赖 `(series_id, origin_day)` 唯一索引，
+ * 已存在则静默跳过（返回 false），避免物化前先读一次造成 N+1。
+ */
+export function insertFixedEventIfAbsent(
+  db: SqliteDatabase,
+  params: InsertFixedEventParams,
+): boolean {
+  const changes = db
+    .prepare(
+      `INSERT OR IGNORE INTO fixed_event
+         (id, series_id, origin_day, title, description, event_day,
+          all_day, start_local, end_local, cancelled, version)
+       VALUES
+         (@id, @seriesId, @originDay, @title, @description, @eventDay,
+          @allDay, @startLocal, @endLocal, @cancelled, @version)`,
+    )
+    .run({
+      id: params.id,
+      seriesId: params.seriesId,
+      originDay: params.originDay,
+      title: params.title,
+      description: params.description,
+      eventDay: params.eventDay,
+      allDay: params.allDay ? 1 : 0,
+      startLocal: params.startLocal,
+      endLocal: params.endLocal,
+      cancelled: params.cancelled ? 1 : 0,
+      version: params.version,
+    }).changes
+  return changes > 0
+}
+
+/**
+ * 区间内已物化的重复日程实例键集合（`(series_id, origin_day)`，一次查询）。
+ * 物化时先读一次这个集合，已存在的不再执行插入（保持 range 查询次数固定）。
+ */
+export function listSeriesEventKeysInRange(
+  db: SqliteDatabase,
+  startDay: Day,
+  endDayExclusive: Day,
+): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT series_id, origin_day FROM fixed_event
+       WHERE series_id IS NOT NULL
+         AND origin_day >= @startDay
+         AND origin_day < @endDayExclusive`,
+    )
+    .all({ startDay, endDayExclusive }) as Array<{
+    readonly series_id: string
+    readonly origin_day: Day
+  }>
+  return new Set(rows.map((row) => seriesOriginKey(row.series_id, row.origin_day)))
+}
+
+/** 某规则某日已物化的实例 id；不存在返回 null（创建规则时立刻物化用）。 */
+export function findSeriesEventId(
+  db: SqliteDatabase,
+  seriesId: string,
+  originDay: Day,
+): string | null {
+  const row = db
+    .prepare(
+      `SELECT id FROM fixed_event WHERE series_id = ? AND origin_day = ?`,
+    )
+    .get(seriesId, originDay) as { readonly id: string } | undefined
+  return row?.id ?? null
+}
+
+/** 删除某规则某日已物化的实例（skip「跳过这一次」用）；返回删除行数。 */
+export function deleteSeriesEventInstance(
+  db: SqliteDatabase,
+  seriesId: string,
+  originDay: Day,
+): number {
+  return db
+    .prepare('DELETE FROM fixed_event WHERE series_id = ? AND origin_day = ?')
+    .run(seriesId, originDay).changes
 }

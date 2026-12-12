@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
 import type {
+  CreateEventSeriesInput,
   CreateRepeatInput,
   Day,
   RepeatFrequency,
@@ -13,14 +14,17 @@ import { isValidDay } from '../../shared/date'
 import { formatRepeatRule } from '../../shared/repeat'
 import { throwAppError } from '../../shared/validation'
 import { withImmediateTransaction } from '../db/connection'
+import { deleteSeriesEventInstance } from '../db/repositories/eventRepository'
 import {
   deleteMaterializedInstance,
   findRepeatInstanceId,
   findSeriesById,
   insertSeries,
   insertSeriesSkip,
+  type EventSeriesRecord,
+  type EventTemplate,
   type RepeatTemplate,
-  type SeriesRecord,
+  type TaskSeriesRecord,
 } from '../db/repositories/seriesRepository'
 import type { Clock } from './clock'
 import {
@@ -31,7 +35,8 @@ import {
   MIN_TITLE_LENGTH,
   PRIORITY_VALUES,
 } from './itemService'
-import { materializeSeriesOnDay } from './seriesMaterializer'
+import { isValidHourMinute } from './localDateTime'
+import { materializeEventSeriesOnDay, materializeSeriesOnDay } from './seriesMaterializer'
 
 /**
  * 重复任务规则服务（阶段 2 子波 7）。
@@ -43,8 +48,6 @@ import { materializeSeriesOnDay } from './seriesMaterializer'
  *
  * 规则到期判定与物化在 `repeatRule.ts` / `seriesMaterializer.ts`，本文件只管校验与事务。
  */
-
-type RepeatTemplateSnapshot = RepeatTemplate
 
 const FREQUENCIES: readonly RepeatFrequency[] = ['daily', 'weekly']
 
@@ -163,11 +166,53 @@ export function normalizeRepeatRule(raw: RepeatRuleDto): RepeatRuleDto {
 }
 
 /** 规则模板（写入 template_json 的字段快照）。 */
-export type RepeatTemplateInput = RepeatTemplateSnapshot
+export type RepeatTemplateInput = RepeatTemplate
+
+/** 重复日程模板的归一化输入（时刻为仅时分 'HH:mm'；非全天时必填）。 */
+function normalizeEventTimes(
+  rawAllDay: unknown,
+  rawStart: string | null | undefined,
+  rawEnd: string | null | undefined,
+): { readonly allDay: boolean; readonly startLocalTime: string | null; readonly endLocalTime: string | null } {
+  if (typeof rawAllDay !== 'boolean') {
+    throwAppError('INVALID_INPUT', '全天标记必须是布尔值', false)
+  }
+  if (rawAllDay) {
+    if (rawStart != null || rawEnd != null) {
+      throwAppError('INVALID_INPUT', '全天重复日程不能带开始/结束时刻', false)
+    }
+    return { allDay: true, startLocalTime: null, endLocalTime: null }
+  }
+  if (rawStart == null || rawEnd == null) {
+    throwAppError('INVALID_INPUT', '非全天重复日程必须同时填写开始与结束时刻', false)
+  }
+  if (!isValidHourMinute(rawStart)) {
+    throwAppError('INVALID_INPUT', '开始时刻必须是 24 小时制 HH:mm（00:00–23:59）', false)
+  }
+  if (!isValidHourMinute(rawEnd)) {
+    throwAppError('INVALID_INPUT', '结束时刻必须是 24 小时制 HH:mm（00:00–23:59）', false)
+  }
+  if (rawEnd <= rawStart) {
+    throwAppError('INVALID_INPUT', '结束时刻必须晚于开始时刻（不支持跨午夜的重复日程）', false)
+  }
+  return { allDay: false, startLocalTime: rawStart, endLocalTime: rawEnd }
+}
+
+function normalizeEventDescription(raw: unknown): string {
+  const description = raw ?? ''
+  if (typeof description !== 'string') {
+    throwAppError('INVALID_INPUT', '重复日程说明必须是文本', false)
+  }
+  if (description.length > MAX_BODY_MD_LENGTH) {
+    throwAppError('INVALID_INPUT', `重复日程说明不能超过 ${MAX_BODY_MD_LENGTH} 个字符`, false)
+  }
+  return description
+}
 
 /** 重复规则服务对外接口（IPC handler 消费）。 */
 export interface SeriesService {
   create(input: CreateRepeatInput): SeriesDto
+  createEvent(input: CreateEventSeriesInput): SeriesDto
   skip(input: { seriesId: string; originDay: Day }): void
 }
 
@@ -190,6 +235,7 @@ export function createSeriesService({ db, clock }: SeriesServiceDeps): SeriesSer
         const seriesId = randomUUID()
         insertSeries(db, {
           id: seriesId,
+          kind: 'task',
           startDay: rule.startDay,
           untilDay: rule.untilDay,
           frequency: rule.frequency,
@@ -200,12 +246,59 @@ export function createSeriesService({ db, clock }: SeriesServiceDeps): SeriesSer
         })
 
         // 立刻物化起始日当天（若当天到期；周规则下起始日星期不在勾选内时不生成）。
-        const record: SeriesRecord = { id: seriesId, rule, template, version: 1 }
+        const record: TaskSeriesRecord = { id: seriesId, kind: 'task', rule, template, version: 1 }
         materializeSeriesOnDay(db, record, rule.startDay, clock.now().toISOString())
 
         return {
           id: seriesId,
           kind: 'task',
+          rule,
+          ruleLabel: formatRepeatRule(rule),
+          version: 1,
+        }
+      })
+    },
+
+    createEvent(input) {
+      const title = normalizeTitle(input.title)
+      const description = normalizeEventDescription(input.description)
+      const times = normalizeEventTimes(input.allDay, input.startLocalTime, input.endLocalTime)
+      const rule = normalizeRepeatRule(input.rule)
+      const template: EventTemplate = {
+        title,
+        description,
+        allDay: times.allDay,
+        startLocalTime: times.startLocalTime,
+        endLocalTime: times.endLocalTime,
+      }
+
+      return withImmediateTransaction(db, () => {
+        const seriesId = randomUUID()
+        insertSeries(db, {
+          id: seriesId,
+          kind: 'event',
+          startDay: rule.startDay,
+          untilDay: rule.untilDay,
+          frequency: rule.frequency,
+          intervalN: rule.intervalN,
+          weekdays: rule.weekdays,
+          templateJson: JSON.stringify(template),
+          version: 1,
+        })
+
+        // 立刻物化起始日当天（若到期；周规则下起始日星期不在勾选内时不生成）。
+        const record: EventSeriesRecord = {
+          id: seriesId,
+          kind: 'event',
+          rule,
+          template,
+          version: 1,
+        }
+        materializeEventSeriesOnDay(db, record, rule.startDay)
+
+        return {
+          id: seriesId,
+          kind: 'event',
           rule,
           ruleLabel: formatRepeatRule(rule),
           version: 1,
@@ -223,11 +316,16 @@ export function createSeriesService({ db, clock }: SeriesServiceDeps): SeriesSer
           throwAppError('INVALID_INPUT', '要跳过的日期必须是合法的本地日期（YYYY-MM-DD）', false)
         }
 
-        // 幂等：屏蔽键已存在时 DO NOTHING；已生成实例则删除该实例与其当天卡片。
+        // 幂等：屏蔽键已存在时 DO NOTHING；已生成实例则删除该实例与其当天卡片，
+        // 重复日程则删除该次已物化的 fixed_event 实例（不影响其它日期）。
         insertSeriesSkip(db, series.id, input.originDay, clock.now().toISOString())
-        const instanceId = findRepeatInstanceId(db, series.id, input.originDay)
-        if (instanceId !== null) {
-          deleteMaterializedInstance(db, instanceId)
+        if (series.kind === 'task') {
+          const instanceId = findRepeatInstanceId(db, series.id, input.originDay)
+          if (instanceId !== null) {
+            deleteMaterializedInstance(db, instanceId)
+          }
+        } else {
+          deleteSeriesEventInstance(db, series.id, input.originDay)
         }
       })
     },

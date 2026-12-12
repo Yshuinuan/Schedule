@@ -7,6 +7,7 @@ import {
   calendarRangeSchema,
   confirmBookDoneSchema,
   createBookSchema,
+  createEventSeriesSchema,
   createPlainNoteSchema,
   createRepeatSchema,
   createTaskSchema,
@@ -491,5 +492,53 @@ describe('saveBlockSchema / deleteBlockSchema', () => {
     expect(deleteBlockSchema.safeParse({ id: 'block-1', expectedVersion: 1 }).success).toBe(true)
     expect(deleteBlockSchema.safeParse({ id: '', expectedVersion: 1 }).success).toBe(false)
     expect(deleteBlockSchema.safeParse({ id: 'block-1', expectedVersion: 0 }).success).toBe(false)
+  })
+})
+
+describe('createEventSeriesSchema（series.createEvent）', () => {
+  const dailyRule = {
+    startDay: '2026-12-10',
+    untilDay: null,
+    frequency: 'daily' as const,
+    intervalN: 1,
+    weekdays: [],
+  }
+
+  it('接受全天与定时两态（时刻为字符串，语义校验在服务层）', () => {
+    expect(
+      createEventSeriesSchema.safeParse({ title: '全天', allDay: true, rule: dailyRule }).success,
+    ).toBe(true)
+    expect(
+      createEventSeriesSchema.safeParse({
+        title: '定时',
+        allDay: false,
+        startLocalTime: '09:00',
+        endLocalTime: '10:00',
+        rule: dailyRule,
+      }).success,
+    ).toBe(true)
+  })
+
+  it('拒绝空标题、缺 allDay、非法规则与超长说明', () => {
+    expect(createEventSeriesSchema.safeParse({ allDay: true, rule: dailyRule }).success).toBe(false)
+    expect(
+      createEventSeriesSchema.safeParse({ title: '', allDay: true, rule: dailyRule }).success,
+    ).toBe(false)
+    expect(createEventSeriesSchema.safeParse({ title: 'x', rule: dailyRule }).success).toBe(false)
+    expect(
+      createEventSeriesSchema.safeParse({
+        title: 'x',
+        allDay: true,
+        description: 'x'.repeat(MAX_BODY_MD_LENGTH + 1),
+        rule: dailyRule,
+      }).success,
+    ).toBe(false)
+    expect(
+      createEventSeriesSchema.safeParse({
+        title: 'x',
+        allDay: true,
+        rule: { ...dailyRule, startDay: '2026-02-30' },
+      }).success,
+    ).toBe(false)
   })
 })
