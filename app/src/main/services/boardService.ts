@@ -14,8 +14,10 @@ import type {
 import { throwAppError } from '../../shared/validation'
 import { withImmediateTransaction } from '../db/connection'
 import {
+  deleteCardByDayAndDoc,
   deleteCardByDayAndItem,
   ensureBoardRow,
+  findCardByDayAndDoc,
   findCardByDayAndItem,
   findCardById,
   insertCard,
@@ -24,6 +26,7 @@ import {
   updateCardPosition,
 } from '../db/repositories/boardRepository'
 import { listChangesForItems } from '../db/repositories/changeRepository'
+import { findDocumentById } from '../db/repositories/documentRepository'
 import { findItemById, listItemsOnBoard, listParentTitlesForBoardDay, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
 import { listRepeatLabelsForBoardDay } from '../db/repositories/seriesRepository'
 import type { Clock } from './clock'
@@ -58,11 +61,31 @@ export interface BoardService {
   move(input: MoveCardInput): BoardCardDto
   /** 收纳：删除该日摆放，事项保留并排回便签框末；无摆放时幂等成功。 */
   remove(input: RemoveCardInput): void
+  /** 放文档卡：未归档文档只能放 homeDay 那天；已归档可跨日；同日同文档幂等。 */
+  placeDocument(input: PlaceDocumentInput): BoardCardDto
+  /** 移除某日的文档卡：只删卡，不动文档与版本历史；无卡时幂等成功（R26）。 */
+  removeDocument(input: RemoveDocumentInput): void
 }
 
 export interface BoardServiceDeps {
   readonly db: SqliteDatabase
   readonly clock: Clock
+}
+
+/** 放文档卡入参（契约里的 `board.placeDocument` 内联类型在此命名）。 */
+export interface PlaceDocumentInput {
+  readonly day: Day
+  readonly docId: string
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+}
+
+/** 移除文档卡入参（契约里的 `board.removeDocument` 内联类型在此命名）。 */
+export interface RemoveDocumentInput {
+  readonly day: Day
+  readonly docId: string
 }
 
 export function createBoardService({ db, clock }: BoardServiceDeps): BoardService {
@@ -142,6 +165,7 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
           id: randomUUID(),
           day: input.day,
           itemId: input.itemId,
+          docId: null,
           x: rect.x,
           y: rect.y,
           w: rect.w,
@@ -208,6 +232,47 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
             updateTrayOrder(db, input.itemId, nextTrayOrder(db))
           }
         }
+      })
+    },
+
+    placeDocument(input) {
+      return withImmediateTransaction(db, () => {
+        const doc = findDocumentById(db, input.docId)
+        if (doc === null) {
+          throwAppError('INVALID_INPUT', '要放置的文档不存在，可能已被删除，请刷新后重试')
+        }
+        // R26：未归档文档只能放在创建它的那块白板（homeDay）；归档后才允许跨日引用。
+        if (!doc.archived && input.day !== doc.homeDay) {
+          throwAppError(
+            'INVALID_INPUT',
+            '未归档文档只能放在它所属白板的那天；请先归档再加入其它日期',
+          )
+        }
+
+        // 同日同文档去重：重复摆放直接返回原卡，不新增行、不改坐标。
+        const existing = findCardByDayAndDoc(db, input.day, input.docId)
+        if (existing !== null) return existing
+
+        ensureBoardRow(db, input.day, clock.now().toISOString())
+        const rect = clampCardRect({ x: input.x, y: input.y, w: input.w, h: input.h })
+        return insertCard(db, {
+          id: randomUUID(),
+          day: input.day,
+          itemId: null,
+          docId: input.docId,
+          x: rect.x,
+          y: rect.y,
+          w: rect.w,
+          h: rect.h,
+          zOrder: nextZOrder(db, input.day),
+        })
+      })
+    },
+
+    removeDocument(input) {
+      withImmediateTransaction(db, () => {
+        // 只移除该日那张文档卡；文档与版本历史不动；0 行也成功（幂等）。
+        deleteCardByDayAndDoc(db, input.day, input.docId)
       })
     },
   }

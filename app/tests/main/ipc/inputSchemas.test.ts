@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   addChildSchema,
+  archiveDocumentSchema,
   archiveItemCommandSchema,
   bookIdSchema,
   calendarRangeSchema,
@@ -17,9 +18,12 @@ import {
   MAX_BODY_MD_LENGTH,
   moveCardSchema,
   placeCardSchema,
+  placeDocumentSchema,
   recordSchema,
   removeCardSchema,
+  removeDocumentSchema,
   saveBlockSchema,
+  saveDocumentSchema,
   saveEventSchema,
   seriesSkipSchema,
   transitionSchema,
@@ -540,5 +544,71 @@ describe('createEventSeriesSchema（series.createEvent）', () => {
         rule: { ...dailyRule, startDay: '2026-02-30' },
       }).success,
     ).toBe(false)
+  })
+})
+
+describe('document.* 与文档卡入参 schema', () => {
+  it('saveDocumentSchema：新建与保存两态；标题可为空串、正文必填；拒绝超长与非法 homeDay', () => {
+    expect(
+      saveDocumentSchema.safeParse({ homeDay: '2026-12-10', title: '', bodyMd: '' }).success,
+    ).toBe(true)
+    expect(
+      saveDocumentSchema.safeParse({
+        id: 'doc-1',
+        expectedVersion: 1,
+        homeDay: '2026-12-10',
+        title: '标题',
+        bodyMd: '# 正文',
+      }).success,
+    ).toBe(true)
+    expect(saveDocumentSchema.safeParse({ title: 'x', bodyMd: '' }).success).toBe(false)
+    expect(
+      saveDocumentSchema.safeParse({ homeDay: '2026-02-30', title: 'x', bodyMd: '' }).success,
+    ).toBe(false)
+    expect(
+      saveDocumentSchema.safeParse({
+        homeDay: '2026-12-10',
+        title: '标'.repeat(201),
+        bodyMd: '',
+      }).success,
+    ).toBe(false)
+    expect(
+      saveDocumentSchema.safeParse({
+        homeDay: '2026-12-10',
+        title: 'x',
+        bodyMd: 'x'.repeat(MAX_BODY_MD_LENGTH + 1),
+      }).success,
+    ).toBe(false)
+  })
+
+  it('archiveDocumentSchema 要求非空 id 与正整数版本', () => {
+    expect(archiveDocumentSchema.safeParse({ id: 'doc-1', expectedVersion: 1 }).success).toBe(true)
+    expect(archiveDocumentSchema.safeParse({ id: '', expectedVersion: 1 }).success).toBe(false)
+    expect(archiveDocumentSchema.safeParse({ id: 'doc-1', expectedVersion: 0 }).success).toBe(false)
+  })
+
+  it('placeDocumentSchema / removeDocumentSchema 要求合法日期与非空 docId', () => {
+    expect(
+      placeDocumentSchema.safeParse({
+        day: '2026-12-10',
+        docId: 'doc-1',
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+      }).success,
+    ).toBe(true)
+    expect(
+      placeDocumentSchema.safeParse({
+        day: '2026-12-10',
+        docId: '',
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+      }).success,
+    ).toBe(false)
+    expect(removeDocumentSchema.safeParse({ day: '2026-12-10', docId: 'doc-1' }).success).toBe(true)
+    expect(removeDocumentSchema.safeParse({ day: '2026-2-3', docId: 'doc-1' }).success).toBe(false)
   })
 })

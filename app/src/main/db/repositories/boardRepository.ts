@@ -10,7 +10,8 @@ import type { BoardCardDto, Day } from '../../../shared/api'
 interface BoardCardRow {
   readonly id: string
   readonly board_day: Day
-  readonly item_id: string
+  readonly item_id: string | null
+  readonly doc_id: string | null
   readonly x: number
   readonly y: number
   readonly w: number
@@ -19,17 +20,14 @@ interface BoardCardRow {
   readonly version: number
 }
 
-const CARD_COLUMNS = 'id, board_day, item_id, x, y, w, h, z_order, version'
+const CARD_COLUMNS = 'id, board_day, item_id, doc_id, x, y, w, h, z_order, version'
 
 function mapCardRow(row: BoardCardRow): BoardCardDto {
   return {
     id: row.id,
     boardDay: row.board_day,
-    // 值 = 非空（当前 board_card.item_id 仍是 NOT NULL，事项卡才存在）；为什么暂不完整：
-    // 文档卡需要 doc_id 列（本波由 P1m 迁移加列）；谁替换：P1m 迁移后改为 row.item_id / row.doc_id
-    // 并按 CHECK（恰一非空）映射，删除本占位注释（p0q 兼容补丁）。
     itemId: row.item_id,
-    docId: null,
+    docId: row.doc_id,
     x: row.x,
     y: row.y,
     w: row.w,
@@ -104,6 +102,7 @@ export function listCardItemEntries(db: SqliteDatabase, day: Day): BoardCardItem
        FROM board_card bc
        JOIN item i ON i.id = bc.item_id
        WHERE bc.board_day = ?
+         AND bc.item_id IS NOT NULL
        ORDER BY bc.z_order ASC, bc.id ASC`,
     )
     .all(day) as Array<{
@@ -138,6 +137,18 @@ export function findCardByDayAndItem(
   return row === undefined ? null : mapCardRow(row)
 }
 
+/** 按 (日期, 文档) 找该日文档卡；不存在返回 null（同日同文档幂等摆放用）。 */
+export function findCardByDayAndDoc(
+  db: SqliteDatabase,
+  day: Day,
+  docId: string,
+): BoardCardDto | null {
+  const row = db
+    .prepare(`SELECT ${CARD_COLUMNS} FROM board_card WHERE board_day = ? AND doc_id = ?`)
+    .get(day, docId) as BoardCardRow | undefined
+  return row === undefined ? null : mapCardRow(row)
+}
+
 /** 按卡片 id 取最新卡；不存在返回 null。 */
 export function findCardById(db: SqliteDatabase, cardId: string): BoardCardDto | null {
   const row = db
@@ -167,7 +178,8 @@ export function countCardsOnBoard(db: SqliteDatabase, day: Day): number {
 export interface InsertCardParams {
   readonly id: string
   readonly day: Day
-  readonly itemId: string
+  readonly itemId: string | null
+  readonly docId: string | null
   readonly x: number
   readonly y: number
   readonly w: number
@@ -175,15 +187,16 @@ export interface InsertCardParams {
   readonly zOrder: number
 }
 
-/** 插入摆放（version 从 1 开始），返回落库后的卡片。 */
+/** 插入摆放（version 从 1 开始；事项卡 `itemId` 非空、文档卡 `docId` 非空），返回落库后的卡片。 */
 export function insertCard(db: SqliteDatabase, params: InsertCardParams): BoardCardDto {
   db.prepare(
-    `INSERT INTO board_card (id, board_day, item_id, x, y, w, h, z_order, version)
-     VALUES (@id, @day, @itemId, @x, @y, @w, @h, @zOrder, 1)`,
+    `INSERT INTO board_card (id, board_day, item_id, doc_id, x, y, w, h, z_order, version)
+     VALUES (@id, @day, @itemId, @docId, @x, @y, @w, @h, @zOrder, 1)`,
   ).run({
     id: params.id,
     day: params.day,
     itemId: params.itemId,
+    docId: params.docId,
     x: params.x,
     y: params.y,
     w: params.w,
@@ -239,4 +252,23 @@ export function deleteCardByDayAndItem(
  */
 export function deleteCardsByItemId(db: SqliteDatabase, itemId: string): number {
   return db.prepare('DELETE FROM board_card WHERE item_id = ?').run(itemId).changes
+}
+
+/** 删除某日某文档的文档卡（文档本身与版本历史不动），返回受影响行数（0 也视为成功）。 */
+export function deleteCardByDayAndDoc(
+  db: SqliteDatabase,
+  day: Day,
+  docId: string,
+): number {
+  return db
+    .prepare('DELETE FROM board_card WHERE board_day = ? AND doc_id = ?')
+    .run(day, docId).changes
+}
+
+/**
+ * 删除某文档在**所有日期**的文档卡（将来删除共享正文时用；本波不删除文档）。
+ * 返回受影响行数。
+ */
+export function deleteCardsByDocId(db: SqliteDatabase, docId: string): number {
+  return db.prepare('DELETE FROM board_card WHERE doc_id = ?').run(docId).changes
 }

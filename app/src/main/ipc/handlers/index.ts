@@ -3,6 +3,7 @@ import { createArchiveService } from '../../services/archiveService'
 import { createBoardService } from '../../services/boardService'
 import { createBookService } from '../../services/bookService'
 import { createCalendarService } from '../../services/calendarService'
+import { createDocumentService } from '../../services/documentService'
 import { createItemService } from '../../services/itemService'
 import { createSchedulingService } from '../../services/schedulingService'
 import { createSeriesService } from '../../services/seriesService'
@@ -13,6 +14,7 @@ import { registerBlockHandlers } from './blockHandlers'
 import { registerBoardHandlers } from './boardHandlers'
 import { registerBookHandlers } from './bookHandlers'
 import { registerCalendarHandlers } from './calendarHandlers'
+import { registerDocumentHandlers } from './documentHandlers'
 import { registerItemHandlers } from './itemHandlers'
 import { registerSeriesHandlers } from './seriesHandlers'
 
@@ -38,6 +40,7 @@ export const registerAllHandlers = (): void => {
   const archiveService = createArchiveService({ db, clock })
   const calendarService = createCalendarService({ db })
   const schedulingService = createSchedulingService({ db })
+  const documentService = createDocumentService({ db, clock })
 
   registerAppHandlers(clock)
   registerItemHandlers(itemService, activityService, archiveService)
@@ -46,4 +49,5 @@ export const registerAllHandlers = (): void => {
   registerSeriesHandlers(seriesService)
   registerCalendarHandlers(calendarService)
   registerBlockHandlers(schedulingService)
+  registerDocumentHandlers(documentService)
 }

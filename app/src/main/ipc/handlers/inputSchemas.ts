@@ -98,6 +98,22 @@ export const removeCardSchema = z.object({
   itemId: idSchema,
 })
 
+/** `board.placeDocument` 入参：坐标允许超界，服务层夹紧（规则同 `board.place`）。 */
+export const placeDocumentSchema = z.object({
+  day: daySchema,
+  docId: idSchema,
+  x: finiteNumber,
+  y: finiteNumber,
+  w: finiteNumber,
+  h: finiteNumber,
+})
+
+/** `board.removeDocument` 入参（只移除该日那张卡；无卡幂等成功）。 */
+export const removeDocumentSchema = z.object({
+  day: daySchema,
+  docId: idSchema,
+})
+
 /** 事项 id 入参（`item.detail` 直接传字符串）。 */
 export const itemIdSchema = idSchema
 
@@ -317,5 +333,28 @@ export const saveBlockSchema = z.object({
 /** `block.delete` 入参。 */
 export const deleteBlockSchema = z.object({
   id: z.string().min(1, '时间块 ID 不能为空').max(100, '时间块 ID 过长'),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+})
+
+/**
+ * `document.create` / `document.save` 入参（共用 SaveDocumentInput）：
+ * - 新建（无 id）：`homeDay` 必填；
+ * - 保存（有 id）：必须带 `expectedVersion`；`title` trim 后可空，`bodyMd` 是 Markdown 源文。
+ */
+export const saveDocumentSchema = z.object({
+  id: z.string().min(1, '文档 ID 不能为空').max(100, '文档 ID 过长').optional(),
+  homeDay: daySchema,
+  title: z
+    .string()
+    .max(MAX_TITLE_LENGTH, `文档标题不能超过 ${MAX_TITLE_LENGTH} 个字符`),
+  bodyMd: z
+    .string()
+    .max(MAX_BODY_MD_LENGTH, `文档正文不能超过 ${MAX_BODY_MD_LENGTH} 字符`),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数').optional(),
+})
+
+/** `document.archive` 入参。 */
+export const archiveDocumentSchema = z.object({
+  id: z.string().min(1, '文档 ID 不能为空').max(100, '文档 ID 过长'),
   expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
 })

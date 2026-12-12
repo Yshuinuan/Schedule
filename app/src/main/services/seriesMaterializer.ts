@@ -81,6 +81,7 @@ function insertInstanceAndCard(
     id: randomUUID(),
     day,
     itemId: instanceId,
+    docId: null,
     x: rect.x,
     y: rect.y,
     w: rect.w,
