@@ -6,7 +6,16 @@ import CalendarView from '../../src/renderer/views/CalendarView.vue'
 import { useBoardStore } from '../../src/renderer/stores/board'
 import { useCalendarStore } from '../../src/renderer/stores/calendar'
 import { usePageStore } from '../../src/renderer/stores/page'
-import { FakeCalendarSource, TEST_DAY, makeDeadline, makeFixedEvent, makePlanBlock } from './testDoubles'
+import {
+  FakeBoardSource,
+  FakeCalendarSource,
+  TEST_DAY,
+  makeBoardItemOnDay,
+  makeDeadline,
+  makeFixedEvent,
+  makeItem,
+  makePlanBlock,
+} from './testDoubles'
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -15,6 +24,7 @@ async function setup(options: {
   events?: ReturnType<typeof makeFixedEvent>[]
   deadlines?: ReturnType<typeof makeDeadline>[]
   blocks?: ReturnType<typeof makePlanBlock>[]
+  boardSource?: FakeBoardSource
 } = {}): Promise<{
   store: ReturnType<typeof useCalendarStore>
   page: ReturnType<typeof usePageStore>
@@ -27,6 +37,7 @@ async function setup(options: {
   const board = useBoardStore()
   const source = new FakeCalendarSource()
   store.setSource(source)
+  if (options.boardSource !== undefined) store.setBoardSource(options.boardSource)
   store.anchorDay = TEST_DAY
   store.today = TEST_DAY
   source.rangeResult = {
@@ -46,6 +57,44 @@ async function setup(options: {
 
 function mountCalendar(): ReturnType<typeof mount> {
   return mount(CalendarView, { props: { active: false } })
+}
+
+/** jsdom 没有布局：给周视图列一个 1056px 高的假矩形，供指针换算。 */
+function stubColumnRect(element: Element): void {
+  element.getBoundingClientRect = () =>
+    ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 100,
+      bottom: 1056,
+      width: 100,
+      height: 1056,
+      toJSON: () => ({}),
+    }) as DOMRect
+}
+
+function pointerEvent(type: string, clientY: number, pointerId = 1): MouseEvent {
+  const event = new MouseEvent(type, { bubbles: true, clientY, button: 0 })
+  Object.defineProperty(event, 'pointerId', { value: pointerId })
+  return event
+}
+
+function makeTaskBoardSource(status: 'pending' | 'done' = 'done'): FakeBoardSource {
+  const boardSource = new FakeBoardSource()
+  boardSource.board = {
+    day: TEST_DAY,
+    cards: [],
+    itemsById: {
+      'task-1': makeBoardItemOnDay(
+        makeItem({ id: 'task-1', kind: 'task', title: '复习' }),
+        TEST_DAY,
+        status,
+      ),
+    },
+  }
+  return boardSource
 }
 
 describe('CalendarView：周视图布局', () => {
@@ -222,6 +271,193 @@ describe('CalendarView：日历悬浮工具', () => {
     expect(store.editingEvent?.id).toBe('e-edit')
     expect(wrapper.find('[data-event-dialog]').exists()).toBe(true)
     expect((wrapper.find('[data-event-title]').element as HTMLInputElement).value).toBe('可编辑日程')
+    wrapper.unmount()
+  })
+})
+
+describe('CalendarView：弹性块渲染与交互（波 2）', () => {
+  it('块用虚线样式，显示任务标题/时段；done 加勾划线但仍在原位', async () => {
+    const block = makePlanBlock({
+      id: 'block-1',
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T14:00`,
+      endLocal: `${TEST_DAY}T15:30`,
+    })
+    await setup({ blocks: [block], boardSource: makeTaskBoardSource('done') })
+    const wrapper = mountCalendar()
+    const flex = wrapper.find('[data-block][data-block-id="block-1"]')
+    expect(flex.exists()).toBe(true)
+    expect(flex.classes()).toContain('cal-week__block')
+    expect(flex.text()).toContain('复习')
+    expect(flex.text()).toContain('14:00 – 15:30')
+    expect(flex.classes()).toContain('is-done')
+    expect(flex.find('[data-block-done]').exists()).toBe(true)
+    // 完成不影响位置：仍在 14:00（58.33%）且高度 6.25%。
+    expect(flex.attributes('style')).toContain('top: 58.3333%')
+    wrapper.unmount()
+  })
+
+  it('跨日块同一 id 两天各渲染一段，段内时间按当天裁剪', async () => {
+    const cross = makePlanBlock({
+      id: 'block-cross',
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T22:00`,
+      endLocal: '2026-12-11T01:00',
+    })
+    await setup({ blocks: [cross], boardSource: makeTaskBoardSource('pending') })
+    const wrapper = mountCalendar()
+    const segments = wrapper.findAll('[data-block][data-block-id="block-cross"]')
+    expect(segments).toHaveLength(2)
+    const day12 = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"] [data-block]`)
+    const day13 = wrapper.find('[data-week-day][data-day="2026-12-11"] [data-block]')
+    expect(day12.text()).toContain('22:00 – 24:00')
+    expect(day13.text()).toContain('00:00 – 01:00')
+    expect(day12.classes()).not.toContain('is-done')
+    wrapper.unmount()
+  })
+
+  it('空白拖选 → 实时选区 → 15 分钟吸附 → 打开任务选择框', async () => {
+    const { store } = await setup({ boardSource: makeTaskBoardSource('pending') })
+    const wrapper = mountCalendar()
+    const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
+    stubColumnRect(column.element)
+    // 14:07 ≈ 616.6px；15:23 ≈ 676.5px（1056px 对应 1440 分钟）。
+    column.element.dispatchEvent(pointerEvent('pointerdown', 620))
+    column.element.dispatchEvent(pointerEvent('pointermove', 677))
+    await flush()
+    expect(wrapper.find('[data-block-selection]').exists()).toBe(true)
+    column.element.dispatchEvent(pointerEvent('pointerup', 677))
+    await flush()
+    expect(store.blockPickerOpen).toBe(true)
+    expect(store.draftBlock?.startLocal).toBe(`${TEST_DAY}T14:00`)
+    expect(store.draftBlock?.endLocal).toBe(`${TEST_DAY}T15:30`)
+    expect(wrapper.find('[data-block-picker]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('整体拖动块：起点吸附 15 分钟、终点按原时长平移，松手一次提交', async () => {
+    const block = makePlanBlock({
+      id: 'block-1',
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T14:00`,
+      endLocal: `${TEST_DAY}T15:30`,
+      version: 3,
+    })
+    const { store, source } = await setup({
+      blocks: [block],
+      boardSource: makeTaskBoardSource('pending'),
+    })
+    const wrapper = mountCalendar()
+    const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
+    stubColumnRect(column.element)
+    const flex = wrapper.find('[data-block][data-block-id="block-1"]')
+    flex.element.dispatchEvent(pointerEvent('pointerdown', 616))
+    window.dispatchEvent(pointerEvent('pointermove', 660)) // +44px = +60min → 15:00
+    window.dispatchEvent(pointerEvent('pointerup', 660))
+    await flush()
+    await flush()
+    expect(source.calls.saveBlock).toBe(1)
+    expect(source.lastSaveBlockInput).toMatchObject({
+      id: 'block-1',
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T15:00`,
+      endLocal: `${TEST_DAY}T16:30`,
+      expectedVersion: 3,
+    })
+    expect(store.blockPanelOpen).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('拖下缘：只变结束时间；吸附到 15 分钟', async () => {
+    const block = makePlanBlock({
+      id: 'block-1',
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T14:00`,
+      endLocal: `${TEST_DAY}T15:30`,
+    })
+    const { source } = await setup({
+      blocks: [block],
+      boardSource: makeTaskBoardSource('pending'),
+    })
+    const wrapper = mountCalendar()
+    const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
+    stubColumnRect(column.element)
+    const handle = wrapper.find('[data-block-resize="end"]')
+    handle.element.dispatchEvent(pointerEvent('pointerdown', 682))
+    window.dispatchEvent(pointerEvent('pointermove', 704)) // +22px = +30min → 16:00
+    window.dispatchEvent(pointerEvent('pointerup', 704))
+    await flush()
+    await flush()
+    expect(source.lastSaveBlockInput).toMatchObject({
+      id: 'block-1',
+      startLocal: `${TEST_DAY}T14:00`,
+      endLocal: `${TEST_DAY}T16:00`,
+    })
+    wrapper.unmount()
+  })
+
+  it('冲突提示：overlaps 非空仍显示已保存；斜纹标识 + 知道了收起', async () => {
+    const { store, source } = await setup({ boardSource: makeTaskBoardSource('pending') })
+    source.overlapsOnSave = [
+      {
+        kind: 'event',
+        id: 'event-1',
+        title: '课程',
+        itemId: null,
+        startLocal: `${TEST_DAY}T14:00`,
+        endLocal: `${TEST_DAY}T15:00`,
+        overlapStartLocal: `${TEST_DAY}T14:00`,
+        overlapEndLocal: `${TEST_DAY}T15:00`,
+      },
+    ]
+    const wrapper = mountCalendar()
+    store.beginBlockCreation(`${TEST_DAY}T14:00`, `${TEST_DAY}T15:30`, TEST_DAY)
+    await flush()
+    await wrapper.find('[data-block-candidate]').trigger('click')
+    await wrapper.find('[data-block-confirm]').trigger('click')
+    await flush()
+    await flush()
+    expect(source.lastSaveBlockInput).toMatchObject({
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T14:00`,
+      endLocal: `${TEST_DAY}T15:30`,
+    })
+    expect(source.lastSaveBlockInput?.id).toBeUndefined()
+    expect(wrapper.find('[data-block-overlap-notice]').text()).toContain('已保存')
+    expect(wrapper.find('[data-overlap-line]').text()).toBe('与「课程」重叠 14:00–15:00')
+    expect(wrapper.findAll('[data-overlap-marker]')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('取消保存')
+    await wrapper.find('[data-overlap-dismiss]').trigger('click')
+    expect(wrapper.find('[data-block-overlap-notice]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-overlap-marker]')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('点块打开小面板；删除二次确认后调用 block.delete', async () => {
+    const block = makePlanBlock({
+      id: 'block-1',
+      itemId: 'task-1',
+      startLocal: `${TEST_DAY}T14:00`,
+      endLocal: `${TEST_DAY}T15:30`,
+      version: 5,
+    })
+    const { source } = await setup({
+      blocks: [block],
+      boardSource: makeTaskBoardSource('pending'),
+    })
+    const wrapper = mountCalendar()
+    await wrapper.find('[data-block]').trigger('click')
+    expect(wrapper.find('[data-block-panel]').exists()).toBe(true)
+    expect(wrapper.find('[data-block-panel-time]').text()).toBe('12-10 14:00 – 15:30')
+    await wrapper.find('[data-block-delete]').trigger('click')
+    await wrapper.find('[data-block-delete-cancel]').trigger('click')
+    expect(source.calls.deleteBlock).toBe(0)
+    await wrapper.find('[data-block-delete]').trigger('click')
+    await wrapper.find('[data-block-delete-confirm-yes]').trigger('click')
+    await flush()
+    await flush()
+    expect(source.calls.deleteBlock).toBe(1)
+    expect(source.lastDeleteBlockInput).toEqual({ id: 'block-1', expectedVersion: 5 })
     wrapper.unmount()
   })
 })

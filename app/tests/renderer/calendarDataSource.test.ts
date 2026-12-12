@@ -50,6 +50,145 @@ describe('calendarIpcDataSource：三条命令解包', () => {
   })
 })
 
+describe('calendarMemoryDataSource：弹性块（含冲突计算）', () => {
+  it('保存块与已有定时日程重叠 → overlaps 非空但保存成功', async () => {
+    const source = createMemoryCalendarDataSource()
+    const event = await source.saveEvent({
+      eventDay: '2026-12-10',
+      title: '课程',
+      allDay: false,
+      startLocal: '2026-12-10T14:00',
+      endLocal: '2026-12-10T15:00',
+    })
+    const saved = await source.saveBlock({
+      itemId: 'task-1',
+      startLocal: '2026-12-10T14:30',
+      endLocal: '2026-12-10T15:30',
+    })
+    expect(saved.block.id).toBe('block-1')
+    expect(saved.overlaps).toHaveLength(1)
+    expect(saved.overlaps[0]).toMatchObject({
+      kind: 'event',
+      id: event.id,
+      title: '课程',
+      overlapStartLocal: '2026-12-10T14:30',
+      overlapEndLocal: '2026-12-10T15:00',
+    })
+    const range = await source.range({ startDay: '2026-12-10', endDay: '2026-12-10' })
+    expect(range.blocks).toHaveLength(1)
+  })
+
+  it('全天日程不参与冲突；端点相接不算重叠', async () => {
+    const source = createMemoryCalendarDataSource()
+    await source.saveEvent({
+      eventDay: '2026-12-10',
+      title: '全天',
+      allDay: true,
+      startLocal: null,
+      endLocal: null,
+    })
+    await source.saveEvent({
+      eventDay: '2026-12-10',
+      title: '课程',
+      allDay: false,
+      startLocal: '2026-12-10T14:00',
+      endLocal: '2026-12-10T15:00',
+    })
+    const adjacent = await source.saveBlock({
+      itemId: 'task-1',
+      startLocal: '2026-12-10T15:00',
+      endLocal: '2026-12-10T16:00',
+    })
+    expect(adjacent.overlaps).toEqual([])
+  })
+
+  it('块与块重叠/同任务多段重叠照常保存；跨午夜两天都能查到', async () => {
+    const source = createMemoryCalendarDataSource()
+    await source.saveBlock({
+      itemId: 'task-1',
+      startLocal: '2026-12-10T22:00',
+      endLocal: '2026-12-11T01:00',
+    })
+    const second = await source.saveBlock({
+      itemId: 'task-1',
+      startLocal: '2026-12-10T23:00',
+      endLocal: '2026-12-11T00:30',
+    })
+    expect(second.overlaps).toHaveLength(1)
+    expect(second.overlaps[0]).toMatchObject({ kind: 'block', itemId: 'task-1' })
+
+    const day1 = await source.range({ startDay: '2026-12-10', endDay: '2026-12-10' })
+    const day2 = await source.range({ startDay: '2026-12-11', endDay: '2026-12-11' })
+    expect(day1.blocks.map((block) => block.id).sort()).toEqual(['block-1', 'block-2'])
+    expect(day2.blocks.map((block) => block.id).sort()).toEqual(['block-1', 'block-2'])
+  })
+
+  it('改块带版本、删除块；版本过期报错', async () => {
+    const source = createMemoryCalendarDataSource()
+    const created = await source.saveBlock({
+      itemId: 'task-1',
+      startLocal: '2026-12-10T08:30',
+      endLocal: '2026-12-10T10:05',
+    })
+    const moved = await source.saveBlock({
+      id: created.block.id,
+      expectedVersion: 1,
+      itemId: 'task-1',
+      startLocal: '2026-12-10T09:00',
+      endLocal: '2026-12-10T10:35',
+    })
+    expect(moved.block.version).toBe(2)
+    expect(moved.block.startLocal).toBe('2026-12-10T09:00')
+    await expect(
+      source.saveBlock({
+        id: created.block.id,
+        expectedVersion: 1,
+        itemId: 'task-1',
+        startLocal: '2026-12-10T09:00',
+        endLocal: '2026-12-10T10:35',
+      }),
+    ).rejects.toThrow('别处更新')
+    await source.deleteBlock({ id: created.block.id, expectedVersion: 2 })
+    expect((await source.range({ startDay: '2026-12-10', endDay: '2026-12-10' })).blocks).toHaveLength(0)
+  })
+})
+
+describe('calendarIpcDataSource：弹性块两条命令', () => {
+  it('saveBlock 解包 block/overlaps 并透传入参', async () => {
+    const { api, state, calls } = makeMockApi()
+    const result = await createIpcCalendarDataSource(api).saveBlock({
+      itemId: 'task-1',
+      startLocal: '2026-12-10T14:00',
+      endLocal: '2026-12-10T15:30',
+    })
+    expect(result.block.itemId).toBe('task-1')
+    expect(state.lastBlockSaveInput).toMatchObject({
+      itemId: 'task-1',
+      startLocal: '2026-12-10T14:00',
+      endLocal: '2026-12-10T15:30',
+    })
+    expect(calls.blockSave).toBe(1)
+  })
+
+  it('deleteBlock 透传 id/version；失败转 BoardDataError', async () => {
+    const { api, state } = makeMockApi()
+    const source = createIpcCalendarDataSource(api)
+    await source.deleteBlock({ id: 'block-1', expectedVersion: 3 })
+    expect(state.lastBlockDeleteInput).toEqual({ id: 'block-1', expectedVersion: 3 })
+
+    api.block.save = async () => fail('STALE_VERSION', '时间块已在别处更新')
+    await expect(
+      source.saveBlock({
+        id: 'block-1',
+        expectedVersion: 1,
+        itemId: 'task-1',
+        startLocal: '2026-12-10T14:00',
+        endLocal: '2026-12-10T15:30',
+      }),
+    ).rejects.toBeInstanceOf(BoardDataError)
+  })
+})
+
 describe('calendarMemoryDataSource：浏览器兜底实现', () => {
   it('新建 → range 按闭区间命中 → 改期 → 删除', async () => {
     const source = createMemoryCalendarDataSource()

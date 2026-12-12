@@ -1,32 +1,41 @@
 <script setup lang="ts">
 /**
- * 日历页（阶段 3 波 1）：周/月视图共用一页，日期与星期直接进表头；
- * 全天区（全天日程 + 截止旗标）在小时轴之前；固定日程用实线细框 + 低透明度色面。
- * 页内没有顶部导航，翻期/切视图/返回白板都由左下日历悬浮工具完成。
+ * 日历页（阶段 3 波 1/2）：周/月视图共用一页；周视图支持弹性块拖选、整体移动、
+ * 拖边调整与冲突提示。固定日程实线；弹性块虚线；全天行在小时轴之前。
  *
- * 数据一次 `calendar.range` 取整屏（闭区间原样传出，不减一天）；`DeadlineDto` 只做投影，
- * 只出现在全天行/月格摘要，不占时间轴。
+ * 冲突纪律（R24）：`overlaps` 只提示与高亮，**不阻止/不回滚保存**。
  */
-import { computed, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import type { Day, FixedEventDto, SaveEventInput } from '../../shared/api'
+import type { Day, FixedEventDto, PlanBlockDto, SaveEventInput } from '../../shared/api'
 import { todayOf } from '../../shared/date'
+import BlockOverlapNotice from '../components/BlockOverlapNotice.vue'
+import BlockPanel from '../components/BlockPanel.vue'
+import BlockTaskPicker from '../components/BlockTaskPicker.vue'
 import CalendarToolDock from '../components/CalendarToolDock.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import EventFormDialog from '../components/EventFormDialog.vue'
 import {
   allDayRowEntries,
+  blockSegmentsByDay,
+  buildSnappedBlockRange,
   deadlineDone,
   deadlineLabel,
   eventTimeLabel,
+  formatMinutesLabel,
   headerDateLabel,
   monthCellSummary,
+  moveBlockEdgeByDelta,
+  overlapMarkers,
+  shiftBlockByDelta,
   startOfMonth,
   weekEventLayout,
   weekdayFullLabel,
   WEEKDAY_SHORT,
+  type BlockSegment,
   type MonthCellItem,
+  type OverlapMarker,
   type WeekEventBlock,
 } from '../lib/calendar'
 import { useBoardStore } from '../stores/board'
@@ -51,6 +60,13 @@ const {
   createDay,
   editorOpen,
   editingEvent,
+  blockPickerOpen,
+  draftBlock,
+  blockCandidates,
+  candidatesLoading,
+  blockPanelOpen,
+  panelBlock,
+  overlapNotice,
 } = storeToRefs(calendar)
 
 const HOURS = Array.from({ length: 24 }, (_, index) => index)
@@ -97,6 +113,240 @@ const monthCells = computed(() => {
     isToday: day === calendar.today,
     summary: monthCellSummary(calendar.eventsOf(day), calendar.deadlinesOf(day)),
   }))
+})
+
+/* ------------------------- 弹性块交互（波 2） ------------------------- */
+
+/** 拖选状态：分钟数 + 本次指针起点（用于判断“只是点了一下”）。 */
+interface SelectionState {
+  day: Day
+  startMinutes: number
+  endMinutes: number
+  pointerId: number
+  startY: number
+  columnHeight: number
+  moved: boolean
+}
+
+interface BlockDragState {
+  mode: 'move' | 'resize-start' | 'resize-end'
+  block: PlanBlockDto
+  day: Day
+  startY: number
+  minutesPerPx: number
+  previewStart: string
+  previewEnd: string
+  moved: boolean
+  pointerId: number
+}
+
+const selection = ref<SelectionState | null>(null)
+const blockDrag = ref<BlockDragState | null>(null)
+const suppressBlockClick = ref(false)
+
+/** 拖动中的块用预览时段参与分段，原块暂时隐藏（同一元素不会被重建掉）。 */
+const displayBlocks = computed<PlanBlockDto[]>(() => {
+  const active = blockDrag.value
+  const list = calendar.blocks.filter((block) => block.id !== active?.block.id)
+  if (active !== null) {
+    list.push({ ...active.block, startLocal: active.previewStart, endLocal: active.previewEnd })
+  }
+  return list
+})
+const weekBlockMap = computed(() =>
+  blockSegmentsByDay(displayBlocks.value, weekDates.value),
+)
+
+function blockSegmentsFor(day: Day): BlockSegment[] {
+  return weekBlockMap.value.get(day) ?? []
+}
+
+const overlapMarkersByDay = computed(() => {
+  const map = new Map<Day, OverlapMarker[]>()
+  for (const marker of overlapMarkers(overlapNotice.value ?? [])) {
+    map.set(marker.day, [...(map.get(marker.day) ?? []), marker])
+  }
+  return map
+})
+
+function markerStyle(marker: OverlapMarker): Record<string, string> {
+  return { top: `${marker.topPercent}%`, height: `${marker.heightPercent}%` }
+}
+
+function blockSegmentStyle(segment: BlockSegment): Record<string, string> {
+  return { top: `${segment.topPercent}%`, height: `${segment.heightPercent}%` }
+}
+
+function segmentTime(segment: BlockSegment): string {
+  return `${formatMinutesLabel(segment.startMinutes)} – ${formatMinutesLabel(segment.endMinutes)}`
+}
+
+function selectionStyle(day: Day): Record<string, string> | null {
+  const state = selection.value
+  if (state === null || state.day !== day || state.columnHeight <= 0) return null
+  const start = Math.min(state.startMinutes, state.endMinutes)
+  const end = Math.max(state.startMinutes, state.endMinutes)
+  return {
+    top: `${(start / 1440) * 100}%`,
+    height: `${Math.max(end - start, 2) / 1440 * 100}%`,
+  }
+}
+
+function minutesAt(event: PointerEvent, rect: DOMRect): number {
+  if (rect.height <= 0) return 0
+  const ratio = (event.clientY - rect.top) / rect.height
+  return Math.min(1440, Math.max(0, ratio * 1440))
+}
+
+function onDayPointerDown(event: PointerEvent, day: Day): void {
+  if (event.button !== 0 || blockDrag.value !== null) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('[data-event-block],[data-block],button')) return
+  const column = event.currentTarget as HTMLElement
+  const rect = column.getBoundingClientRect()
+  if (rect.height <= 0) return
+  const minutes = minutesAt(event, rect)
+  selection.value = {
+    day,
+    startMinutes: minutes,
+    endMinutes: minutes,
+    pointerId: event.pointerId,
+    startY: event.clientY,
+    columnHeight: rect.height,
+    moved: false,
+  }
+  try {
+    column.setPointerCapture(event.pointerId)
+  } catch {
+    // 合成事件（单测/自动化）没有活动指针；窗口/列上的 pointermove 仍然够用。
+  }
+}
+
+function onDayPointerMove(event: PointerEvent, day: Day): void {
+  const state = selection.value
+  if (state === null || state.day !== day || state.pointerId !== event.pointerId) return
+  const column = event.currentTarget as HTMLElement
+  state.endMinutes = minutesAt(event, column.getBoundingClientRect())
+  if (Math.abs(event.clientY - state.startY) >= 4) state.moved = true
+}
+
+function onDayPointerUp(event: PointerEvent, day: Day): void {
+  const state = selection.value
+  if (state === null || state.day !== day || state.pointerId !== event.pointerId) return
+  selection.value = null
+  try {
+    ;(event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId)
+  } catch {
+    // 合成事件没有捕获，忽略。
+  }
+  if (!state.moved) return
+  const snapped = buildSnappedBlockRange(day, state.startMinutes, state.endMinutes)
+  calendar.beginBlockCreation(
+    snapped.startLocal,
+    snapped.endLocal,
+    board.currentDay === '' ? calendar.today : board.currentDay,
+  )
+}
+
+function onDayPointerCancel(): void {
+  selection.value = null
+}
+
+function onBlockPointerDown(
+  event: PointerEvent,
+  segment: BlockSegment,
+  mode: 'move' | 'resize-start' | 'resize-end',
+): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const column = (event.currentTarget as HTMLElement).closest('[data-week-day]') as HTMLElement | null
+  if (column === null) return
+  const rect = column.getBoundingClientRect()
+  blockDrag.value = {
+    mode,
+    block: segment.block,
+    day: segment.day,
+    startY: event.clientY,
+    minutesPerPx: rect.height > 0 ? 1440 / rect.height : 0,
+    previewStart: segment.block.startLocal,
+    previewEnd: segment.block.endLocal,
+    moved: false,
+    pointerId: event.pointerId,
+  }
+  window.addEventListener('pointermove', onBlockPointerMove)
+  window.addEventListener('pointerup', onBlockPointerUp)
+  window.addEventListener('pointercancel', onBlockPointerCancel)
+}
+
+function onBlockPointerMove(event: PointerEvent): void {
+  const drag = blockDrag.value
+  if (drag === null || drag.pointerId !== event.pointerId) return
+  const deltaPx = event.clientY - drag.startY
+  if (Math.abs(deltaPx) >= 3) drag.moved = true
+  const deltaMinutes = deltaPx * drag.minutesPerPx
+  if (drag.mode === 'move') {
+    const shifted = shiftBlockByDelta(drag.block, deltaMinutes)
+    drag.previewStart = shifted.startLocal
+    drag.previewEnd = shifted.endLocal
+  } else {
+    const edge = drag.mode === 'resize-start' ? 'start' : 'end'
+    const moved = moveBlockEdgeByDelta(drag.block, edge, deltaMinutes)
+    drag.previewStart = moved.startLocal
+    drag.previewEnd = moved.endLocal
+  }
+}
+
+function cleanupBlockDragListeners(): void {
+  window.removeEventListener('pointermove', onBlockPointerMove)
+  window.removeEventListener('pointerup', onBlockPointerUp)
+  window.removeEventListener('pointercancel', onBlockPointerCancel)
+}
+
+function finishBlockDrag(commit: boolean): void {
+  cleanupBlockDragListeners()
+  const drag = blockDrag.value
+  blockDrag.value = null
+  if (drag === null || !commit || !drag.moved) return
+  if (drag.previewStart === drag.block.startLocal && drag.previewEnd === drag.block.endLocal) return
+  suppressBlockClick.value = true
+  window.setTimeout(() => {
+    suppressBlockClick.value = false
+  }, 0)
+  void calendar.moveBlock(drag.block, drag.previewStart, drag.previewEnd)
+}
+
+function onBlockPointerUp(): void {
+  finishBlockDrag(true)
+}
+
+function onBlockPointerCancel(): void {
+  finishBlockDrag(false)
+}
+
+function onBlockClick(segment: BlockSegment): void {
+  if (suppressBlockClick.value) {
+    suppressBlockClick.value = false
+    return
+  }
+  calendar.openBlockPanel(segment.block)
+}
+
+async function onPickerConfirm(payload: {
+  itemId: string
+  startLocal: string
+  endLocal: string
+}): Promise<void> {
+  await calendar.createBlock(payload.itemId, payload.startLocal, payload.endLocal)
+}
+
+async function onPanelDelete(): Promise<void> {
+  if (panelBlock.value === null) return
+  await calendar.deleteBlock(panelBlock.value)
+}
+
+onBeforeUnmount(() => {
+  cleanupBlockDragListeners()
 })
 
 function blockStyle(block: WeekEventBlock): Record<string, string> {
@@ -236,7 +486,64 @@ async function onEditorDelete(): Promise<void> {
                 data-week-day
                 :data-day="cell.day"
                 :style="{ height: `${HOURS.length * HOUR_HEIGHT}px` }"
+                @pointerdown="onDayPointerDown($event, cell.day)"
+                @pointermove="onDayPointerMove($event, cell.day)"
+                @pointerup="onDayPointerUp($event, cell.day)"
+                @pointercancel="onDayPointerCancel"
               >
+                <!-- 冲突标识：仅最近一次保存返回的 overlaps，斜纹 + 边框，可随提示收起 -->
+                <div
+                  v-for="marker in overlapMarkersByDay.get(cell.day) ?? []"
+                  :key="marker.key"
+                  class="cal-week__overlap"
+                  :class="`is-${marker.kind}`"
+                  data-overlap-marker
+                  :data-overlap-kind="marker.kind"
+                  :style="markerStyle(marker)"
+                ></div>
+
+                <!-- 拖选中的实时选区 -->
+                <div
+                  v-if="selectionStyle(cell.day) !== null"
+                  class="cal-week__selection"
+                  data-block-selection
+                  :style="selectionStyle(cell.day) ?? undefined"
+                ></div>
+
+                <!-- 弹性块：虚线细框 + 低透明色面；跨日块每天一段 -->
+                <button
+                  v-for="segment in blockSegmentsFor(cell.day)"
+                  :key="`flex-${segment.block.id}-${cell.day}`"
+                  class="cal-week__block"
+                  :class="{ 'is-done': calendar.blockDone(cell.day, segment.block.itemId) }"
+                  data-block
+                  :data-block-id="segment.block.id"
+                  :data-item-id="segment.block.itemId"
+                  :data-block-cross-day="segment.startsBefore || segment.endsAfter"
+                  :style="blockSegmentStyle(segment)"
+                  type="button"
+                  @pointerdown.stop="onBlockPointerDown($event, segment, 'move')"
+                  @click="onBlockClick(segment)"
+                >
+                  <span
+                    class="cal-week__block-handle cal-week__block-handle--start"
+                    data-block-resize="start"
+                    @pointerdown.stop="onBlockPointerDown($event, segment, 'resize-start')"
+                    @click.stop
+                  ></span>
+                  <span class="cal-week__block-title">{{ calendar.blockTitle(segment.block.itemId) }}</span>
+                  <span class="cal-week__block-time">{{ segmentTime(segment) }}</span>
+                  <span v-if="calendar.blockDone(cell.day, segment.block.itemId)" class="cal-week__block-check" data-block-done>
+                    ✓
+                  </span>
+                  <span
+                    class="cal-week__block-handle cal-week__block-handle--end"
+                    data-block-resize="end"
+                    @pointerdown.stop="onBlockPointerDown($event, segment, 'resize-end')"
+                    @click.stop
+                  ></span>
+                </button>
+
                 <button
                   v-for="block in cell.blocks"
                   :key="`block-${block.event.id}`"
@@ -245,6 +552,7 @@ async function onEditorDelete(): Promise<void> {
                   :data-event-id="block.event.id"
                   :style="blockStyle(block)"
                   type="button"
+                  @pointerdown.stop
                   @click="openEvent(block.event)"
                 >
                   <span class="cal-week__event-title">{{ block.event.title }}</span>
@@ -327,6 +635,33 @@ async function onEditorDelete(): Promise<void> {
       @cancel="calendar.closeEditor()"
       @save="onEditorSave"
       @delete="onEditorDelete"
+    />
+
+    <BlockTaskPicker
+      v-if="blockPickerOpen && draftBlock !== null"
+      :selection="draftBlock"
+      :candidates="blockCandidates"
+      :loading-candidates="candidatesLoading"
+      :saving="saving"
+      :error="error"
+      @cancel="calendar.closeBlockPicker()"
+      @confirm="onPickerConfirm"
+    />
+
+    <BlockPanel
+      v-if="blockPanelOpen && panelBlock !== null"
+      :block="panelBlock"
+      :title="calendar.blockTitle(panelBlock.itemId)"
+      :saving="saving"
+      :error="error"
+      @close="calendar.closeBlockPanel()"
+      @delete="onPanelDelete"
+    />
+
+    <BlockOverlapNotice
+      v-if="overlapNotice !== null && overlapNotice.length > 0"
+      :overlaps="overlapNotice"
+      @dismiss="calendar.dismissOverlap()"
     />
   </main>
 </template>
@@ -573,6 +908,7 @@ async function onEditorDelete(): Promise<void> {
 
 .cal-week__event {
   position: absolute;
+  z-index: 3;
   left: 3px;
   right: 3px;
   display: flex;
@@ -604,6 +940,129 @@ async function onEditorDelete(): Promise<void> {
   white-space: nowrap;
 }
 
+/* 弹性块：虚线细框 + 比固定日程更低的色面；跨日每段各一个块 */
+.cal-week__block {
+  position: absolute;
+  z-index: 2;
+  left: 3px;
+  right: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+  padding: 2px 6px;
+  border: 1px dashed rgba(53, 101, 89, 0.7);
+  border-radius: 4px;
+  background: rgba(53, 101, 89, 0.08);
+  color: var(--color-ink);
+  font-size: 10.5px;
+  line-height: 14px;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+}
+
+.cal-week__block:active {
+  cursor: grabbing;
+}
+
+.cal-week__block.is-done {
+  background: rgba(48, 66, 71, 0.06);
+  border-color: rgba(48, 66, 71, 0.35);
+  color: var(--color-muted);
+}
+
+.cal-week__block-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-week__block.is-done .cal-week__block-title {
+  text-decoration: line-through;
+}
+
+.cal-week__block-time {
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-week__block-check {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  color: var(--color-accent);
+  font-size: 10px;
+}
+
+.cal-week__block-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 7px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.cal-week__block-handle--start {
+  top: -2px;
+}
+
+.cal-week__block-handle--end {
+  bottom: -2px;
+}
+
+/* 拖选实时选区 */
+.cal-week__selection {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  z-index: 4;
+  border: 1px dashed var(--color-accent);
+  border-radius: 4px;
+  background: rgba(53, 101, 89, 0.16);
+  pointer-events: none;
+}
+
+/* 冲突标识：半透明斜纹 + 边框；只由最近一次保存的 overlaps 驱动 */
+.cal-week__overlap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  border: 1px solid rgba(150, 63, 56, 0.55);
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(150, 63, 56, 0.16) 0,
+    rgba(150, 63, 56, 0.16) 4px,
+    transparent 4px,
+    transparent 9px
+  );
+  pointer-events: none;
+}
+
+.cal-week__overlap.is-block {
+  border-color: rgba(150, 63, 56, 0.38);
+}
+
+.cal-week__day-col {
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+
+.cal-week__event,
+.cal-week__block {
+  z-index: 2;
+}
+
+.cal-week__event {
+  cursor: pointer;
+  z-index: 3;
+}
 /* 月视图 */
 .cal-month {
   display: flex;

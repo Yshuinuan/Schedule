@@ -6,7 +6,15 @@
  * - `allDay=true` 时 `startLocal/endLocal` 为 null；非全天为本地 `YYYY-MM-DDTHH:mm`，半开区间；
  * - `DeadlineDto` 只是 `due_day` 投影，只出现在全天行/月格摘要，**不占时间轴、不参与空闲计算**。
  */
-import type { CalendarRangeDto, Day, DeadlineDto, FixedEventDto, SaveEventInput } from '../../shared/api'
+import type {
+  BlockOverlapDto,
+  CalendarRangeDto,
+  Day,
+  DeadlineDto,
+  FixedEventDto,
+  PlanBlockDto,
+  SaveEventInput,
+} from '../../shared/api'
 import { addDays, isValidDay } from '../../shared/date'
 
 export type CalendarViewMode = 'week' | 'month'
@@ -337,4 +345,287 @@ export function eventFormFromDto(event: FixedEventDto): EventFormValues {
 /** 新建日程的默认表单值：日期取给定日，默认 09:00–10:00 定时。 */
 export function defaultEventForm(day: Day): EventFormValues {
   return { title: '', eventDay: day, allDay: false, startTime: '09:00', endTime: '10:00' }
+}
+
+/* ============================ 弹性时间块（波 2） ============================ */
+
+/** 鼠标拖拽的吸附粒度（分钟）；面板/对话框输入不吸附。 */
+export const SNAP_MINUTES = 15
+/** 块的最短时长（分钟）。 */
+export const MIN_BLOCK_MINUTES = 15
+
+export function localDay(local: string): Day {
+  return local.slice(0, 10)
+}
+
+/** 本地时间串的当日分钟数（00:00=0 … 23:59=1439）。 */
+export function localToDayMinutes(local: string): number {
+  return Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16))
+}
+
+/** 当日分钟数 → 本地时间串；1440 表示次日 00:00。 */
+export function dayMinutesToLocal(day: Day, minutes: number): string {
+  const normalized = Math.max(0, Math.round(minutes))
+  if (normalized >= 24 * 60) {
+    return `${addDays(day, Math.floor(normalized / 1440))}T${minutesToClock(normalized % 1440)}`
+  }
+  return `${day}T${minutesToClock(normalized)}`
+}
+
+function minutesToClock(minutes: number): string {
+  const hour = Math.floor(minutes / 60)
+  const minute = Math.round(minutes % 60)
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+/** 分钟标签：正常 `HH:mm`；一天末尾显示 `24:00`（跨日分段的裁剪显示）。 */
+export function formatMinutesLabel(minutes: number): string {
+  if (minutes >= 24 * 60) return '24:00'
+  return minutesToClock(minutes)
+}
+
+function parseLocalParts(local: string): {
+  year: number
+  month: number
+  date: number
+  hour: number
+  minute: number
+} {
+  return {
+    year: Number(local.slice(0, 4)),
+    month: Number(local.slice(5, 7)),
+    date: Number(local.slice(8, 10)),
+    hour: Number(local.slice(11, 13)),
+    minute: Number(local.slice(14, 16)),
+  }
+}
+
+function formatDateTime(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** 本地时间串 + 分钟（可为负）；跨日自动进位。 */
+export function addMinutesToLocal(local: string, delta: number): string {
+  const parts = parseLocalParts(local)
+  const date = new Date(
+    parts.year,
+    parts.month - 1,
+    parts.date,
+    parts.hour,
+    parts.minute + Math.round(delta),
+  )
+  return formatDateTime(date)
+}
+
+/** 两个本地时间串的分钟差（end - start，可为负）。 */
+export function diffLocalMinutes(startLocal: string, endLocal: string): number {
+  const start = parseLocalParts(startLocal)
+  const end = parseLocalParts(endLocal)
+  const startDate = new Date(start.year, start.month - 1, start.date, start.hour, start.minute)
+  const endDate = new Date(end.year, end.month - 1, end.date, end.hour, end.minute)
+  return Math.round((endDate.getTime() - startDate.getTime()) / 60000)
+}
+
+/** 就近/向下/向上吸附到 15 分钟粒度（容忍浮点误差，避免恰好 15 分钟边界被多吸一格）。 */
+export function snapMinutes(
+  minutes: number,
+  step: number = SNAP_MINUTES,
+  mode: 'nearest' | 'floor' | 'ceil' = 'nearest',
+): number {
+  const epsilon = 1e-6
+  const quotient = minutes / step
+  const units =
+    mode === 'floor'
+      ? Math.floor(quotient + epsilon)
+      : mode === 'ceil'
+        ? Math.ceil(quotient - epsilon)
+        : Math.round(quotient)
+  return units * step
+}
+
+/** 把本地时间串吸附到 15 分钟粒度（只用于鼠标拖拽；面板输入不走这里）。 */
+export function snapLocalToStep(
+  local: string,
+  mode: 'nearest' | 'floor' | 'ceil' = 'nearest',
+): string {
+  const day = localDay(local)
+  const minutes = localToDayMinutes(local)
+  const snapped = Math.min(24 * 60, Math.max(0, snapMinutes(minutes, SNAP_MINUTES, mode)))
+  return dayMinutesToLocal(day, snapped)
+}
+
+/** 拖选区间吸附：起点向下、终点向上，至少 15 分钟。 */
+export function buildSnappedBlockRange(
+  day: Day,
+  startMinutes: number,
+  endMinutes: number,
+): { startLocal: string; endLocal: string; startMinutes: number; endMinutes: number } {
+  const rawStart = Math.min(startMinutes, endMinutes)
+  const rawEnd = Math.max(startMinutes, endMinutes)
+  let start = Math.max(0, snapMinutes(rawStart, SNAP_MINUTES, 'floor'))
+  let end = Math.min(24 * 60, snapMinutes(rawEnd, SNAP_MINUTES, 'ceil'))
+  if (end - start < MIN_BLOCK_MINUTES) end = Math.min(24 * 60, start + SNAP_MINUTES)
+  if (end - start < MIN_BLOCK_MINUTES) start = Math.max(0, end - SNAP_MINUTES)
+  return {
+    startLocal: dayMinutesToLocal(day, start),
+    endLocal: dayMinutesToLocal(day, end),
+    startMinutes: start,
+    endMinutes: end,
+  }
+}
+
+/** 一次分段的裁剪范围（同一块跨日时每天一段）。 */
+export interface LocalRangeSegment {
+  day: Day
+  startLocal: string
+  endLocal: string
+  startMinutes: number
+  endMinutes: number
+  topPercent: number
+  heightPercent: number
+  startsBefore: boolean
+  endsAfter: boolean
+}
+
+/** 把任意本地区间按自然日切成若干段（段内按当天实际范围裁剪）。 */
+export function splitLocalRangeByDay(startLocal: string, endLocal: string): LocalRangeSegment[] {
+  if (endLocal <= startLocal) return []
+  const segments: LocalRangeSegment[] = []
+  const lastDay = localDay(addMinutesToLocal(endLocal, -1))
+  for (let day = localDay(startLocal); day <= lastDay; day = addDays(day, 1)) {
+    const dayStart = `${day}T00:00`
+    const dayEnd = `${addDays(day, 1)}T00:00`
+    const clippedStart = startLocal > dayStart ? startLocal : dayStart
+    const clippedEnd = endLocal < dayEnd ? endLocal : dayEnd
+    if (clippedEnd <= clippedStart) continue
+    const startMinutes = localToDayMinutes(clippedStart)
+    let endMinutes = localToDayMinutes(clippedEnd)
+    if (clippedEnd === dayEnd) endMinutes = 24 * 60
+    segments.push({
+      day,
+      startLocal: clippedStart,
+      endLocal: clippedEnd,
+      startMinutes,
+      endMinutes,
+      topPercent: (startMinutes / (24 * 60)) * 100,
+      heightPercent: ((endMinutes - startMinutes) / (24 * 60)) * 100,
+      startsBefore: clippedStart !== startLocal,
+      endsAfter: clippedEnd !== endLocal,
+    })
+  }
+  return segments
+}
+
+/** 弹性块按天切段（跨日块同一 id 在两天各一段）。 */
+export interface BlockSegment extends LocalRangeSegment {
+  block: PlanBlockDto
+}
+
+export function splitBlockByDay(block: PlanBlockDto): BlockSegment[] {
+  return splitLocalRangeByDay(block.startLocal, block.endLocal).map((segment) => ({
+    ...segment,
+    block,
+  }))
+}
+
+/** 按显示日期分组的块段；同日按开始时间、id 升序。 */
+export function blockSegmentsByDay(blocks: PlanBlockDto[], days: Day[]): Map<Day, BlockSegment[]> {
+  const allowed = new Set(days)
+  const map = new Map<Day, BlockSegment[]>()
+  for (const block of blocks) {
+    for (const segment of splitBlockByDay(block)) {
+      if (!allowed.has(segment.day)) continue
+      map.set(segment.day, [...(map.get(segment.day) ?? []), segment])
+    }
+  }
+  for (const [day, list] of map) {
+    map.set(
+      day,
+      [...list].sort((a, b) =>
+        a.startMinutes === b.startMinutes
+          ? a.block.id < b.block.id
+            ? -1
+            : 1
+          : a.startMinutes - b.startMinutes,
+      ),
+    )
+  }
+  return map
+}
+
+/** 块时长（跨日按真实分钟差）。 */
+export function blockDurationMinutes(block: PlanBlockDto): number {
+  return diffLocalMinutes(block.startLocal, block.endLocal)
+}
+
+/** 整体平移：起点吸附到 15 分钟，终点按原时长平移。 */
+export function shiftBlockByDelta(
+  block: PlanBlockDto,
+  deltaMinutes: number,
+): { startLocal: string; endLocal: string } {
+  const duration = blockDurationMinutes(block)
+  const startLocal = snapLocalToStep(addMinutesToLocal(block.startLocal, deltaMinutes))
+  return { startLocal, endLocal: addMinutesToLocal(startLocal, duration) }
+}
+
+/** 只改一个边缘：该边缘吸附到 15 分钟，另一端不动，至少保留 15 分钟。 */
+export function moveBlockEdgeByDelta(
+  block: PlanBlockDto,
+  edge: 'start' | 'end',
+  deltaMinutes: number,
+): { startLocal: string; endLocal: string } {
+  if (edge === 'start') {
+    let startLocal = snapLocalToStep(addMinutesToLocal(block.startLocal, deltaMinutes))
+    if (diffLocalMinutes(startLocal, block.endLocal) < MIN_BLOCK_MINUTES) {
+      startLocal = addMinutesToLocal(block.endLocal, -MIN_BLOCK_MINUTES)
+    }
+    return { startLocal, endLocal: block.endLocal }
+  }
+  let endLocal = snapLocalToStep(addMinutesToLocal(block.endLocal, deltaMinutes))
+  if (diffLocalMinutes(block.startLocal, endLocal) < MIN_BLOCK_MINUTES) {
+    endLocal = addMinutesToLocal(block.startLocal, MIN_BLOCK_MINUTES)
+  }
+  return { startLocal: block.startLocal, endLocal }
+}
+
+/** 冲突文案的区间：同日 `14:00–15:00`；跨日带月日。 */
+export function formatOverlapRange(startLocal: string, endLocal: string): string {
+  if (localDay(startLocal) === localDay(endLocal)) {
+    return `${startLocal.slice(11, 16)}–${endLocal.slice(11, 16)}`
+  }
+  return `${startLocal.slice(5, 10)} ${startLocal.slice(11, 16)}–${endLocal.slice(5, 10)} ${endLocal.slice(11, 16)}`
+}
+
+/** 冲突提示文案：日程 / 时间块两种口径（任务书原文）。 */
+export function formatOverlapText(overlap: BlockOverlapDto): string {
+  const range = formatOverlapRange(overlap.overlapStartLocal, overlap.overlapEndLocal)
+  return overlap.kind === 'event'
+    ? `与「${overlap.title}」重叠 ${range}`
+    : `与「${overlap.title}」的时间块重叠 ${range}`
+}
+
+/** 冲突高亮区域：把交集区间按天切成可定位的块（周视图画斜纹）。 */
+export interface OverlapMarker {
+  key: string
+  day: Day
+  topPercent: number
+  heightPercent: number
+  kind: BlockOverlapDto['kind']
+}
+
+export function overlapMarkers(overlaps: BlockOverlapDto[]): OverlapMarker[] {
+  const markers: OverlapMarker[] = []
+  for (const overlap of overlaps) {
+    for (const segment of splitLocalRangeByDay(overlap.overlapStartLocal, overlap.overlapEndLocal)) {
+      markers.push({
+        key: `${overlap.kind}-${overlap.id}-${segment.day}-${segment.startMinutes}`,
+        day: segment.day,
+        topPercent: segment.topPercent,
+        heightPercent: segment.heightPercent,
+        kind: overlap.kind,
+      })
+    }
+  }
+  return markers
 }

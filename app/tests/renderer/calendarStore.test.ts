@@ -1,9 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
+import type { BlockOverlapDto } from '../../src/shared/api'
 import { BoardDataError } from '../../src/renderer/data/errors'
-import { CALENDAR_STALE_MESSAGE, useCalendarStore } from '../../src/renderer/stores/calendar'
-import { FakeCalendarSource, makeDeadline, makeFixedEvent } from './testDoubles'
+import {
+  BLOCK_STALE_MESSAGE,
+  CALENDAR_STALE_MESSAGE,
+  useCalendarStore,
+} from '../../src/renderer/stores/calendar'
+import {
+  FakeBoardSource,
+  FakeCalendarSource,
+  makeBoardItemOnDay,
+  makeBookSummary,
+  makeDeadline,
+  makeFixedEvent,
+  makeItem,
+  makePlanBlock,
+} from './testDoubles'
 
 const ANCHOR = '2026-12-10'
 
@@ -181,5 +195,167 @@ describe('calendar store：新建/改期/删除表单', () => {
     expect(store.createDay).toBe(ANCHOR)
     store.openCreate('2026-12-21')
     expect(store.createDay).toBe('2026-12-21')
+  })
+})
+
+describe('calendar store：弹性时间块（波 2）', () => {
+  function overlapDto(): BlockOverlapDto {
+    return {
+      kind: 'event',
+      id: 'event-1',
+      title: '课程',
+      itemId: null,
+      startLocal: `${ANCHOR}T14:00`,
+      endLocal: `${ANCHOR}T15:00`,
+      overlapStartLocal: `${ANCHOR}T14:00`,
+      overlapEndLocal: `${ANCHOR}T15:00`,
+    }
+  }
+
+  function blockSetup(): {
+    store: ReturnType<typeof useCalendarStore>
+    source: FakeCalendarSource
+    boardSource: FakeBoardSource
+  } {
+    const { store, source } = setup()
+    const boardSource = new FakeBoardSource()
+    boardSource.board = {
+      day: ANCHOR,
+      cards: [],
+      itemsById: {
+        'task-1': makeBoardItemOnDay(
+          makeItem({ id: 'task-1', kind: 'task', title: '复习' }),
+          ANCHOR,
+          'done',
+        ),
+      },
+    }
+    boardSource.tray = [
+      makeItem({ id: 'task-2', kind: 'task', title: '写周报' }),
+      makeItem({ id: 'plain-1', kind: 'plain', title: '' }),
+    ]
+    boardSource.bookTray = [makeBookSummary({ id: 'book-1', title: '本' })]
+    boardSource.bookDetailResult = {
+      book: makeBookSummary({ id: 'book-1', title: '本' }),
+      children: [makeItem({ id: 'child-1', kind: 'child', title: '子任务' })],
+    }
+    store.setBoardSource(boardSource)
+    return { store, source, boardSource }
+  }
+
+  it('候选只列 task / child / repeat（含本内子任务），排除 plain / book', async () => {
+    const { store } = blockSetup()
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`, ANCHOR)
+    await flush()
+    expect(store.blockPickerOpen).toBe(true)
+    expect(store.draftBlock).toEqual({
+      startLocal: `${ANCHOR}T14:00`,
+      endLocal: `${ANCHOR}T15:30`,
+    })
+    const kinds = store.blockCandidates.map((item) => item.kind).sort()
+    expect(kinds).toEqual(['child', 'task', 'task'])
+    expect(store.blockCandidates.map((item) => item.id).sort()).toEqual([
+      'child-1',
+      'task-1',
+      'task-2',
+    ])
+  })
+
+  it('新建块：无 id 调 saveBlock；overlaps 非空仍保存成功并保留提示', async () => {
+    const { store, source } = blockSetup()
+    source.overlapsOnSave = [overlapDto()]
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`, ANCHOR)
+    await flush()
+    const rangeCallsBefore = source.calls.range
+    const saved = await store.createBlock('task-1', `${ANCHOR}T14:00`, `${ANCHOR}T15:30`)
+    expect(saved).toBe(true)
+    expect(source.calls.saveBlock).toBe(1)
+    expect(source.lastSaveBlockInput).toEqual({
+      itemId: 'task-1',
+      startLocal: `${ANCHOR}T14:00`,
+      endLocal: `${ANCHOR}T15:30`,
+    })
+    expect(source.lastSaveBlockInput?.id).toBeUndefined()
+    expect(store.blockPickerOpen).toBe(false)
+    expect(store.overlapNotice).toHaveLength(1)
+    expect(source.calls.range).toBeGreaterThan(rangeCallsBefore)
+    expect(store.error).toBeNull()
+  })
+
+  it('改块：带 id + expectedVersion；STALE 提示并重拉，不静默回滚', async () => {
+    const { store, source } = setup()
+    const block = makePlanBlock({
+      id: 'block-1',
+      version: 4,
+      itemId: 'task-1',
+      startLocal: `${ANCHOR}T14:00`,
+      endLocal: `${ANCHOR}T15:30`,
+    })
+    store.openBlockPanel(block)
+    const callsBefore = source.calls.range
+    source.saveBlockImpl = async () => {
+      throw staleError()
+    }
+    const saved = await store.moveBlock(block, `${ANCHOR}T16:00`, `${ANCHOR}T17:30`)
+    expect(saved).toBe(false)
+    expect(source.lastSaveBlockInput).toMatchObject({
+      id: 'block-1',
+      itemId: 'task-1',
+      expectedVersion: 4,
+    })
+    expect(store.error).toBe(BLOCK_STALE_MESSAGE)
+    expect(store.blockPanelOpen).toBe(true)
+    expect(source.calls.range).toBeGreaterThan(callsBefore)
+  })
+
+  it('删除块：带 id + version，成功后关闭面板并重拉', async () => {
+    const { store, source } = setup()
+    const block = makePlanBlock({ id: 'block-9', version: 2, itemId: 'task-1' })
+    store.openBlockPanel(block)
+    const callsBefore = source.calls.range
+    expect(await store.deleteBlock(block)).toBe(true)
+    expect(source.calls.deleteBlock).toBe(1)
+    expect(source.lastDeleteBlockInput).toEqual({ id: 'block-9', expectedVersion: 2 })
+    expect(store.blockPanelOpen).toBe(false)
+    expect(source.calls.range).toBe(callsBefore + 1)
+  })
+
+  it('块标题与完成态来自 board.get 同日状态；overlap 提示可收起', async () => {
+    const { store, source } = blockSetup()
+    source.rangeResult = {
+      ...source.rangeResult,
+      blocks: [
+        makePlanBlock({
+          id: 'block-1',
+          itemId: 'task-1',
+          startLocal: `${ANCHOR}T14:00`,
+          endLocal: `${ANCHOR}T15:30`,
+        }),
+      ],
+    }
+    await store.load()
+    expect(store.blockTitle('task-1')).toBe('复习')
+    expect(store.blockDone(ANCHOR, 'task-1')).toBe(true)
+    expect(store.blockDone('2026-12-13', 'task-1')).toBe(false)
+
+    source.overlapsOnSave = [overlapDto()]
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:30`, ANCHOR)
+    await flush()
+    await store.createBlock('task-1', `${ANCHOR}T14:00`, `${ANCHOR}T15:30`)
+    expect(store.overlapNotice).toHaveLength(1)
+    store.dismissOverlap()
+    expect(store.overlapNotice).toBeNull()
+  })
+
+  it('普通保存失败：就地错误、没有“假装已保存”', async () => {
+    const { store, source } = setup()
+    source.saveBlockImpl = async () => {
+      throw new BoardDataError({ code: 'INVALID_INPUT', message: '结束时间必须晚于开始时间', retryable: false })
+    }
+    store.beginBlockCreation(`${ANCHOR}T14:00`, `${ANCHOR}T15:00`, ANCHOR)
+    await flush()
+    expect(await store.createBlock('task-1', `${ANCHOR}T15:00`, `${ANCHOR}T14:00`)).toBe(false)
+    expect(store.error).toBe('结束时间必须晚于开始时间')
+    expect(store.overlapNotice).toBeNull()
   })
 })

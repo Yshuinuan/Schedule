@@ -8,17 +8,31 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import type { CalendarRangeDto, Day, DeadlineDto, FixedEventDto, SaveEventInput } from '../../shared/api'
+import type {
+  BlockOverlapDto,
+  CalendarRangeDto,
+  Day,
+  DeadlineDto,
+  FixedEventDto,
+  ItemDto,
+  PlanBlockDto,
+  SaveBlockInput,
+  SaveEventInput,
+  TaskStatus,
+} from '../../shared/api'
 import { todayOf } from '../../shared/date'
+import type { BoardDataSource } from '../data/BoardDataSource'
+import { boardDataSource, calendarDataSource } from '../data'
 import type { CalendarDataSource } from '../data/CalendarDataSource'
-import { calendarDataSource } from '../data'
 import { isBoardDataError } from '../data/errors'
 import {
+  blockSegmentsByDay,
   indexCalendarRange,
   monthGrid,
   periodLabel,
   rangeFor,
   shiftPeriod,
+  splitBlockByDay,
   startOfMonth,
   weekDays,
   type CalendarViewMode,
@@ -26,6 +40,10 @@ import {
 
 /** 日历写入遇到 STALE_VERSION 的固定提示（随后重拉，不关闭表单）。 */
 export const CALENDAR_STALE_MESSAGE = '日程已在别处更新，已刷新'
+/** 弹性块写入遇到 STALE_VERSION 的固定提示。 */
+export const BLOCK_STALE_MESSAGE = '时间块已在别处更新，已刷新'
+/** 可排期的任务类型（契约：plain / book 不可排期）。 */
+export const SCHEDULABLE_KINDS = new Set(['task', 'child', 'repeat'])
 
 function mapCalendarError(error: unknown): string {
   if (!isBoardDataError(error)) {
@@ -45,6 +63,7 @@ function mapCalendarError(error: unknown): string {
 
 export const useCalendarStore = defineStore('calendar', () => {
   let dataSource: CalendarDataSource = calendarDataSource
+  let boardSource: BoardDataSource = boardDataSource
 
   const view = ref<CalendarViewMode>('week')
   const anchorDay = ref<Day>(todayOf(new Date()))
@@ -60,6 +79,20 @@ export const useCalendarStore = defineStore('calendar', () => {
   const editorOpen = ref(false)
   const editingEvent = ref<FixedEventDto | null>(null)
 
+  /** 拖选后打开的任务选择对话框（可精确到分钟）。 */
+  const blockPickerOpen = ref(false)
+  const draftBlock = ref<{ startLocal: string; endLocal: string } | null>(null)
+  const blockCandidates = ref<ItemDto[]>([])
+  const candidatesLoading = ref(false)
+  /** 点击块打开的小面板。 */
+  const blockPanelOpen = ref(false)
+  const panelBlock = ref<PlanBlockDto | null>(null)
+  /** 最近一次保存返回的冲突（只提示，不回滚；可收起）。 */
+  const overlapNotice = ref<BlockOverlapDto[] | null>(null)
+  /** 块标题 / 完成态依赖的事项快照（按需从 board 数据源加载）。 */
+  const blockItems = ref<Record<string, ItemDto>>({})
+  const blockStatusByDay = ref<Record<Day, Record<string, TaskStatus>>>({})
+
   const queryRange = computed(() => rangeFor(view.value, anchorDay.value))
   const periodText = computed(() => periodLabel(anchorDay.value, view.value))
   const weekDates = computed<Day[]>(() => (view.value === 'week' ? weekDays(anchorDay.value) : []))
@@ -67,6 +100,11 @@ export const useCalendarStore = defineStore('calendar', () => {
     view.value === 'month' ? monthGrid(anchorDay.value).days : [],
   )
   const indexed = computed(() => indexCalendarRange(range.value))
+  const blocks = computed<PlanBlockDto[]>(() => range.value?.blocks ?? [])
+  /** 当前周视图的块段（跨日块同一 id 两天各一段）。 */
+  const weekBlockSegments = computed(() =>
+    blockSegmentsByDay(blocks.value, weekDates.value),
+  )
 
   function eventsOf(day: Day): FixedEventDto[] {
     return indexed.value.eventsByDay.get(day) ?? []
@@ -76,8 +114,72 @@ export const useCalendarStore = defineStore('calendar', () => {
     return indexed.value.deadlinesByDay.get(day) ?? []
   }
 
+  function blockSegmentsOf(day: Day) {
+    return weekBlockSegments.value.get(day) ?? []
+  }
+
+  function blockTitle(itemId: string): string {
+    return blockItems.value[itemId]?.title ?? '任务'
+  }
+
+  /** 块在“当天”的任务完成态（board.get 同日 statusOnDay，done 才划线）。 */
+  function blockDone(day: Day, itemId: string): boolean {
+    return blockStatusByDay.value[day]?.[itemId] === 'done'
+  }
+
   function setSource(source: CalendarDataSource): void {
     dataSource = source
+  }
+
+  /** 测试注入：块标题/完成态与候选任务读取用的 board 数据源。 */
+  function setBoardSource(source: BoardDataSource): void {
+    boardSource = source
+  }
+
+  function mergeBlockItems(items: ItemDto[]): void {
+    if (items.length === 0) return
+    const next = { ...blockItems.value }
+    for (const item of items) next[item.id] = item
+    blockItems.value = next
+  }
+
+  /**
+   * 块渲染所需的事项标题与按日完成态：
+   * - 按块段所在日期读 `board.get`，拿 `statusOnDay`（与白板同一折叠口径）；
+   * - 板上/框内没有的事项（例如历史日的任务）用 `item.detail` 补标题；
+   * - 只影响装饰，失败不阻断日历渲染。
+   */
+  async function loadBlockMeta(): Promise<void> {
+    const days = new Set<Day>()
+    for (const block of blocks.value) {
+      for (const segment of splitBlockByDay(block)) days.add(segment.day)
+    }
+    const itemIds = new Set(blocks.value.map((block) => block.itemId))
+    const statuses: Record<Day, Record<string, TaskStatus>> = {}
+    for (const day of days) {
+      try {
+        const boardData = await boardSource.getBoard(day)
+        const items = Object.values(boardData.itemsById)
+        mergeBlockItems(items)
+        const dayStatus: Record<string, TaskStatus> = {}
+        for (const item of items) {
+          if (itemIds.has(item.id)) dayStatus[item.id] = item.statusOnDay
+        }
+        statuses[day] = dayStatus
+      } catch {
+        statuses[day] = {}
+      }
+    }
+    for (const itemId of itemIds) {
+      if (blockItems.value[itemId] !== undefined) continue
+      try {
+        const detail = await boardSource.detail(itemId)
+        mergeBlockItems([detail.item])
+      } catch {
+        // 标题缺失时用占位文案，日历仍可用。
+      }
+    }
+    blockStatusByDay.value = statuses
   }
 
   /** 拉取当前期间的整屏数据（闭区间原样传给数据层）。 */
@@ -86,10 +188,45 @@ export const useCalendarStore = defineStore('calendar', () => {
     error.value = null
     try {
       range.value = await dataSource.range(queryRange.value)
+      if (blocks.value.length > 0) await loadBlockMeta()
     } catch (caught) {
       error.value = mapCalendarError(caught)
     } finally {
       loading.value = false
+    }
+  }
+
+  /** 拖选后在任务选择框里读取候选任务（task / child / repeat）。 */
+  async function loadBlockCandidates(day: Day): Promise<void> {
+    candidatesLoading.value = true
+    try {
+      const [boardData, tray, books] = await Promise.all([
+        boardSource.getBoard(day),
+        boardSource.listTray(day),
+        boardSource.listBookTray(),
+      ])
+      const children: ItemDto[] = []
+      for (const book of books) {
+        try {
+          const detail = await boardSource.bookDetail(book.id)
+          children.push(...detail.children)
+        } catch {
+          // 单个本读取失败不阻断候选列表。
+        }
+      }
+      const merged = new Map<string, ItemDto>()
+      for (const item of [...Object.values(boardData.itemsById), ...tray, ...children]) {
+        if (!SCHEDULABLE_KINDS.has(item.kind)) continue
+        merged.set(item.id, item)
+      }
+      blockCandidates.value = [...merged.values()].sort((a, b) =>
+        a.title === b.title ? (a.id < b.id ? -1 : 1) : a.title < b.title ? -1 : 1,
+      )
+    } catch (caught) {
+      error.value = mapCalendarError(caught)
+      blockCandidates.value = []
+    } finally {
+      candidatesLoading.value = false
     }
   }
 
@@ -187,6 +324,111 @@ export const useCalendarStore = defineStore('calendar', () => {
     }
   }
 
+  /* ------------------------- 弹性时间块（波 2） ------------------------- */
+
+  /** 拖选结束：记录选区并打开任务选择框。`candidateDay` 用白板当前日，候选来自该日板/框/本。 */
+  function beginBlockCreation(startLocal: string, endLocal: string, candidateDay: Day): void {
+    draftBlock.value = { startLocal, endLocal }
+    blockPickerOpen.value = true
+    error.value = null
+    void loadBlockCandidates(candidateDay)
+  }
+
+  function closeBlockPicker(): void {
+    blockPickerOpen.value = false
+    draftBlock.value = null
+  }
+
+  function openBlockPanel(block: PlanBlockDto): void {
+    panelBlock.value = block
+    blockPanelOpen.value = true
+    error.value = null
+  }
+
+  function closeBlockPanel(): void {
+    blockPanelOpen.value = false
+    panelBlock.value = null
+  }
+
+  function dismissOverlap(): void {
+    overlapNotice.value = null
+  }
+
+  /** 保存块（新建或修改）：**冲突不阻止保存**；overlaps 只用于提示与高亮。 */
+  async function persistBlock(input: SaveBlockInput): Promise<boolean> {
+    saving.value = true
+    error.value = null
+    try {
+      const result = await dataSource.saveBlock(input)
+      overlapNotice.value = result.overlaps.length > 0 ? result.overlaps : null
+      closeBlockPicker()
+      if (panelBlock.value !== null && panelBlock.value.id === result.block.id) {
+        panelBlock.value = result.block
+      }
+      await load()
+      return true
+    } catch (caught) {
+      if (isBoardDataError(caught) && caught.code === 'STALE_VERSION') {
+        error.value = BLOCK_STALE_MESSAGE
+        await load()
+        if (blockPickerOpen.value || blockPanelOpen.value) error.value = BLOCK_STALE_MESSAGE
+      } else {
+        error.value = mapCalendarError(caught)
+      }
+      overlapNotice.value = null
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /** 拖选创建：panel 里可精确到分钟，不做吸附。 */
+  async function createBlock(
+    itemId: string,
+    startLocal: string,
+    endLocal: string,
+  ): Promise<boolean> {
+    return persistBlock({ itemId, startLocal, endLocal })
+  }
+
+  /** 整体移动 / 拖边：带 id + expectedVersion，一次提交。 */
+  async function moveBlock(
+    block: PlanBlockDto,
+    startLocal: string,
+    endLocal: string,
+  ): Promise<boolean> {
+    return persistBlock({
+      id: block.id,
+      itemId: block.itemId,
+      startLocal,
+      endLocal,
+      expectedVersion: block.version,
+    })
+  }
+
+  /** 删除整个块（跨日块的所有分段一起删；任务本身保留）。 */
+  async function deleteBlock(block: PlanBlockDto): Promise<boolean> {
+    saving.value = true
+    error.value = null
+    try {
+      await dataSource.deleteBlock({ id: block.id, expectedVersion: block.version })
+      closeBlockPanel()
+      await load()
+      return true
+    } catch (caught) {
+      if (isBoardDataError(caught) && caught.code === 'STALE_VERSION') {
+        error.value = BLOCK_STALE_MESSAGE
+        await load()
+        if (blockPanelOpen.value) error.value = BLOCK_STALE_MESSAGE
+      } else {
+        error.value = mapCalendarError(caught)
+      }
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
   return {
     view,
     anchorDay,
@@ -199,11 +441,23 @@ export const useCalendarStore = defineStore('calendar', () => {
     createDay,
     editorOpen,
     editingEvent,
+    blockPickerOpen,
+    draftBlock,
+    blockCandidates,
+    candidatesLoading,
+    blockPanelOpen,
+    panelBlock,
+    overlapNotice,
+    blockItems,
+    blockStatusByDay,
+    blocks,
+    weekBlockSegments,
     queryRange,
     periodText,
     weekDates,
     monthDates,
     setSource,
+    setBoardSource,
     load,
     setView,
     prevPeriod,
@@ -215,7 +469,19 @@ export const useCalendarStore = defineStore('calendar', () => {
     closeEditor,
     saveEvent,
     deleteEvent,
+    beginBlockCreation,
+    closeBlockPicker,
+    openBlockPanel,
+    closeBlockPanel,
+    dismissOverlap,
+    persistBlock,
+    createBlock,
+    moveBlock,
+    deleteBlock,
     eventsOf,
     deadlinesOf,
+    blockSegmentsOf,
+    blockTitle,
+    blockDone,
   }
 })

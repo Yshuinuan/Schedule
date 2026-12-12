@@ -7,6 +7,7 @@ import type {
   AppApi,
   AppError,
   ArchivedItemsDto,
+  BlockOverlapDto,
   BoardCardDto,
   BoardItemDto,
   BoardSnapshotDto,
@@ -31,6 +32,7 @@ import type {
   RestoreResult,
   Result,
   SaveBlockInput,
+  SaveBlockResult,
   SaveEventInput,
   SeriesDto,
   TaskChangeDto,
@@ -1014,13 +1016,19 @@ export class FakeCalendarSource implements CalendarDataSource {
     deadlines: [],
     blocks: [],
   }
-  readonly calls = { range: 0, saveEvent: 0, deleteEvent: 0 }
+  readonly calls = { range: 0, saveEvent: 0, deleteEvent: 0, saveBlock: 0, deleteBlock: 0 }
   rangeImpl: ((input: { startDay: Day; endDay: Day }) => Promise<CalendarRangeDto>) | null = null
   saveEventImpl: ((input: SaveEventInput) => Promise<FixedEventDto>) | null = null
   deleteEventImpl: ((input: { id: string; expectedVersion: number }) => Promise<void>) | null = null
+  saveBlockImpl: ((input: SaveBlockInput) => Promise<SaveBlockResult>) | null = null
+  deleteBlockImpl: ((input: { id: string; expectedVersion: number }) => Promise<void>) | null = null
   lastRangeInput: { startDay: Day; endDay: Day } | null = null
   lastSaveEventInput: SaveEventInput | null = null
   lastDeleteEventInput: { id: string; expectedVersion: number } | null = null
+  lastSaveBlockInput: SaveBlockInput | null = null
+  lastDeleteBlockInput: { id: string; expectedVersion: number } | null = null
+  /** 保存块默认返回的冲突；测试按需设置。 */
+  overlapsOnSave: BlockOverlapDto[] = []
 
   async range(input: { startDay: Day; endDay: Day }): Promise<CalendarRangeDto> {
     this.calls.range += 1
@@ -1049,5 +1057,27 @@ export class FakeCalendarSource implements CalendarDataSource {
     this.calls.deleteEvent += 1
     this.lastDeleteEventInput = input
     if (this.deleteEventImpl) return this.deleteEventImpl(input)
+  }
+
+  async saveBlock(input: SaveBlockInput): Promise<SaveBlockResult> {
+    this.calls.saveBlock += 1
+    this.lastSaveBlockInput = input
+    if (this.saveBlockImpl) return this.saveBlockImpl(input)
+    return {
+      block: makePlanBlock({
+        id: input.id ?? 'block-new',
+        itemId: input.itemId,
+        startLocal: input.startLocal,
+        endLocal: input.endLocal,
+        version: (input.expectedVersion ?? 0) + 1,
+      }),
+      overlaps: this.overlapsOnSave,
+    }
+  }
+
+  async deleteBlock(input: { id: string; expectedVersion: number }): Promise<void> {
+    this.calls.deleteBlock += 1
+    this.lastDeleteBlockInput = input
+    if (this.deleteBlockImpl) return this.deleteBlockImpl(input)
   }
 }
