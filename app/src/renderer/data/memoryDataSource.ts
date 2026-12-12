@@ -450,6 +450,9 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         id: nextId('card'),
         boardDay: day,
         itemId: item.id,
+        // 值 = null（内存数据源只有事项卡）；为什么暂不完整：文档卡需按 docId 建卡；
+        // 谁替换：P2m 实现文档卡后按契约填 itemId/docId（恰一非空），删除本占位（p0q 兼容补丁）。
+        docId: null,
         x: position.x,
         y: position.y,
         w,
@@ -625,6 +628,9 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         id: nextId('card'),
         boardDay: day,
         itemId: input.itemId,
+        // 值 = null（内存数据源只有事项卡）；为什么暂不完整：文档卡需按 docId 建卡；
+        // 谁替换：P2m 实现文档卡后按契约填 itemId/docId（恰一非空），删除本占位（p0q 兼容补丁）。
+        docId: null,
         x: position.x,
         y: position.y,
         w,

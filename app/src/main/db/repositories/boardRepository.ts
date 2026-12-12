@@ -25,7 +25,11 @@ function mapCardRow(row: BoardCardRow): BoardCardDto {
   return {
     id: row.id,
     boardDay: row.board_day,
+    // 值 = 非空（当前 board_card.item_id 仍是 NOT NULL，事项卡才存在）；为什么暂不完整：
+    // 文档卡需要 doc_id 列（本波由 P1m 迁移加列）；谁替换：P1m 迁移后改为 row.item_id / row.doc_id
+    // 并按 CHECK（恰一非空）映射，删除本占位注释（p0q 兼容补丁）。
     itemId: row.item_id,
+    docId: null,
     x: row.x,
     y: row.y,
     w: row.w,

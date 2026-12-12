@@ -482,6 +482,9 @@ export const useBoardStore = defineStore('board', () => {
   /** 拖到左下便签框图标：仅移除该日摆放，内容保留并回到框末位。 */
   async function recycleCard(card: BoardCardDto): Promise<boolean> {
     if (!dataSource || currentDay.value === '') return false
+    // 值 = 直接返回 false（文档卡暂无“收回”命令）；为什么暂不完整：contract 本波只加了 placeDocument，
+    // 文档卡回收语义待定；谁替换：P2m 补文档卡回收后改为按 docId 处理并删除本占位（p0q 兼容补丁）。
+    if (card.itemId === null) return false
     const day = currentDay.value
     saving.value = true
     lastError.value = null

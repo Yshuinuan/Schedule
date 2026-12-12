@@ -239,11 +239,30 @@ app/
     边界：`allDay=true` 时 `startLocalTime/endLocalTime` 必须为空；非全天必填，仅时刻 `'HH:mm'`，
     且 `endLocalTime > startLocalTime`（**同日**）；**本轮不支持跨午夜的重复日程**。
     重复日程物化由 P1l 实现、P2l 消费。
-- **`src/shared/channels.ts`**：28 个通道名常量（`app.today`、`item.createPlainNote`、
+- **白板文档与共享正文契约（P0q 增补，阶段 4 波 1）**：
+  - **`BoardCardDto.itemId` 变为 `string | null`，新增 `docId: string | null`；一张卡的目标
+    「事项 **或** 文档，恰一非空」**（与数据库 `board_card` CHECK 同）：事项卡 `itemId` 非空、
+    文档卡 `docId` 非空。`BoardSnapshotDto.items` 只含**事项卡**对应事项（文档卡不在 items 里，
+    正文用 `document.detail` 读）。
+  - `DocumentDto { id, homeDay, title, bodyMd, version, archived }`；`DocumentDetailDto { doc, revisions }`
+    （`revisions` 按 version 倒序）。四条边界：
+    1. 一张卡的目标**恰一非空**（`itemId` 与 `docId`）；
+    2. **正文只保存 Markdown 源文**（`bodyMd` 是唯一真源，渲染在渲染器，主进程不存 HTML）；
+    3. **未归档文档只能在所属白板读写/放置**（`homeDay` = 该板日，`archived=false`）；
+       归档（`archived=true`，存入资源库）后才能跨日/跨卡引用；
+    4. **归档不删除原卡**（R26）：`document.archive` 只置 `archived=1`，原白板卡原位保留。
+  - `document.create(SaveDocumentInput)`：新建文档（**不建卡**；卡由 `board.placeDocument` 建）；
+    `document.save`：带 `id` + `expectedVersion` 保存新版本（旧版本进 `revisions` 历史）；
+    `document.detail(docId)`；`document.archive({ id, expectedVersion })`。
+  - `board.placeDocument({ day, docId, x, y, w, h })`：在指定日放文档卡（`itemId=null`、`docId=docId`）；
+    未归档文档只能放其 `homeDay` 那块板，归档后可跨日引用；同日同文档重复摆放幂等返回原卡。
+    由 P1m 实现、P2m 消费。
+- **`src/shared/channels.ts`**：33 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove`、
+  `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
-  `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`）。禁止手写通道名字符串。
+  `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
+  `document.create/save/detail/archive`）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
@@ -251,7 +270,7 @@ app/
   「只允许已注册通道 + 只信任主窗口主 frame + Zod 校验 + 任何 throw 变成 `{ ok:false, error }`」。
 - **`src/main/ipc/handlers/index.ts`**：`registerAllHandlers()` 登记点；
   **阶段 0 空实现**，P1 在此登记 `app.today` / `item.*` / `board.*` 的真实 handler。
-- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block }`，只桥接上述通道，
+- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block, document }`，只桥接上述通道，
   不做业务逻辑；渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
 
 ### 校验库选择：Zod

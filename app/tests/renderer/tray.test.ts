@@ -28,6 +28,8 @@ function makeCard(id: string, itemId: string, zOrder: number): BoardCardDto {
     id,
     boardDay: '2026-12-10',
     itemId,
+    // 值 = null（本测试只建事项卡）；P2m 的文档卡用例需显式 docId（p0q 兼容补丁）。
+    docId: null,
     x: 0.1,
     y: 0.1,
     w: 0.24,

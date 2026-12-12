@@ -23,7 +23,8 @@ export interface ItemDto {
 export interface BoardCardDto {
   id: string;
   boardDay: Day;
-  itemId: string;
+  itemId: string | null;                     // 事项卡目标；与 docId **恰一非空**（数据库 board_card CHECK 同）
+  docId: string | null;                      // 文档卡目标（document.id）；与 itemId **恰一非空**
   x: number;                                 // 相对坐标 [0,1]，左上角
   y: number;
   w: number;                                 // 相对宽高，> 0
@@ -41,8 +42,8 @@ export interface BoardItemDto extends ItemDto {
 
 export interface BoardSnapshotDto {
   day: Day;
-  cards: BoardCardDto[];                     // 按 zOrder, id 稳定排序
-  items: BoardItemDto[];                     // 与 cards 同序、按 itemId 去重；只含当日板上卡片对应的事项（不含未上板事项）
+  cards: BoardCardDto[];                     // 按 zOrder, id 稳定排序；事项卡（itemId 非空）与文档卡（docId 非空）都在这里
+  items: BoardItemDto[];                     // 只含**事项卡**（itemId 非空）对应的事项，按 itemId 去重；文档卡不在 items 里（正文用 document.detail 读）
 }
 
 export interface CreatePlainNoteInput { bodyMd: string }
@@ -227,6 +228,44 @@ export interface SchedulableItemDto {
 }
 
 /**
+ * 白板 Markdown 文档（R13）与共享正文（R26）。
+ * 四条边界：
+ * 1. **一张卡的目标恰一非空**：`BoardCardDto.itemId` 与 `docId` 二者恰一非空（文档卡 `itemId=null`）。
+ * 2. **正文只存 Markdown 源文**：唯一真源是 `bodyMd`，渲染在渲染器（主进程不存 HTML）。
+ * 3. **未归档只能在所属白板读写/放置**：`homeDay` 是首次创建所在的白板日；`archived=false` 时
+ *    只能在 `homeDay` 那块板读写；`archived=true`（已存入资源库）后才能跨日/跨卡引用。
+ * 4. **归档不删除原卡**（R26）：`document.archive` 只置 `archived=1`，原白板卡原位保留。
+ */
+export interface DocumentDto {
+  id: string;
+  homeDay: Day;                     // 首次创建所在的白板日；归档后仍保留
+  title: string;                    // trim 后可空（允许无标题）
+  bodyMd: string;                   // Markdown 源文（唯一真源）
+  version: number;
+  archived: boolean;                // false = 只在所属白板可读写；true = 已存入资源库，可跨日引用
+}
+
+/** 文档历史版本（`document.save` 时把旧版本保留进去；`detail` 按 version 倒序返回）。 */
+export interface DocumentRevisionDto { docId: string; version: number; title: string; bodyMd: string; savedAt: string }
+
+/**
+ * 新建/保存文档（新建与保存共用）。
+ * - `id` 省略 = 新建（`homeDay` 必填 = 所属白板日；卡由 `board.placeDocument` 单独建）；
+ * - 带 `id` 时必须带 `expectedVersion`（版本不符 → `STALE_VERSION`；保存成功会把旧版本保留为 revision）；
+ * - `title` trim 后可空；`bodyMd` 是 Markdown 源文。
+ */
+export interface SaveDocumentInput {
+  id?: string;
+  homeDay: Day;
+  title: string;
+  bodyMd: string;
+  expectedVersion?: number;
+}
+
+/** 文档详情：`doc` + 历史版本（`revisions` 按 version 倒序，最新在前）。 */
+export interface DocumentDetailDto { doc: DocumentDto; revisions: DocumentRevisionDto[] }
+
+/**
  * 创建/修改固定日程（新建与修改共用；改期也走这里，单次改期保留 id）。
  * - `id` 省略 = 新建；id 存在时必须带 `expectedVersion`（版本不符 → `STALE_VERSION`）。
  * - `allDay = true`：`startLocal/endLocal` 必须为 null（或省略）。
@@ -350,6 +389,12 @@ export interface AppApi {
     place(input: PlaceCardInput): Promise<Result<BoardCardDto>>;
     move(input: MoveCardInput): Promise<Result<BoardCardDto>>;
     remove(input: RemoveCardInput): Promise<Result<void>>;
+    /**
+     * 在指定日的白板上放一张**文档卡**（目标为文档：`itemId=null`、`docId=docId`）。
+     * - 未归档文档（`archived=false`）**只能放在其 `homeDay` 那块板**；已归档文档可跨日引用（R26）。
+     * - 同日同文档重复摆放应幂等返回原卡（与事项卡一致），坐标夹紧规则同 `board.place`。
+     */
+    placeDocument(input: { day: Day; docId: string; x: number; y: number; w: number; h: number }): Promise<Result<BoardCardDto>>;
   };
   book: {
     create(input: CreateBookInput): Promise<Result<BookSummaryDto>>;
@@ -393,5 +438,24 @@ export interface AppApi {
     save(input: SaveBlockInput): Promise<Result<SaveBlockResult>>;
     /** 删除弹性时间块（只删块，不动任务本身）；版本不符 → `STALE_VERSION`。 */
     delete(input: { id: string; expectedVersion: number }): Promise<Result<void>>;
+  };
+  document: {
+    /**
+     * 新建文档（**不建卡**；卡由 `board.placeDocument` 建）。
+     * `homeDay` = 所属白板日；正文只存 Markdown 源文；`archived=false`。
+     */
+    create(input: SaveDocumentInput): Promise<Result<DocumentDto>>;
+    /**
+     * 保存正文新版本：必须带 `id` + `expectedVersion`（不符 → `STALE_VERSION`）；
+     * 旧版本保留为 revision；只存 Markdown 源文。
+     */
+    save(input: SaveDocumentInput): Promise<Result<DocumentDto>>;
+    /** 文档详情：`doc` + 历史版本（`revisions` 按 version 倒序，最新在前）。 */
+    detail(docId: string): Promise<Result<DocumentDetailDto>>;
+    /**
+     * 归档到资源库：`archived=1`，**不删除原卡**（R26，原白板卡原位保留）。
+     * 归档后才能跨日/跨卡引用；版本不符 → `STALE_VERSION`。
+     */
+    archive(input: { id: string; expectedVersion: number }): Promise<Result<DocumentDto>>;
   };
 }

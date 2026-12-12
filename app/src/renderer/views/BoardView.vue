@@ -226,6 +226,7 @@ function onNext(): void {
           @pointerdown="onCardPointerDown(card, $event)"
         >
           <StickyNoteCard
+            v-if="card.itemId !== null"
             :item="store.itemFor(card.itemId)"
             mode="board"
             @open-detail="onOpenDetail(card.itemId)"

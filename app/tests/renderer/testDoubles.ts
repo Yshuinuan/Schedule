@@ -22,6 +22,7 @@ import type {
   Day,
   DeadlineDto,
   DeleteInput,
+  DocumentDto,
   FixedEventDto,
   ItemDetailDto,
   ItemDto,
@@ -34,6 +35,7 @@ import type {
   Result,
   SaveBlockInput,
   SaveBlockResult,
+  SaveDocumentInput,
   SaveEventInput,
   SchedulableItemDto,
   SeriesDto,
@@ -105,6 +107,9 @@ export function makeCard(overrides: Partial<BoardCardDto> = {}): BoardCardDto {
     id: 'card-1',
     boardDay: TEST_DAY,
     itemId: 'item-1',
+    // 值 = null（替身默认事项卡）；为什么暂不完整：文档卡需 docId 非空；
+    // 谁替换：P2m 写文档卡用例时显式传 docId（itemId 与 docId 恰一非空），覆盖本默认值（p0q 兼容补丁）。
+    docId: null,
     x: 0.2,
     y: 0.3,
     w: 0.2,
@@ -255,6 +260,19 @@ export function makeSchedulableItem(
   }
 }
 
+/** 白板文档替身：默认未归档、有标题与 Markdown 正文。 */
+export function makeDocument(overrides: Partial<DocumentDto> = {}): DocumentDto {
+  return {
+    id: 'doc-1',
+    homeDay: TEST_DAY,
+    title: '替身文档',
+    bodyMd: '# 正文\n- 条目',
+    version: 1,
+    archived: false,
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -294,6 +312,11 @@ export interface MockApiCalls {
   blockDelete: number
   seriesCreateEvent: number
   calendarCandidates: number
+  placeDocument: number
+  documentCreate: number
+  documentSave: number
+  documentDetail: number
+  documentArchive: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -315,6 +338,10 @@ export interface MockApiState {
   lastBlockSaveInput: SaveBlockInput | null
   lastBlockDeleteInput: { id: string; expectedVersion: number } | null
   lastCreateEventInput: CreateEventSeriesInput | null
+  lastPlaceDocumentInput: { day: Day; docId: string; x: number; y: number; w: number; h: number } | null
+  lastCreateDocumentInput: SaveDocumentInput | null
+  lastSaveDocumentInput: SaveDocumentInput | null
+  lastArchiveDocumentInput: { id: string; expectedVersion: number } | null
 }
 
 /**
@@ -352,6 +379,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     blockDelete: 0,
     seriesCreateEvent: 0,
     calendarCandidates: 0,
+    placeDocument: 0,
+    documentCreate: 0,
+    documentSave: 0,
+    documentDetail: 0,
+    documentArchive: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -371,6 +403,10 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastBlockSaveInput: null,
     lastBlockDeleteInput: null,
     lastCreateEventInput: null,
+    lastPlaceDocumentInput: null,
+    lastCreateDocumentInput: null,
+    lastSaveDocumentInput: null,
+    lastArchiveDocumentInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -525,6 +561,23 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.remove += 1
         return ok(undefined)
       },
+      placeDocument: async (input) => {
+        calls.placeDocument += 1
+        state.lastPlaceDocumentInput = input
+        // 文档卡：itemId=null、docId=docId（恰一非空）；坐标按入参返回（不夹紧，夹紧由服务端保证）。
+        return ok(
+          makeCard({
+            id: 'doc-card-1',
+            boardDay: input.day,
+            itemId: null,
+            docId: input.docId,
+            x: input.x,
+            y: input.y,
+            w: input.w,
+            h: input.h,
+          }),
+        )
+      },
     },
     book: {
       create: async (input) => {
@@ -675,6 +728,49 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.blockDelete += 1
         state.lastBlockDeleteInput = input
         return ok(undefined)
+      },
+    },
+    document: {
+      create: async (input) => {
+        calls.documentCreate += 1
+        state.lastCreateDocumentInput = input
+        return ok(
+          makeDocument({ homeDay: input.homeDay, title: input.title.trim(), bodyMd: input.bodyMd }),
+        )
+      },
+      save: async (input) => {
+        calls.documentSave += 1
+        state.lastSaveDocumentInput = input
+        return ok(
+          makeDocument({
+            id: input.id ?? 'doc-1',
+            homeDay: input.homeDay,
+            title: input.title.trim(),
+            bodyMd: input.bodyMd,
+            version: (input.expectedVersion ?? 0) + 1,
+          }),
+        )
+      },
+      detail: async (docId) => {
+        calls.documentDetail += 1
+        // 占位：返回一条历史版本样本；p2m 需要更多版本时覆盖此方法。
+        return ok({
+          doc: makeDocument({ id: docId }),
+          revisions: [
+            { docId, version: 1, title: '旧标题', bodyMd: '# 旧正文', savedAt: '2026-12-12T00:00:00.000Z' },
+          ],
+        })
+      },
+      archive: async (input) => {
+        calls.documentArchive += 1
+        state.lastArchiveDocumentInput = input
+        return ok(
+          makeDocument({
+            id: input.id,
+            archived: true,
+            version: input.expectedVersion + 1,
+          }),
+        )
       },
     },
   }

@@ -9,6 +9,8 @@ import type {
   BookSummaryDto,
   CalendarRangeDto,
   Day,
+  DocumentDetailDto,
+  DocumentDto,
   FixedEventDto,
   ItemDetailDto,
   ItemDto,
@@ -56,6 +58,8 @@ const api: AppApi = {
     place: (input) => invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.place, input),
     move: (input) => invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.move, input),
     remove: (input) => invokeWithInput<void, typeof input>(CHANNELS.board.remove, input),
+    placeDocument: (input) =>
+      invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.placeDocument, input),
   },
   book: {
     create: (input) => invokeWithInput<BookSummaryDto, typeof input>(CHANNELS.book.create, input),
@@ -82,6 +86,12 @@ const api: AppApi = {
   block: {
     save: (input) => invokeWithInput<SaveBlockResult, typeof input>(CHANNELS.block.save, input),
     delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.block.delete, input),
+  },
+  document: {
+    create: (input) => invokeWithInput<DocumentDto, typeof input>(CHANNELS.document.create, input),
+    save: (input) => invokeWithInput<DocumentDto, typeof input>(CHANNELS.document.save, input),
+    detail: (docId) => invokeWithInput<DocumentDetailDto, string>(CHANNELS.document.detail, docId),
+    archive: (input) => invokeWithInput<DocumentDto, typeof input>(CHANNELS.document.archive, input),
   },
 }
 
