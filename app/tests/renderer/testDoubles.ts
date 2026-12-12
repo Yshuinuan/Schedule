@@ -35,6 +35,8 @@ import type {
   RecordResult,
   ResourceDto,
   ResourceFilter,
+  ResourceLinkDto,
+  ResourceSearchHitDto,
   RestoreInput,
   RestoreResult,
   Result,
@@ -295,6 +297,29 @@ export function makeResource(overrides: Partial<ResourceDto> = {}): ResourceDto 
   }
 }
 
+/** 资源检索命中替身：默认名称命中、空片段。 */
+export function makeSearchHit(overrides: Partial<ResourceSearchHitDto> = {}): ResourceSearchHitDto {
+  return {
+    resource: makeResource(),
+    snippet: '',
+    matchedIn: 'name',
+    ...overrides,
+  }
+}
+
+/** 资源引用替身：默认一条归档任务的引用（含放置日）。 */
+export function makeResourceLink(overrides: Partial<ResourceLinkDto> = {}): ResourceLinkDto {
+  return {
+    itemId: 'item-1',
+    title: '替身任务',
+    kind: 'task',
+    parentTitle: null,
+    archived: true,
+    cardDays: [TEST_DAY],
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -343,8 +368,11 @@ export interface MockApiCalls {
   resourcePickAndImport: number
   resourceAddUrl: number
   resourceList: number
+  resourceSearch: number
+  resourceListLinks: number
   resourceLink: number
   resourceUnlink: number
+  resourceDelete: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -373,8 +401,11 @@ export interface MockApiState {
   lastArchiveDocumentInput: { id: string; expectedVersion: number } | null
   lastAddUrlInput: { name: string; url: string } | null
   lastResourceListInput: { filter?: 'all' | 'file' | 'url' | 'markdown' | 'unlinked'; query?: string } | null
+  lastSearchInput: { query: string; filter?: 'all' | 'file' | 'url' | 'markdown' | 'unlinked' } | null
+  lastListLinksInput: { resourceId: string } | null
   lastLinkInput: LinkResourceInput | null
   lastUnlinkInput: LinkResourceInput | null
+  lastDeleteResourceInput: { resourceId: string; expectedVersion?: number } | null
 }
 
 /**
@@ -421,8 +452,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     resourcePickAndImport: 0,
     resourceAddUrl: 0,
     resourceList: 0,
+    resourceSearch: 0,
+    resourceListLinks: 0,
     resourceLink: 0,
     resourceUnlink: 0,
+    resourceDelete: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -449,8 +483,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastArchiveDocumentInput: null,
     lastAddUrlInput: null,
     lastResourceListInput: null,
+    lastSearchInput: null,
+    lastListLinksInput: null,
     lastLinkInput: null,
     lastUnlinkInput: null,
+    lastDeleteResourceInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -847,6 +884,18 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         state.lastResourceListInput = input
         return ok([makeResource()])
       },
+      search: async (input) => {
+        calls.resourceSearch += 1
+        state.lastSearchInput = input
+        // 占位：默认一条名称命中；p2p 需要正文命中样本时覆盖此方法（matchedIn/snippet 按需传）。
+        return ok([makeSearchHit()])
+      },
+      listLinks: async (input) => {
+        calls.resourceListLinks += 1
+        state.lastListLinksInput = input
+        // 占位：默认零引用；p2p 需要引用/归档样本时覆盖此方法或改成返回 [makeResourceLink()]。
+        return ok([] as ResourceLinkDto[])
+      },
       link: async (input) => {
         calls.resourceLink += 1
         state.lastLinkInput = input
@@ -855,6 +904,12 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       unlink: async (input) => {
         calls.resourceUnlink += 1
         state.lastUnlinkInput = input
+        return ok(undefined)
+      },
+      delete: async (input) => {
+        calls.resourceDelete += 1
+        state.lastDeleteResourceInput = input
+        // 占位：默认零引用可删；p2p 需要 REFERENCED 样本时覆盖此方法返回 fail('REFERENCED', …, 影响清单)。
         return ok(undefined)
       },
     },

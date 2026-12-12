@@ -17,6 +17,8 @@ import type {
   ItemDto,
   RecordResult,
   ResourceDto,
+  ResourceLinkDto,
+  ResourceSearchHitDto,
   RestoreResult,
   Result,
   SaveBlockResult,
@@ -101,8 +103,13 @@ const api: AppApi = {
     pickAndImport: () => invoke<ImportedResourceDto[]>(CHANNELS.resource.pickAndImport),
     addUrl: (input) => invokeWithInput<ResourceDto, typeof input>(CHANNELS.resource.addUrl, input),
     list: (input) => invokeWithInput<ResourceDto[], typeof input>(CHANNELS.resource.list, input),
+    search: (input) =>
+      invokeWithInput<ResourceSearchHitDto[], typeof input>(CHANNELS.resource.search, input),
+    listLinks: (input) =>
+      invokeWithInput<ResourceLinkDto[], typeof input>(CHANNELS.resource.listLinks, input),
     link: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.link, input),
     unlink: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.unlink, input),
+    delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.delete, input),
   },
 }
 

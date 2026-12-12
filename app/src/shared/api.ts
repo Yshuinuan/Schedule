@@ -304,6 +304,43 @@ export type ResourceFilter = 'all' | 'file' | 'url' | 'markdown' | 'unlinked';
 export interface LinkResourceInput { resourceId: string; itemId: string }
 
 /**
+ * 资源检索命中（`resource.search`）。
+ * 检索口径：**先按名称匹配（NFKC 归一化 + 大小写折叠），再合并正文（FTS5）命中**；
+ * **中文按二元词切分**（不要按空格切），拉丁按词。排序「完全匹配 → 前缀 → 子串 → 二元组相似度」，
+ * 再合并正文命中。`snippet` 由主进程生成（≤120 字，命中词可用 «» 标记）。
+ */
+export interface ResourceSearchHitDto {
+  resource: ResourceDto;
+  snippet: string;                  // 命中片段（≤120 字，命中词可加 «» 标记，由主进程生成）
+  matchedIn: 'name' | 'content' | 'both';
+}
+
+/**
+ * 一条资源引用（`resource.listLinks` 的元素）。
+ * 引用必须**包含归档事项与文档卡**：删除前核对要列出全部引用，不能只看活动项。
+ */
+export interface ResourceLinkDto {
+  itemId: string;
+  title: string;
+  kind: ItemKind;                   // task/child/repeat/book/plain
+  parentTitle: string | null;
+  archived: boolean;                // 归档事项也算引用（删除前必须列出）
+  cardDays: Day[];                  // 该事项被放在哪些日期的板上（文档卡引用用空数组）
+}
+
+/**
+ * 删除资源的影响清单（`REFERENCED` 错误的 `error.conflict` 载荷）。
+ * - `links`：事项引用（**含归档事项**）；`docCardDays`：文档卡引用（markdown 资源）；
+ * - `assetShared`：磁盘副本是否仍被装饰历史等其它用途使用——**本轮恒 false**。
+ *   该字段给阶段 5+ 装饰引用预留，**p1o 本轮不要实现，恒返回 false**。
+ */
+export interface ResourceDeleteImpactDto {
+  links: ResourceLinkDto[];         // 事项引用
+  docCardDays: Day[];               // 文档卡引用（markdown 资源）
+  assetShared: boolean;             // 磁盘副本是否仍被装饰历史等其它使用（本轮恒 false，字段留给波 5+）
+}
+
+/**
  * 创建/修改固定日程（新建与修改共用；改期也走这里，单次改期保留 id）。
  * - `id` 省略 = 新建；id 存在时必须带 `expectedVersion`（版本不符 → `STALE_VERSION`）。
  * - `allDay = true`：`startLocal/endLocal` 必须为 null（或省略）。
@@ -519,9 +556,30 @@ export interface AppApi {
      * 本轮不做全文检索（波 3 再做）；`unlinked` = 尚未关联任何事项的资源。
      */
     list(input: { filter?: ResourceFilter; query?: string }): Promise<Result<ResourceDto[]>>;
+    /**
+     * 资源检索：名称（NFKC 归一化 + 大小写折叠）+ 正文（FTS5）合并。
+     * - **空查询（trim 后为空）→ `INVALID_INPUT`**；`filter` 省略 = `'all'`。
+     * - **中文按二元词切分**（不要按空格切），拉丁按词；排序「完全匹配 → 前缀 → 子串 → 二元组相似度」，
+     *   再合并正文命中；正文命中不给正文全文，只给 `snippet`。
+     */
+    search(input: { query: string; filter?: ResourceFilter }): Promise<Result<ResourceSearchHitDto[]>>;
+    /** 列出资源的全部引用（**含归档事项与文档卡**），供解除关联与删除前核对。 */
+    listLinks(input: { resourceId: string }): Promise<Result<ResourceLinkDto[]>>;
     /** 把资源关联到事项；已关联时幂等成功。 */
     link(input: LinkResourceInput): Promise<Result<void>>;
     /** 解除资源与事项的关联；未关联时幂等成功（不报错）。 */
     unlink(input: LinkResourceInput): Promise<Result<void>>;
+    /**
+     * 删除资源。
+     * - **有引用时拒绝**：返回 `REFERENCED`（**预期错误，不是崩溃**），`error.conflict` 携带
+     *   `ResourceDeleteImpactDto` 清单，UI 应展示清单而非报错崩溃。示例：
+     *   `{ ok:false, error:{ code:'REFERENCED', message:'还有 2 处引用，先解除关联再删除', retryable:false,
+     *      conflict:{ links:[{ itemId:'i1', title:'复习', kind:'task', parentTitle:null,
+     *      archived:true, cardDays:['2026-12-01'] }], docCardDays:['2026-12-03'], assetShared:false } } }`
+     * - 只有**零引用**才删除库内记录；**用户源文件永不删除**；磁盘副本按引用计数进入**回收队列**
+     *   （后台清理，本命令返回前不删除）。
+     * - `expectedVersion` 可选：传入则校验，不符 → `STALE_VERSION`。
+     */
+    delete(input: { resourceId: string; expectedVersion?: number }): Promise<Result<void>>;
   };
 }

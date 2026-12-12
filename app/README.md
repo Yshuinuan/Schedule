@@ -276,12 +276,27 @@ app/
   - `ImportedResourceDto { resource, deduped }`：`deduped=true` = 命中已有同内容副本。
     `ResourceFilter = 'all' | 'file' | 'url' | 'markdown' | 'unlinked'`；`link`/`unlink` 幂等。
     由 P1n 实现、P2o 消费。
-- **`src/shared/channels.ts`**：39 个通道名常量（`app.today`、`item.createPlainNote`、
+- **资源检索、引用清单与删除契约（P0t 增补，阶段 4 波 3+4）**：
+  - `resource.search({ query, filter? })` → `ResourceSearchHitDto[] { resource, snippet, matchedIn }`：
+    **先按名称（NFKC + 大小写折叠）再合并正文（FTS5）命中**；`snippet` ≤120 字（命中词可加 «»）；
+    **中文按二元词切分**（不按空格切）；排序「完全匹配 → 前缀 → 子串 → 二元组相似度」；空查询 → `INVALID_INPUT`。
+  - `resource.listLinks({ resourceId })` → `ResourceLinkDto[]`：全部引用，**含归档事项与文档卡**
+    （`cardDays` 为该事项被放在哪些日期的板上；文档卡引用在 `docCardDays`/`cardDays` 用空数组）。
+  - `resource.delete({ resourceId, expectedVersion? })`：**有引用时拒绝**，返回 `REFERENCED`（**预期错误**），
+    `error.conflict` 为 `ResourceDeleteImpactDto { links, docCardDays, assetShared }`，UI 应展示清单而不是崩溃。
+    **只有零引用**才删库内记录；**用户源文件永不删除**；磁盘副本按引用计数进入**回收队列**
+    （后台清理，命令返回前不删除）。`assetShared` **本轮恒 false**（阶段 5+ 装饰引用预留，p1o 本轮不实现）。
+    示例：`{ ok:false, error:{ code:'REFERENCED', message:'还有 2 处引用，先解除关联再删除', retryable:false,
+    conflict:{ links:[{ itemId:'i1', title:'复习', kind:'task', parentTitle:null, archived:true,
+    cardDays:['2026-12-01'] }], docCardDays:['2026-12-03'], assetShared:false } } }`。
+    由 P1o 实现、P2p 消费。
+- **`src/shared/channels.ts`**：42 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
-  `document.create/save/detail/archive`、`resource.pickAndImport/addUrl/list/link/unlink`）。
+  `document.create/save/detail/archive`、
+  `resource.pickAndImport/addUrl/list/search/listLinks/link/unlink/delete`）。
   禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。

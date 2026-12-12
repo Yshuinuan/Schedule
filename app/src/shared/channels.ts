@@ -60,8 +60,11 @@ export const CHANNELS = {
     pickAndImport: 'resource.pickAndImport',
     addUrl: 'resource.addUrl',
     list: 'resource.list',
+    search: 'resource.search',
+    listLinks: 'resource.listLinks',
     link: 'resource.link',
     unlink: 'resource.unlink',
+    delete: 'resource.delete',
   },
 } as const
 
@@ -112,8 +115,11 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.resource.pickAndImport,
   CHANNELS.resource.addUrl,
   CHANNELS.resource.list,
+  CHANNELS.resource.search,
+  CHANNELS.resource.listLinks,
   CHANNELS.resource.link,
   CHANNELS.resource.unlink,
+  CHANNELS.resource.delete,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)
