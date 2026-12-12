@@ -19,7 +19,7 @@ async function openBefore0007() {
   const all = loadBundledMigrations()
   const temp = await createTempDatabase({ migrations: all.slice(0, 6) })
   cleanupTasks.push(() => temp.cleanup())
-  return { temp, all }
+  return { temp, all: all.slice(0, 7) }
 }
 
 async function apply0007(temp: Awaited<ReturnType<typeof openBefore0007>>['temp'], all: ReturnType<typeof loadBundledMigrations>) {

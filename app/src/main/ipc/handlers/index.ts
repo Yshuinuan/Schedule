@@ -1,3 +1,5 @@
+import { app } from 'electron'
+
 import { getCurrentDatabase } from '../../db/connection'
 import { createArchiveService } from '../../services/archiveService'
 import { createBoardService } from '../../services/boardService'
@@ -5,10 +7,12 @@ import { createBookService } from '../../services/bookService'
 import { createCalendarService } from '../../services/calendarService'
 import { createDocumentService } from '../../services/documentService'
 import { createItemService } from '../../services/itemService'
+import { createResourceService } from '../../services/resourceService'
 import { createSchedulingService } from '../../services/schedulingService'
 import { createSeriesService } from '../../services/seriesService'
 import { createSystemClock } from '../../services/clock'
 import { createItemActivityService } from '../../services/transitionService'
+import { pickResourceFiles } from '../resourcePicker'
 import { registerAppHandlers } from './appHandlers'
 import { registerBlockHandlers } from './blockHandlers'
 import { registerBoardHandlers } from './boardHandlers'
@@ -16,6 +20,7 @@ import { registerBookHandlers } from './bookHandlers'
 import { registerCalendarHandlers } from './calendarHandlers'
 import { registerDocumentHandlers } from './documentHandlers'
 import { registerItemHandlers } from './itemHandlers'
+import { registerResourceHandlers } from './resourceHandlers'
 import { registerSeriesHandlers } from './seriesHandlers'
 
 /**
@@ -41,6 +46,12 @@ export const registerAllHandlers = (): void => {
   const calendarService = createCalendarService({ db })
   const schedulingService = createSchedulingService({ db })
   const documentService = createDocumentService({ db, clock })
+  const resourceService = createResourceService({
+    db,
+    clock,
+    userDataPath: app.getPath('userData'),
+    pickFiles: pickResourceFiles,
+  })
 
   registerAppHandlers(clock)
   registerItemHandlers(itemService, activityService, archiveService)
@@ -50,4 +61,5 @@ export const registerAllHandlers = (): void => {
   registerCalendarHandlers(calendarService)
   registerBlockHandlers(schedulingService)
   registerDocumentHandlers(documentService)
+  registerResourceHandlers(resourceService)
 }

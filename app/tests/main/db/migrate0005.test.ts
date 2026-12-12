@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase } from '../helpers/database'
 
 /**
- * 迁移 0005（plan_block）：七级迁移成功 + 区间/外键约束生效。
+ * 迁移 0005（plan_block）：八级迁移成功 + 区间/外键约束生效。
  * 0001–0004 未在此重复建表（由 checksum/其它迁移测试覆盖）。
  */
 
@@ -20,7 +20,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0005：plan_block', () => {
-  it('七级迁移成功：schema_migration 七行、plan_block 表与两个索引就位', async () => {
+  it('八级迁移成功：schema_migration 八行、plan_block 表与两个索引就位', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -32,6 +32,7 @@ describe('迁移 0005：plan_block', () => {
       { version: 5 },
       { version: 6 },
       { version: 7 },
+      { version: 8 },
     ])
 
     const columns = (

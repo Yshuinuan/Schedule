@@ -358,3 +358,21 @@ export const archiveDocumentSchema = z.object({
   id: z.string().min(1, '文档 ID 不能为空').max(100, '文档 ID 过长'),
   expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
 })
+
+/** `resource.addUrl` 入参（http/https 校验与规范化在服务层）。 */
+export const resourceAddUrlSchema = z.object({
+  name: z.string().max(MAX_TITLE_LENGTH, `资源名称不能超过 ${MAX_TITLE_LENGTH} 个字符`),
+  url: z.string().min(1, '网址不能为空').max(2000, '网址不能超过 2000 个字符'),
+})
+
+/** `resource.list` 入参：filter 省略 = all；query 按名称子串匹配（服务层 NFKC+大小写折叠）。 */
+export const resourceListSchema = z.object({
+  filter: z.enum(['all', 'file', 'url', 'markdown', 'unlinked']).optional(),
+  query: z.string().max(200, '搜索词不能超过 200 个字符').optional(),
+})
+
+/** `resource.link` / `resource.unlink` 共用入参。 */
+export const linkResourceSchema = z.object({
+  resourceId: idSchema,
+  itemId: idSchema,
+})

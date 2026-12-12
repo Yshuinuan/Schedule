@@ -22,6 +22,9 @@ import {
   recordSchema,
   removeCardSchema,
   removeDocumentSchema,
+  linkResourceSchema,
+  resourceAddUrlSchema,
+  resourceListSchema,
   saveBlockSchema,
   saveDocumentSchema,
   saveEventSchema,
@@ -610,5 +613,34 @@ describe('document.* 与文档卡入参 schema', () => {
     ).toBe(false)
     expect(removeDocumentSchema.safeParse({ day: '2026-12-10', docId: 'doc-1' }).success).toBe(true)
     expect(removeDocumentSchema.safeParse({ day: '2026-2-3', docId: 'doc-1' }).success).toBe(false)
+  })
+})
+
+describe('resource.* 入参 schema', () => {
+  it('addUrl 要求名称与网址非空并限长（HTTP 校验在服务层）', () => {
+    expect(
+      resourceAddUrlSchema.safeParse({ name: '站点', url: 'https://example.com' }).success,
+    ).toBe(true)
+    expect(resourceAddUrlSchema.safeParse({ name: '站点', url: '' }).success).toBe(false)
+    expect(resourceAddUrlSchema.safeParse({ name: '', url: 'https://a.com' }).success).toBe(true) // trim 后由服务层拒绝
+    expect(
+      resourceAddUrlSchema.safeParse({ name: 'x', url: 'x'.repeat(2001) }).success,
+    ).toBe(false)
+    expect(
+      resourceAddUrlSchema.safeParse({ name: '名'.repeat(201), url: 'https://a.com' }).success,
+    ).toBe(false)
+  })
+
+  it('list 只接受声明的 filter 枚举与字符串 query', () => {
+    expect(resourceListSchema.safeParse({}).success).toBe(true)
+    expect(resourceListSchema.safeParse({ filter: 'unlinked', query: '报告' }).success).toBe(true)
+    expect(resourceListSchema.safeParse({ filter: 'video' }).success).toBe(false)
+    expect(resourceListSchema.safeParse({ query: 'x'.repeat(201) }).success).toBe(false)
+  })
+
+  it('link/unlink 要求非空 resourceId 与 itemId', () => {
+    expect(linkResourceSchema.safeParse({ resourceId: 'r-1', itemId: 'i-1' }).success).toBe(true)
+    expect(linkResourceSchema.safeParse({ resourceId: '', itemId: 'i-1' }).success).toBe(false)
+    expect(linkResourceSchema.safeParse({ resourceId: 'r-1', itemId: '' }).success).toBe(false)
   })
 })
