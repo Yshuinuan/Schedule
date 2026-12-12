@@ -3,9 +3,16 @@ import { z } from 'zod'
 import { CHANNELS } from '../../../shared/channels'
 import type { ResourceService } from '../../services/resourceService'
 import { registerHandler } from '../router'
-import { linkResourceSchema, resourceAddUrlSchema, resourceListSchema } from './inputSchemas'
+import {
+  linkResourceSchema,
+  resourceAddUrlSchema,
+  resourceDeleteSchema,
+  resourceListLinksSchema,
+  resourceListSchema,
+  resourceSearchSchema,
+} from './inputSchemas'
 
-/** `resource.*` 通道：文件导入、网址添加、列表与事项关联。 */
+/** `resource.*` 通道：文件导入、网址添加、列表/检索、引用清单与删除。 */
 export function registerResourceHandlers(resourceService: ResourceService): void {
   registerHandler(CHANNELS.resource.pickAndImport, z.void(), () =>
     resourceService.pickAndImport(),
@@ -16,10 +23,19 @@ export function registerResourceHandlers(resourceService: ResourceService): void
   registerHandler(CHANNELS.resource.list, resourceListSchema, (input) =>
     resourceService.list(input),
   )
+  registerHandler(CHANNELS.resource.search, resourceSearchSchema, (input) =>
+    resourceService.search(input),
+  )
+  registerHandler(CHANNELS.resource.listLinks, resourceListLinksSchema, (input) =>
+    resourceService.listLinks(input),
+  )
   registerHandler(CHANNELS.resource.link, linkResourceSchema, (input) =>
     resourceService.link(input),
   )
   registerHandler(CHANNELS.resource.unlink, linkResourceSchema, (input) =>
     resourceService.unlink(input),
+  )
+  registerHandler(CHANNELS.resource.delete, resourceDeleteSchema, (input) =>
+    resourceService.delete(input),
   )
 }

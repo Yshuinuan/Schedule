@@ -1,5 +1,6 @@
 import { createDataDirs } from './dirs'
 import { createDatabaseStep } from './database'
+import { createFileGcStep } from './fileGc'
 import { createSettleStep } from './settle'
 
 /** 启动步骤共享上下文；后续阶段（如数据库）可在此挂接所需资源。 */
@@ -32,6 +33,8 @@ export const steps: readonly LifecycleStep[] = [
   createDatabaseStep(),
   // 阶段 2 子波 8：跨日整理（覆盖「整天没打开白板」；幂等）。
   createSettleStep(),
+  // 阶段 4 波 4：资源副本回收队列（失败保留、不阻塞启动）。
+  createFileGcStep(),
 ]
 
 /** 依次执行全部启动步骤；任一步骤 throw 时向调用方冒泡。 */
@@ -43,4 +46,5 @@ export async function runLifecycleSteps(context: LifecycleContext): Promise<void
 
 export type { DataDirName } from './dirs'
 export { DATA_DIR_NAMES, createDataDirs } from './dirs'
+export { createFileGcStep, FILE_GC_STEP_NAME } from './fileGc'
 export { createSettleStep, SETTLE_STEP_NAME } from './settle'

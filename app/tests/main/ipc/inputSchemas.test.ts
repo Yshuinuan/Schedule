@@ -24,7 +24,10 @@ import {
   removeDocumentSchema,
   linkResourceSchema,
   resourceAddUrlSchema,
+  resourceDeleteSchema,
+  resourceListLinksSchema,
   resourceListSchema,
+  resourceSearchSchema,
   saveBlockSchema,
   saveDocumentSchema,
   saveEventSchema,
@@ -642,5 +645,17 @@ describe('resource.* 入参 schema', () => {
     expect(linkResourceSchema.safeParse({ resourceId: 'r-1', itemId: 'i-1' }).success).toBe(true)
     expect(linkResourceSchema.safeParse({ resourceId: '', itemId: 'i-1' }).success).toBe(false)
     expect(linkResourceSchema.safeParse({ resourceId: 'r-1', itemId: '' }).success).toBe(false)
+  })
+
+  it('search 拒绝空查询与非法 filter；listLinks/delete 校验 id', () => {
+    expect(resourceSearchSchema.safeParse({ query: '复习' }).success).toBe(true)
+    expect(resourceSearchSchema.safeParse({ query: '', filter: 'all' }).success).toBe(false)
+    expect(resourceSearchSchema.safeParse({ query: '复习', filter: 'video' }).success).toBe(false)
+    expect(resourceListLinksSchema.safeParse({ resourceId: 'r-1' }).success).toBe(true)
+    expect(resourceListLinksSchema.safeParse({ resourceId: '' }).success).toBe(false)
+    expect(resourceDeleteSchema.safeParse({ resourceId: 'r-1' }).success).toBe(true)
+    expect(resourceDeleteSchema.safeParse({ resourceId: 'r-1', expectedVersion: 0 }).success).toBe(
+      false,
+    )
   })
 })

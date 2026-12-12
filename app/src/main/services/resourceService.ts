@@ -10,8 +10,11 @@ import type { Database as SqliteDatabase } from 'better-sqlite3'
 import type {
   ImportedResourceDto,
   LinkResourceInput,
+  ResourceDeleteImpactDto,
   ResourceDto,
   ResourceFilter,
+  ResourceLinkDto,
+  ResourceSearchHitDto,
 } from '../../shared/api'
 import { AppErrorException, throwAppError } from '../../shared/validation'
 import { withImmediateTransaction } from '../db/connection'
@@ -26,9 +29,22 @@ import {
   unlinkItemResource,
   type AssetRecord,
 } from '../db/repositories/resourceRepository'
+import {
+  countResourcesForAsset,
+  deleteAssetRow,
+  deleteItemResourceLinksForResource,
+  deleteResourceRow,
+  findResourceIndexSource,
+  listCardDaysForItems,
+  listDocCardDays,
+  listLinkedItems,
+  queueFileGc,
+} from '../db/repositories/resourceSearchRepository'
 import { assetsDir, stagingDir, storageKeyFor } from '../storage/paths'
 import type { Clock } from './clock'
 import { MAX_TITLE_LENGTH } from './itemService'
+import { createResourceSearchService, type ResourceSearchService } from './resourceSearchService'
+import { foldForSearch } from './resourceText'
 
 /**
  * 资源导入与资源库服务（阶段 4 波 2，R09）。
@@ -51,8 +67,14 @@ export interface ResourceService {
   importFiles(paths: readonly string[]): Promise<ImportedResourceDto[]>
   addUrl(input: { name: string; url: string }): ResourceDto
   list(input: { filter?: ResourceFilter; query?: string }): ResourceDto[]
+  /** 名称 + 正文（FTS5）合并检索。 */
+  search(input: { query: string; filter?: ResourceFilter }): ResourceSearchHitDto[]
+  /** 资源被哪些事项/文档卡引用（含归档；供解除关联与删除前核对）。 */
+  listLinks(input: { resourceId: string }): ResourceLinkDto[]
   link(input: LinkResourceInput): void
   unlink(input: LinkResourceInput): void
+  /** 删除资源；有引用 → REFERENCED（非破坏性，库不变），零引用才删并回收副本。 */
+  delete(input: { resourceId: string; expectedVersion?: number }): void
 }
 
 export interface ResourceServiceDeps {
@@ -131,10 +153,7 @@ export function canonicalizeHttpUrl(raw: unknown): string {
   return `${parsed.protocol}//${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`
 }
 
-/** NFKC + 大小写折叠（与波 3 全文检索口径一致）。 */
-function foldForSearch(text: string): string {
-  return text.normalize('NFKC').toLowerCase()
-}
+/** NFKC + 大小写折叠（与 resourceText 的检索口径一致）。 */
 
 async function pathExists(path: string): Promise<boolean> {
   try {
@@ -208,6 +227,41 @@ export function createResourceService({
 }: ResourceServiceDeps): ResourceService {
   const assets = assetsDir(userDataPath)
   const staging = stagingDir(userDataPath)
+  const searchService: ResourceSearchService = createResourceSearchService({ db, clock })
+
+  /** 取资源（不存在 → INVALID_INPUT）。 */
+  function requireResource(resourceId: string): ResourceDto {
+    const resource = findResourceById(db, resourceId)
+    if (resource === null) {
+      throwAppError('INVALID_INPUT', '要操作的资源不存在，可能已被删除，请刷新后重试', false)
+    }
+    return resource
+  }
+
+  /**
+   * 汇总删除影响（非破坏性）：事项引用（含归档，带 cardDays）+ 文档卡天数。
+   * `assetShared` 恒 false（本轮不判断装饰引用）。
+   */
+  function collectImpact(resource: ResourceDto): ResourceDeleteImpactDto {
+    const linkedRows = listLinkedItems(db, resource.id)
+    const cardDaysByItem = listCardDaysForItems(
+      db,
+      linkedRows.map((row) => row.itemId),
+    )
+    const links: ResourceLinkDto[] = linkedRows.map((row) => ({
+      itemId: row.itemId,
+      title: row.title,
+      kind: row.kind,
+      parentTitle: row.parentTitle,
+      archived: row.archived,
+      cardDays: cardDaysByItem.get(row.itemId) ?? [],
+    }))
+    const docCardDays =
+      resource.kind === 'markdown' && resource.docId !== null
+        ? listDocCardDays(db, resource.docId)
+        : []
+    return { links, docCardDays, assetShared: false }
+  }
 
   /** 校验「已存在副本」：长度与内容哈希都要对得上，否则说明副本被破坏。 */
   async function verifyCopy(storageKey: string, sha256: string, sizeBytes: number): Promise<void> {
@@ -267,7 +321,9 @@ export function createResourceService({
             createdAt: clock.now().toISOString(),
           })
         })
-        return { resource: resourceOrThrow(resourceId), deduped: true }
+        const resource = resourceOrThrow(resourceId)
+        searchService.reindexResource(resourceId)
+        return { resource, deduped: true }
       }
 
       const storageKey = storageKeyFor(staged.sha256, sourceName)
@@ -310,13 +366,14 @@ export function createResourceService({
         }
         throw error
       }
-      return { resource: resourceOrThrow(resourceId), deduped: false }
+      const resource = resourceOrThrow(resourceId)
+      searchService.reindexResource(resourceId)
+      return { resource, deduped: false }
     } finally {
       // staging 临时文件：rename 成功后已不存在；其余情况清理掉（不碰用户源文件）。
       await unlink(staged.tempPath).catch(() => {})
     }
   }
-
   async function prepareDirs(): Promise<void> {
     await mkdir(assets, { recursive: true })
     await mkdir(staging, { recursive: true })
@@ -398,6 +455,50 @@ export function createResourceService({
           throwAppError('INVALID_INPUT', '要解除关联的资源不存在，可能已被删除', false)
         }
         unlinkItemResource(db, input.itemId, input.resourceId)
+      })
+    },
+
+    search(input) {
+      return searchService.search(input)
+    },
+
+    listLinks(input) {
+      const resource = requireResource(input.resourceId)
+      return collectImpact(resource).links
+    },
+
+    delete(input) {
+      withImmediateTransaction(db, () => {
+        const resource = requireResource(input.resourceId)
+        // 0008 的 resource 表没有 version 列（契约的 expectedVersion 为预留字段），
+        // 本轮不校验；如后续给 resource 加版本，在此处补 STALE_VERSION。
+        const impact = collectImpact(resource)
+        const referenceCount = impact.links.length + impact.docCardDays.length
+        if (referenceCount > 0) {
+          // REFERENCED 是非破坏性拒绝：库内一行都不动，只把清单带回给 UI。
+          throwAppError(
+            'REFERENCED',
+            `还有 ${referenceCount} 处引用，请先解除关联再删除`,
+            false,
+            impact,
+          )
+        }
+
+        // 需要 asset 信息（回收判断）时先取来源，再删索引与资源行。
+        const source = findResourceIndexSource(db, resource.id)
+        searchService.removeResourceIndex(resource.id)
+        deleteItemResourceLinksForResource(db, resource.id) // 防御性：零引用时应为 0 行
+        deleteResourceRow(db, resource.id)
+
+        if (resource.kind === 'file' && source !== null && source.assetId !== null && source.assetStorageKey !== null) {
+          // 只有确认没有其它 resource 行仍指向同一 asset 时，才入回收队列并删 asset 登记。
+          const remaining = countResourcesForAsset(db, source.assetId, null)
+          if (remaining === 0) {
+            queueFileGc(db, source.assetStorageKey, clock.now().toISOString())
+            deleteAssetRow(db, source.assetId)
+          }
+        }
+        // markdown 资源删除不删 document（正文属文档）。
       })
     },
   }

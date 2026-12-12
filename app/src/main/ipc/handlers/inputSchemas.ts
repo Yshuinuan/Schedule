@@ -376,3 +376,20 @@ export const linkResourceSchema = z.object({
   resourceId: idSchema,
   itemId: idSchema,
 })
+
+/** `resource.search` 入参：空查询由 schema 与服务层双重拦截。 */
+export const resourceSearchSchema = z.object({
+  query: z.string().min(1, '搜索内容不能为空').max(200, '搜索词不能超过 200 个字符'),
+  filter: z.enum(['all', 'file', 'url', 'markdown', 'unlinked']).optional(),
+})
+
+/** `resource.listLinks` 入参。 */
+export const resourceListLinksSchema = z.object({
+  resourceId: idSchema,
+})
+
+/** `resource.delete` 入参（expectedVersion 为契约预留字段，0008 的 resource 无版本列）。 */
+export const resourceDeleteSchema = z.object({
+  resourceId: idSchema,
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数').optional(),
+})

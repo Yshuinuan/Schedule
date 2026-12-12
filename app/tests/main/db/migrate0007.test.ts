@@ -53,7 +53,6 @@ describe('迁移 0007：既有 board_card 数据保留', () => {
     const result = await apply0007(temp, all)
     expect(result.appliedVersions).toEqual([7])
     expect(result.currentVersion).toBe(7)
-
     // 卡片数据原样保留。
     const card = db
       .prepare(

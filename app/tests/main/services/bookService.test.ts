@@ -61,7 +61,7 @@ describe('迁移结论：本/子任务结构无需额外迁移（0001 已有索�
         )
         .run(TEST_DAY),
     ).toThrowError(/CHECK constraint failed/)
-    // 迁移登记为 1–8（0002=状态/执行记录，0003=重复任务 series_skip，0004=固定日程，0005=弹性块，0006=重复日程索引，0007=文档与文档卡，0008=资源库；本/子任务结构都在 0001）。
+    // 迁移登记为 1–9（0002=状态/执行记录，0003=重复任务 series_skip，0004=固定日程，0005=弹性块，0006=重复日程索引，0007=文档与文档卡，0008=资源库，0009=资源检索与副本回收；本/子任务结构都在 0001）。
     expect(
       temp.db.prepare('SELECT version FROM schema_migration ORDER BY version').all(),
     ).toEqual([
@@ -73,6 +73,7 @@ describe('迁移结论：本/子任务结构无需额外迁移（0001 已有索�
       { version: 6 },
       { version: 7 },
       { version: 8 },
+      { version: 9 },
     ])
   })
 })
