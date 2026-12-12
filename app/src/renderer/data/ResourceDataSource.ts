@@ -4,6 +4,8 @@ import type {
   LinkResourceInput,
   ResourceDto,
   ResourceFilter,
+  ResourceLinkDto,
+  ResourceSearchHitDto,
 } from '../../shared/api'
 
 export interface ResourceDataSource {
@@ -13,8 +15,14 @@ export interface ResourceDataSource {
   addUrl(input: { name: string; url: string }): Promise<ResourceDto>
   /** 资源列表：filter/query 可选。 */
   list(input: { filter?: ResourceFilter; query?: string }): Promise<ResourceDto[]>
+  /** 搜索：服务端已完成归一化与排序；renderer 直接按返回顺序渲染。 */
+  search(input: { query: string; filter?: ResourceFilter }): Promise<ResourceSearchHitDto[]>
+  /** 列出资源的全部引用（含归档事项与文档卡），供删除前核对/解除。 */
+  listLinks(input: { resourceId: string }): Promise<ResourceLinkDto[]>
   /** 关联到事项（已关联时幂等）。 */
   link(input: LinkResourceInput): Promise<void>
   /** 解除关联（未关联时幂等）。 */
   unlink(input: LinkResourceInput): Promise<void>
+  /** 删除资源：仅零引用成功；有引用时 reject BoardDataError(code=REFERENCED, conflict=影响清单)。 */
+  delete(input: { resourceId: string; expectedVersion?: number }): Promise<void>
 }

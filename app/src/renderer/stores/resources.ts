@@ -11,8 +11,11 @@ import { defineStore } from 'pinia'
 import type {
   ItemKind,
   LinkResourceInput,
+  ResourceDeleteImpactDto,
   ResourceDto,
   ResourceFilter,
+  ResourceLinkDto,
+  ResourceSearchHitDto,
 } from '../../shared/api'
 import { boardDataSource, calendarDataSource, resourceDataSource } from '../data'
 import type { BoardDataSource } from '../data/BoardDataSource'
@@ -66,6 +69,7 @@ export const useResourcesStore = defineStore('resources', () => {
   const filter = ref<ResourceFilter>('all')
   const query = ref('')
   const resources = ref<ResourceDto[]>([])
+  const searchHits = ref<ResourceSearchHitDto[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
   /** 导入/新增/关联的即时提示（成功或去重）。 */
@@ -81,7 +85,35 @@ export const useResourcesStore = defineStore('resources', () => {
   const pickerError = ref<string | null>(null)
   const saving = ref(false)
 
+  /** 删除影响清单弹窗。 */
+  const deleteOpen = ref(false)
+  const deleteResource = ref<ResourceDto | null>(null)
+  const deleteLinks = ref<ResourceLinkDto[]>([])
+  const deleteDocCardDays = ref<string[]>([])
+  const deleteLoading = ref(false)
+  const deleteSaving = ref(false)
+  const deleteError = ref<string | null>(null)
+  /** REFERENCED 的对话式说明（不是通用错误 toast）。 */
+  const deleteConflictMessage = ref<string | null>(null)
+
+  const searchActive = computed(() => query.value.trim() !== '')
   const visibleCount = computed(() => resources.value.length)
+  /** 列表行：搜索时带命中片段，普通列表无 hit。 */
+  const rows = computed<Array<{ resource: ResourceDto; hit: ResourceSearchHitDto | null }>>(() =>
+    searchActive.value
+      ? searchHits.value.map((hit) => ({ resource: hit.resource, hit }))
+      : resources.value.map((resource) => ({ resource, hit: null })),
+  )
+  const deleteReferenceCount = computed(
+    () => deleteLinks.value.length + deleteDocCardDays.value.length,
+  )
+  const canDelete = computed(
+    () =>
+      !deleteLoading.value &&
+      !deleteSaving.value &&
+      deleteReferenceCount.value === 0 &&
+      deleteResource.value !== null,
+  )
 
   function setSource(source: ResourceDataSource): void {
     dataSource = source
@@ -102,10 +134,21 @@ export const useResourcesStore = defineStore('resources', () => {
     loading.value = true
     error.value = null
     try {
-      resources.value = await dataSource.list({
-        filter: filter.value,
-        query: query.value,
-      })
+      const keyword = query.value.trim()
+      if (keyword !== '') {
+        // 服务端已完成归一化、排序并生成 snippet；renderer 不重排、不再归一化。
+        searchHits.value = await dataSource.search({
+          query: keyword,
+          filter: filter.value,
+        })
+        resources.value = searchHits.value.map((hit) => hit.resource)
+      } else {
+        searchHits.value = []
+        resources.value = await dataSource.list({
+          filter: filter.value,
+          query: '',
+        })
+      }
     } catch (caught) {
       error.value = mapResourceError(caught)
     } finally {
@@ -260,6 +303,117 @@ export const useResourcesStore = defineStore('resources', () => {
     }
   }
 
+  /* ----------------------------- 删除资源 ----------------------------- */
+
+  /** 行内删除：先打开影响清单弹窗并拉 listLinks。 */
+  async function beginDelete(resource: ResourceDto): Promise<void> {
+    deleteOpen.value = true
+    deleteResource.value = resource
+    deleteLinks.value = []
+    deleteDocCardDays.value = []
+    deleteError.value = null
+    deleteConflictMessage.value = null
+    deleteLoading.value = true
+    try {
+      deleteLinks.value = await dataSource.listLinks({ resourceId: resource.id })
+    } catch (caught) {
+      deleteError.value = mapResourceError(caught)
+    } finally {
+      deleteLoading.value = false
+    }
+  }
+
+  function closeDelete(): void {
+    deleteOpen.value = false
+    deleteResource.value = null
+    deleteLinks.value = []
+    deleteDocCardDays.value = []
+    deleteLoading.value = false
+    deleteSaving.value = false
+    deleteError.value = null
+    deleteConflictMessage.value = null
+  }
+
+  async function refreshDeleteLinks(): Promise<void> {
+    const resource = deleteResource.value
+    if (resource === null) return
+    deleteLoading.value = true
+    try {
+      deleteLinks.value = await dataSource.listLinks({ resourceId: resource.id })
+    } catch (caught) {
+      deleteError.value = mapResourceError(caught)
+    } finally {
+      deleteLoading.value = false
+    }
+  }
+
+  /** 弹窗内逐项解除；解除后刷新清单、该行计数与列表。 */
+  async function unlinkFromDelete(link: ResourceLinkDto): Promise<boolean> {
+    const resource = deleteResource.value
+    if (resource === null) return false
+    deleteSaving.value = true
+    deleteError.value = null
+    try {
+      await dataSource.unlink({ resourceId: resource.id, itemId: link.itemId })
+      await refreshDeleteLinks()
+      await load()
+      if (
+        deleteLinks.value.length === 0 &&
+        deleteDocCardDays.value.length === 0
+      ) {
+        deleteConflictMessage.value = null
+      }
+      return true
+    } catch (caught) {
+      deleteError.value = mapResourceError(caught)
+      return false
+    } finally {
+      deleteSaving.value = false
+    }
+  }
+
+  function readImpact(conflict: unknown): ResourceDeleteImpactDto | null {
+    if (typeof conflict !== 'object' || conflict === null) return null
+    const record = conflict as Record<string, unknown>
+    if (!Array.isArray(record.links) || !Array.isArray(record.docCardDays)) return null
+    return {
+      links: record.links as ResourceLinkDto[],
+      docCardDays: record.docCardDays as string[],
+      assetShared: record.assetShared === true,
+    }
+  }
+
+  /** 确认删除：零引用才成功；REFERENCED 是预期数据，渲染同一份清单视图，不走通用错误。 */
+  async function confirmDelete(): Promise<boolean> {
+    const resource = deleteResource.value
+    if (resource === null || !canDelete.value) return false
+    deleteSaving.value = true
+    deleteError.value = null
+    try {
+      await dataSource.delete({ resourceId: resource.id })
+      const name = resource.name
+      closeDelete()
+      await load()
+      setNotice(`已删除资源「${name}」`, 'success')
+      return true
+    } catch (caught) {
+      if (isBoardDataError(caught) && caught.code === 'REFERENCED') {
+        const impact = readImpact(caught.conflict)
+        if (impact !== null) {
+          deleteLinks.value = impact.links
+          deleteDocCardDays.value = impact.docCardDays
+        }
+        deleteConflictMessage.value = caught.message
+        // 明确不是通用 toast：deleteError 留空，弹窗保持打开。
+      } else {
+        deleteError.value = mapResourceError(caught)
+      }
+      return false
+    } finally {
+      deleteSaving.value = false
+    }
+  }
+
   return {
     filter,
     query,
@@ -275,7 +429,20 @@ export const useResourcesStore = defineStore('resources', () => {
     targetsLoading,
     pickerError,
     saving,
+    searchHits,
+    searchActive,
     visibleCount,
+    rows,
+    deleteOpen,
+    deleteResource,
+    deleteLinks,
+    deleteDocCardDays,
+    deleteLoading,
+    deleteSaving,
+    deleteError,
+    deleteConflictMessage,
+    deleteReferenceCount,
+    canDelete,
     setSource,
     setTargetSources,
     load,
@@ -287,5 +454,10 @@ export const useResourcesStore = defineStore('resources', () => {
     openPicker,
     closePicker,
     confirmTarget,
+    beginDelete,
+    closeDelete,
+    refreshDeleteLinks,
+    unlinkFromDelete,
+    confirmDelete,
   }
 })

@@ -3,7 +3,6 @@
  * `linkedItemCount` 是列表快照里的总数（含归档事项）。
  */
 import type { ResourceDto, ResourceFilter, ResourceKind } from '../../shared/api'
-
 export const RESOURCE_FILTERS: ReadonlyArray<{ value: ResourceFilter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'file', label: '文件' },
@@ -60,4 +59,59 @@ export function resourceDetailLine(resource: ResourceDto): string {
 /** 关联数文案：`未关联` / `关联 2 项`。 */
 export function linkedCountLabel(count: number): string {
   return count > 0 ? `关联 ${count} 项` : '未关联'
+}
+
+export interface SnippetSegment {
+  text: string
+  highlight: boolean
+}
+
+/**
+ * 把主进程生成的高亮片段拆成可安全渲染的段落：
+ * `«命中词»` → highlight 段，其余按原文；不生成 HTML、不二次做归一化。
+ */
+export function splitSnippet(snippet: string): SnippetSegment[] {
+  const segments: SnippetSegment[] = []
+  let cursor = 0
+  while (cursor < snippet.length) {
+    const start = snippet.indexOf('«', cursor)
+    if (start === -1) {
+      segments.push({ text: snippet.slice(cursor), highlight: false })
+      break
+    }
+    if (start > cursor) segments.push({ text: snippet.slice(cursor, start), highlight: false })
+    const end = snippet.indexOf('»', start + 1)
+    if (end === -1) {
+      segments.push({ text: snippet.slice(start), highlight: false })
+      break
+    }
+    segments.push({ text: snippet.slice(start + 1, end), highlight: true })
+    cursor = end + 1
+  }
+  return segments.filter((segment) => segment.text !== '')
+}
+
+/** 命中位置文案（服务端 matchedIn，仅展示）。 */
+export function matchedInLabel(matchedIn: 'name' | 'content' | 'both'): string {
+  if (matchedIn === 'name') return '名称命中'
+  if (matchedIn === 'content') return '正文命中'
+  return '名称与正文命中'
+}
+
+/** 资源引用类型文案（含归档事项）。 */
+export function linkKindLabel(kind: string): string {
+  switch (kind) {
+    case 'task':
+      return '任务'
+    case 'child':
+      return '子任务'
+    case 'repeat':
+      return '重复任务'
+    case 'book':
+      return '便签本'
+    case 'plain':
+      return '普通便签'
+    default:
+      return kind
+  }
 }

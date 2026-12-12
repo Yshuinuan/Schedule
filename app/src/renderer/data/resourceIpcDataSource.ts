@@ -5,6 +5,8 @@ import type {
   LinkResourceInput,
   ResourceDto,
   ResourceFilter,
+  ResourceLinkDto,
+  ResourceSearchHitDto,
 } from '../../shared/api'
 import { unwrapResult } from './ipcDataSource'
 import type { ResourceDataSource } from './ResourceDataSource'
@@ -20,11 +22,23 @@ export function createIpcResourceDataSource(api: AppApi): ResourceDataSource {
     async list(input: { filter?: ResourceFilter; query?: string }): Promise<ResourceDto[]> {
       return unwrapResult(await api.resource.list(input))
     },
+    async search(input: {
+      query: string
+      filter?: ResourceFilter
+    }): Promise<ResourceSearchHitDto[]> {
+      return unwrapResult(await api.resource.search(input))
+    },
+    async listLinks(input: { resourceId: string }): Promise<ResourceLinkDto[]> {
+      return unwrapResult(await api.resource.listLinks(input))
+    },
     async link(input: LinkResourceInput): Promise<void> {
       return unwrapResult(await api.resource.link(input))
     },
     async unlink(input: LinkResourceInput): Promise<void> {
       return unwrapResult(await api.resource.unlink(input))
+    },
+    async delete(input: { resourceId: string; expectedVersion?: number }): Promise<void> {
+      return unwrapResult(await api.resource.delete(input))
     },
   }
 }

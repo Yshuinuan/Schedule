@@ -3,10 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   RESOURCE_FILTERS,
   formatFileSize,
+  linkKindLabel,
   linkedCountLabel,
+  matchedInLabel,
   resourceDetailLine,
   resourceDomain,
   resourceKindLabel,
+  splitSnippet,
 } from '../../src/renderer/lib/resource'
 import { makeResource } from './testDoubles'
 
@@ -70,5 +73,31 @@ describe('资源库纯函数：按 kind 取有效字段', () => {
     ])
     expect(formatFileSize(512)).toBe('512 B')
     expect(formatFileSize(null)).toBe('')
+  })
+})
+
+describe('资源库纯函数：搜索片段与引用类型', () => {
+  it('«» 拆成可渲染高亮段，原文顺序不变、无 HTML', () => {
+    expect(splitSnippet('第一章 «矩阵» 与 «坐标» 变换')).toEqual([
+      { text: '第一章 ', highlight: false },
+      { text: '矩阵', highlight: true },
+      { text: ' 与 ', highlight: false },
+      { text: '坐标', highlight: true },
+      { text: ' 变换', highlight: false },
+    ])
+    expect(splitSnippet('没有标记')).toEqual([{ text: '没有标记', highlight: false }])
+    expect(splitSnippet('«未闭合')).toEqual([{ text: '«未闭合', highlight: false }])
+    expect(splitSnippet('')).toEqual([])
+  })
+
+  it('matchedIn 与引用类型文案', () => {
+    expect(matchedInLabel('name')).toBe('名称命中')
+    expect(matchedInLabel('content')).toBe('正文命中')
+    expect(matchedInLabel('both')).toBe('名称与正文命中')
+    expect(linkKindLabel('task')).toBe('任务')
+    expect(linkKindLabel('child')).toBe('子任务')
+    expect(linkKindLabel('repeat')).toBe('重复任务')
+    expect(linkKindLabel('book')).toBe('便签本')
+    expect(linkKindLabel('plain')).toBe('普通便签')
   })
 })

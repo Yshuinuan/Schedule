@@ -3,14 +3,18 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import ResourcesView from '../../src/renderer/views/ResourcesView.vue'
+import { BoardDataError } from '../../src/renderer/data/errors'
 import { useResourcesStore } from '../../src/renderer/stores/resources'
+import type { ResourceDeleteImpactDto } from '../../src/shared/api'
 import {
   FakeBoardSource,
   FakeCalendarSource,
   FakeResourceSource,
   makeBookSummary,
   makeResource,
+  makeResourceLink,
   makeSchedulableItem,
+  makeSearchHit,
 } from './testDoubles'
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
@@ -107,20 +111,29 @@ describe('ResourcesView：列表按 kind 渲染', () => {
 })
 
 describe('ResourcesView：搜索/筛选/导入/网址', () => {
-  it('筛选按钮把 filter 传给数据源；搜索 200ms 防抖后触发查询', async () => {
+  it('筛选按钮把 filter 传给数据源；搜索 200ms 防抖后走 search', async () => {
     const { source } = setup()
+    source.searchResult = [
+      makeSearchHit({
+        resource: makeResource({ id: 'r-search', name: '讲义大纲.pdf' }),
+        snippet: '«讲义» 第一章',
+        matchedIn: 'content',
+      }),
+    ]
     const wrapper = await mountView()
     await wrapper.find('[data-resource-filter="unlinked"]').trigger('click')
     await flush()
     expect(source.lastListInput).toEqual({ filter: 'unlinked', query: '' })
 
-    const before = source.calls.list
+    const listBefore = source.calls.list
     await wrapper.find('[data-resource-search]').setValue('讲义')
     await later(80)
-    expect(source.calls.list).toBe(before)
+    expect(source.calls.search).toBe(0)
     await later(200)
-    expect(source.calls.list).toBe(before + 1)
-    expect(source.lastListInput).toEqual({ filter: 'unlinked', query: '讲义' })
+    expect(source.calls.list).toBe(listBefore)
+    expect(source.calls.search).toBe(1)
+    expect(source.lastSearchInput).toEqual({ query: '讲义', filter: 'unlinked' })
+    expect(wrapper.findAll('[data-resource-row]')).toHaveLength(1)
     wrapper.unmount()
   })
 
@@ -189,6 +202,136 @@ describe('ResourcesView：关联/解除', () => {
     await flush()
     expect(source.lastUnlinkInput).toEqual({ resourceId: 'r1', itemId: 'task-1' })
     expect(wrapper.find('[data-resource-linked]').text()).toBe('未关联')
+    wrapper.unmount()
+  })
+})
+
+describe('ResourcesView：搜索片段与删除引用清单', () => {
+  it('搜索：行显示 matchedIn 与 «» 高亮片段；清空回完整列表', async () => {
+    const { source } = setup()
+    source.searchResult = [
+      makeSearchHit({
+        resource: makeResource({ id: 'r-md', kind: 'markdown', name: '复习提纲', docId: 'doc-1' }),
+        snippet: '第一章 «矩阵» 与 «坐标» 变换',
+        matchedIn: 'content',
+      }),
+    ]
+    const wrapper = await mountView()
+    await wrapper.find('[data-resource-search]').setValue('矩阵')
+    await later(260)
+    await flush()
+    const row = wrapper.find('[data-resource-row]')
+    expect(row.find('[data-resource-matched-in]').text()).toBe('正文命中')
+    const snippet = row.find('[data-resource-snippet]')
+    expect(snippet.text()).toContain('第一章 矩阵 与 坐标 变换')
+    expect(snippet.findAll('[data-snippet-highlight]')).toHaveLength(2)
+    expect(snippet.findAll('[data-snippet-highlight]')[0]?.text()).toBe('矩阵')
+
+    source.listResult = [makeResource({ id: 'r-file', name: '讲义.pdf' })]
+    await wrapper.find('[data-resource-search]').setValue('')
+    await later(260)
+    await flush()
+    expect(source.lastListInput).toEqual({ filter: 'all', query: '' })
+    expect(wrapper.find('[data-resource-snippet]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('搜索无结果：显示「没有匹配的资源」', async () => {
+    const { source } = setup([])
+    source.searchResult = []
+    const wrapper = await mountView()
+    await wrapper.find('[data-resource-search]').setValue('不存在')
+    await later(260)
+    await flush()
+    expect(wrapper.find('[data-resource-empty]').text()).toBe('没有匹配的资源')
+    wrapper.unmount()
+  })
+
+  it('有引用：确认禁用、清单显示已归档与日期；逐项解除后可删，删除后行移除', async () => {
+    const { source } = setup([makeResource({ id: 'r1', name: '讲义.pdf', linkedItemCount: 1 })])
+    const archivedLink = makeResourceLink({
+      itemId: 'task-1',
+      title: '复习',
+      archived: true,
+      cardDays: ['2026-12-01'],
+    })
+    source.listLinksResult = [archivedLink]
+    const wrapper = await mountView()
+    await wrapper.find('[data-resource-delete]').trigger('click')
+    await flush()
+    expect(wrapper.find('[data-resource-delete-dialog]').exists()).toBe(true)
+    expect(wrapper.find('[data-delete-reference-count]').text()).toBe('还有 1 处引用')
+    expect(wrapper.find('[data-delete-link-archived]').text()).toBe('已归档')
+    expect(wrapper.find('[data-delete-card-days]').text()).toContain('2026-12-01')
+    expect(wrapper.find('[data-delete-confirm]').attributes('disabled')).toBeDefined()
+
+    const callsBefore = source.calls.list
+    source.listLinksResult = []
+    source.listResult = []
+    await wrapper.find('[data-delete-unlink]').trigger('click')
+    await flush()
+    await flush()
+    expect(source.lastUnlinkInput).toEqual({ resourceId: 'r1', itemId: 'task-1' })
+    expect(source.calls.list).toBe(callsBefore + 1)
+    expect(wrapper.find('[data-delete-confirm]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('[data-delete-confirm]').trigger('click')
+    await flush()
+    await flush()
+    expect(source.calls.delete).toBe(1)
+    expect(wrapper.find('[data-resource-delete-dialog]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-resource-row]')).toHaveLength(0)
+    expect(wrapper.find('[data-resource-notice]').text()).toContain('已删除资源「讲义.pdf」')
+    wrapper.unmount()
+  })
+
+  it('REFERENCED：同一清单视图展示 conflict，而不是通用错误提示', async () => {
+    const { source } = setup([
+      makeResource({ id: 'r-md', kind: 'markdown', name: '共享正文', docId: 'doc-1' }),
+    ])
+    source.listLinksResult = []
+    const impact: ResourceDeleteImpactDto = {
+      links: [makeResourceLink({ itemId: 'task-9', title: '引用任务', archived: true })],
+      docCardDays: ['2026-12-03'],
+      assetShared: false,
+    }
+    source.deleteImpl = async () => {
+      throw new BoardDataError({
+        code: 'REFERENCED',
+        message: '还有 2 处引用，先解除关联再删除',
+        retryable: false,
+        conflict: impact,
+      })
+    }
+    const wrapper = await mountView()
+    await wrapper.find('[data-resource-delete]').trigger('click')
+    await flush()
+    await wrapper.find('[data-delete-confirm]').trigger('click')
+    await flush()
+    await flush()
+    const dialog = wrapper.find('[data-resource-delete-dialog]')
+    expect(dialog.exists()).toBe(true)
+    expect(wrapper.find('[data-delete-conflict-message]').text()).toContain('还有 2 处引用')
+    expect(wrapper.find('[data-delete-link-archived]').text()).toBe('已归档')
+    expect(wrapper.find('[data-delete-doc-days]').text()).toContain('2026-12-03')
+    expect(wrapper.find('[data-resource-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-delete-confirm]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('零引用：弹窗给原始文件不删除的说明，确认后删除', async () => {
+    const { source } = setup([makeResource({ id: 'r-url', kind: 'url', name: '主页' })])
+    source.listLinksResult = []
+    const wrapper = await mountView()
+    await wrapper.find('[data-resource-delete]').trigger('click')
+    await flush()
+    expect(wrapper.find('[data-delete-file-note]').text()).toContain('你的原始文件不会被删除')
+    expect(wrapper.find('[data-delete-confirm]').attributes('disabled')).toBeUndefined()
+    source.listResult = []
+    await wrapper.find('[data-delete-confirm]').trigger('click')
+    await flush()
+    await flush()
+    expect(wrapper.findAll('[data-resource-row]')).toHaveLength(0)
     wrapper.unmount()
   })
 })

@@ -8,7 +8,10 @@ import type {
   LinkResourceInput,
   ResourceDto,
   ResourceFilter,
+  ResourceLinkDto,
+  ResourceSearchHitDto,
 } from '../../shared/api'
+import { BoardDataError } from './errors'
 import type { ResourceDataSource } from './ResourceDataSource'
 
 function clone<T>(value: T): T {
@@ -19,6 +22,7 @@ export function createMemoryResourceDataSource(): ResourceDataSource {
   let seq = 0
   const resources: ResourceDto[] = []
   const links = new Set<string>()
+  const linkDetails = new Map<string, ResourceLinkDto>()
 
   function nextId(): string {
     seq += 1
@@ -29,12 +33,22 @@ export function createMemoryResourceDataSource(): ResourceDataSource {
     return `${resourceId}\u0000${itemId}`
   }
 
+  function linksOf(resourceId: string): ResourceLinkDto[] {
+    const prefix = `${resourceId}\u0000`
+    return [...links]
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => clone(linkDetails.get(key) ?? {
+        itemId: key.slice(prefix.length),
+        title: key.slice(prefix.length),
+        kind: 'task',
+        parentTitle: null,
+        archived: false,
+        cardDays: [],
+      }))
+  }
+
   function countLinks(resourceId: string): number {
-    let count = 0
-    for (const key of links) {
-      if (key.startsWith(`${resourceId}\u0000`)) count += 1
-    }
-    return count
+    return linksOf(resourceId).length
   }
 
   function matches(resource: ResourceDto, input: { filter?: ResourceFilter; query?: string }): boolean {
@@ -84,15 +98,67 @@ export function createMemoryResourceDataSource(): ResourceDataSource {
         .map((resource) => clone({ ...resource, linkedItemCount: countLinks(resource.id) }))
     },
 
+    async search(input: {
+      query: string
+      filter?: ResourceFilter
+    }): Promise<ResourceSearchHitDto[]> {
+      const query = input.query.trim().toLowerCase()
+      if (query === '') return []
+      return resources
+        .filter((resource) => matches(resource, { filter: input.filter, query: input.query }))
+        .map((resource) => ({
+          resource: clone({ ...resource, linkedItemCount: countLinks(resource.id) }),
+          snippet: '',
+          matchedIn: 'name' as const,
+        }))
+    },
+
+    async listLinks(input: { resourceId: string }): Promise<ResourceLinkDto[]> {
+      return linksOf(input.resourceId)
+    },
+
     async link(input: LinkResourceInput): Promise<void> {
       if (!resources.some((resource) => resource.id === input.resourceId)) {
         throw new Error('资源不存在')
       }
-      links.add(linkKey(input.resourceId, input.itemId))
+      const key = linkKey(input.resourceId, input.itemId)
+      links.add(key)
+      linkDetails.set(key, {
+        itemId: input.itemId,
+        title: input.itemId,
+        kind: 'task',
+        parentTitle: null,
+        archived: false,
+        cardDays: [],
+      })
     },
 
     async unlink(input: LinkResourceInput): Promise<void> {
-      links.delete(linkKey(input.resourceId, input.itemId))
+      const key = linkKey(input.resourceId, input.itemId)
+      links.delete(key)
+      linkDetails.delete(key)
+    },
+
+    async delete(input: { resourceId: string; expectedVersion?: number }): Promise<void> {
+      const existing = resources.find((resource) => resource.id === input.resourceId)
+      if (!existing) throw new Error('资源不存在')
+      const resourceLinks = linksOf(input.resourceId)
+      if (resourceLinks.length > 0) {
+        throw new BoardDataError({
+          code: 'REFERENCED',
+          message: `还有 ${resourceLinks.length} 处引用，先解除关联再删除`,
+          retryable: false,
+          conflict: { links: resourceLinks, docCardDays: [], assetShared: false },
+        })
+      }
+      const index = resources.indexOf(existing)
+      resources.splice(index, 1)
+      for (const key of [...links]) {
+        if (key.startsWith(`${input.resourceId}\u0000`)) {
+          links.delete(key)
+          linkDetails.delete(key)
+        }
+      }
     },
   }
 }

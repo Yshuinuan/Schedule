@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { BoardDataError } from '../../src/renderer/data/errors'
 import { useResourcesStore } from '../../src/renderer/stores/resources'
+import type { ResourceDeleteImpactDto } from '../../src/shared/api'
 import {
   FakeBoardSource,
   FakeCalendarSource,
   FakeResourceSource,
   makeBookSummary,
   makeResource,
+  makeResourceLink,
   makeSchedulableItem,
+  makeSearchHit,
 } from './testDoubles'
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
@@ -30,18 +34,29 @@ function setup() {
 }
 
 describe('resources store：列表/筛选/搜索', () => {
-  it('load 把 filter/query 原样传给数据源', async () => {
+  it('load 把 filter/query 传给数据源；非空查询走 search 而非 list', async () => {
     const { store, source } = setup()
     source.listResult = [makeResource()]
+    source.searchResult = [makeSearchHit({ resource: makeResource({ id: 'r-search' }) })]
     await store.load()
     expect(source.lastListInput).toEqual({ filter: 'all', query: '' })
     store.setFilter('unlinked')
     await flush()
     expect(source.lastListInput).toEqual({ filter: 'unlinked', query: '' })
+
+    const listCallsBefore = source.calls.list
     store.setQuery('讲义')
     await flush()
-    expect(source.lastListInput).toEqual({ filter: 'unlinked', query: '讲义' })
+    expect(source.calls.list).toBe(listCallsBefore)
+    expect(source.calls.search).toBe(1)
+    expect(source.lastSearchInput).toEqual({ query: '讲义', filter: 'unlinked' })
     expect(store.resources).toHaveLength(1)
+    expect(store.searchActive).toBe(true)
+
+    store.setQuery('')
+    await flush()
+    expect(store.searchActive).toBe(false)
+    expect(source.lastListInput).toEqual({ filter: 'unlinked', query: '' })
   })
 
   it('加载失败就地显示原因', async () => {
@@ -126,5 +141,100 @@ describe('resources store：关联与解除', () => {
     expect(await store.confirmTarget(store.targets[0]!)).toBe(false)
     expect(store.pickerError).toBe('数据库忙，请重试')
     expect(store.pickerOpen).toBe(true)
+  })
+})
+
+describe('resources store：搜索结果与删除流程', () => {
+  it('搜索结果按服务端顺序渲染，不在前端重排/重归一化；snippet 来自服务端', async () => {
+    const { store, source } = setup()
+    source.searchResult = [
+      makeSearchHit({ resource: makeResource({ id: 'r2', name: '乙' }), snippet: '«词»乙', matchedIn: 'content' }),
+      makeSearchHit({ resource: makeResource({ id: 'r1', name: '甲' }), snippet: '', matchedIn: 'name' }),
+    ]
+    store.setQuery('词')
+    await flush()
+    expect(store.rows.map((row) => row.resource.id)).toEqual(['r2', 'r1'])
+    expect(store.rows[0]?.hit?.matchedIn).toBe('content')
+    expect(source.lastSearchInput).toEqual({ query: '词', filter: 'all' })
+  })
+
+  it('有引用：确认删除禁用；逐项解除后变可删；删除成功移除并给成功文案', async () => {
+    const { store, source } = setup()
+    const resource = makeResource({ id: 'r1', name: '讲义.pdf', linkedItemCount: 1 })
+    source.listResult = [resource]
+    const link = makeResourceLink({ itemId: 'task-1', title: '复习', archived: true })
+    source.listLinksResult = [link]
+    store.beginDelete(resource)
+    await flush()
+    expect(source.lastListLinksInput).toEqual({ resourceId: 'r1' })
+    expect(store.deleteLinks).toHaveLength(1)
+    expect(store.canDelete).toBe(false)
+
+    // 有引用时调用 confirmDelete 不应调用 delete。
+    expect(await store.confirmDelete()).toBe(false)
+    expect(source.calls.delete).toBe(0)
+
+    const callsBefore = source.calls.list
+    source.listLinksResult = []
+    source.listResult = [makeResource({ id: 'r1', name: '讲义.pdf', linkedItemCount: 0 })]
+    expect(await store.unlinkFromDelete(link)).toBe(true)
+    expect(source.lastUnlinkInput).toEqual({ resourceId: 'r1', itemId: 'task-1' })
+    expect(store.deleteLinks).toHaveLength(0)
+    expect(store.canDelete).toBe(true)
+    expect(source.calls.list).toBe(callsBefore + 1)
+
+    source.listResult = []
+    expect(await store.confirmDelete()).toBe(true)
+    expect(source.calls.delete).toBe(1)
+    expect(store.deleteOpen).toBe(false)
+    expect(store.notice).toBe('已删除资源「讲义.pdf」')
+    expect(store.notice).not.toContain('释放')
+    expect(store.resources).toHaveLength(0)
+  })
+
+  it('REFERENCED：按 conflict 渲染同一份清单，不写入通用错误', async () => {
+    const { store, source } = setup()
+    const resource = makeResource({ id: 'r1', name: 'md', kind: 'markdown', docId: 'doc-1' })
+    source.listLinksResult = []
+    source.listResult = [resource]
+    store.beginDelete(resource)
+    await flush()
+    expect(store.canDelete).toBe(true)
+
+    const impact: ResourceDeleteImpactDto = {
+      links: [makeResourceLink({ itemId: 'task-9', title: '引用任务', archived: true, cardDays: ['2026-12-01'] })],
+      docCardDays: ['2026-12-03'],
+      assetShared: false,
+    }
+    source.deleteImpl = async () => {
+      throw new BoardDataError({
+        code: 'REFERENCED',
+        message: '还有 2 处引用，先解除关联再删除',
+        retryable: false,
+        conflict: impact,
+      })
+    }
+    expect(await store.confirmDelete()).toBe(false)
+    expect(store.deleteOpen).toBe(true)
+    expect(store.deleteError).toBeNull()
+    expect(store.deleteConflictMessage).toBe('还有 2 处引用，先解除关联再删除')
+    expect(store.deleteLinks).toHaveLength(1)
+    expect(store.deleteDocCardDays).toEqual(['2026-12-03'])
+    expect(store.deleteReferenceCount).toBe(2)
+    expect(store.canDelete).toBe(false)
+  })
+
+  it('零引用：二次确认文案在弹窗，确认后删除；列表重新加载', async () => {
+    const { store, source } = setup()
+    const resource = makeResource({ id: 'r1', name: '零引用' })
+    source.listResult = [resource]
+    source.listLinksResult = []
+    store.beginDelete(resource)
+    await flush()
+    expect(store.canDelete).toBe(true)
+    source.listResult = []
+    expect(await store.confirmDelete()).toBe(true)
+    expect(store.notice).toContain('已删除资源')
+    expect(source.calls.list).toBe(1)
   })
 })

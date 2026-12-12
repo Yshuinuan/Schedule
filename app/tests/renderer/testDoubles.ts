@@ -1494,12 +1494,28 @@ export class FakeCalendarSource implements CalendarDataSource {
 /** 可注入结果的资源库数据源替身。 */
 export class FakeResourceSource implements ResourceDataSource {
   listResult: ResourceDto[] = []
+  searchResult: ResourceSearchHitDto[] = []
   importResult: ImportedResourceDto[] = []
-  readonly calls = { pickAndImport: 0, addUrl: 0, list: 0, link: 0, unlink: 0 }
+  listLinksResult: ResourceLinkDto[] = []
+  readonly calls = {
+    pickAndImport: 0,
+    addUrl: 0,
+    list: 0,
+    search: 0,
+    listLinks: 0,
+    link: 0,
+    unlink: 0,
+    delete: 0,
+  }
   lastListInput: { filter?: ResourceFilter; query?: string } | null = null
+  lastSearchInput: { query: string; filter?: ResourceFilter } | null = null
+  lastListLinksInput: { resourceId: string } | null = null
   lastAddUrlInput: { name: string; url: string } | null = null
   lastLinkInput: LinkResourceInput | null = null
   lastUnlinkInput: LinkResourceInput | null = null
+  lastDeleteInput: { resourceId: string; expectedVersion?: number } | null = null
+  deleteImpl: ((input: { resourceId: string; expectedVersion?: number }) => Promise<void>) | null =
+    null
 
   async pickAndImport(): Promise<ImportedResourceDto[]> {
     this.calls.pickAndImport += 1
@@ -1526,6 +1542,21 @@ export class FakeResourceSource implements ResourceDataSource {
     return this.listResult
   }
 
+  async search(input: {
+    query: string
+    filter?: ResourceFilter
+  }): Promise<ResourceSearchHitDto[]> {
+    this.calls.search += 1
+    this.lastSearchInput = input
+    return this.searchResult
+  }
+
+  async listLinks(input: { resourceId: string }): Promise<ResourceLinkDto[]> {
+    this.calls.listLinks += 1
+    this.lastListLinksInput = input
+    return this.listLinksResult
+  }
+
   async link(input: LinkResourceInput): Promise<void> {
     this.calls.link += 1
     this.lastLinkInput = input
@@ -1534,5 +1565,12 @@ export class FakeResourceSource implements ResourceDataSource {
   async unlink(input: LinkResourceInput): Promise<void> {
     this.calls.unlink += 1
     this.lastUnlinkInput = input
+  }
+
+  async delete(input: { resourceId: string; expectedVersion?: number }): Promise<void> {
+    this.calls.delete += 1
+    this.lastDeleteInput = input
+    if (this.deleteImpl) return this.deleteImpl(input)
+    this.listResult = this.listResult.filter((resource) => resource.id !== input.resourceId)
   }
 }

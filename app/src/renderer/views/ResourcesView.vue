@@ -7,13 +7,16 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import AddUrlDialog from '../components/AddUrlDialog.vue'
+import ResourceDeleteDialog from '../components/ResourceDeleteDialog.vue'
 import ResourceLinkPicker from '../components/ResourceLinkPicker.vue'
-import type { ResourceDto, ResourceFilter } from '../../shared/api'
+import type { ResourceDto, ResourceFilter, ResourceLinkDto } from '../../shared/api'
 import {
   RESOURCE_FILTERS,
   linkedCountLabel,
+  matchedInLabel,
   resourceDetailLine,
   resourceKindLabel,
+  splitSnippet,
 } from '../lib/resource'
 import { useResourcesStore } from '../stores/resources'
 
@@ -34,6 +37,15 @@ const {
   targetsLoading,
   pickerError,
   saving,
+  rows,
+  deleteOpen,
+  deleteResource,
+  deleteLinks,
+  deleteDocCardDays,
+  deleteLoading,
+  deleteSaving,
+  deleteError,
+  deleteConflictMessage,
 } = storeToRefs(store)
 
 const searchInput = ref('')
@@ -73,7 +85,8 @@ onBeforeUnmount(() => {
 
 const emptyText = computed(() => {
   if (loading.value) return '正在读取资源…'
-  if (store.query.trim() !== '' || filter.value !== 'all') return '没有符合条件的资源'
+  if (store.query.trim() !== '') return '没有匹配的资源'
+  if (filter.value !== 'all') return '没有符合条件的资源'
   return '资源库还是空的；可以先导入文件或添加网址'
 })
 
@@ -102,6 +115,18 @@ function link(resource: ResourceDto): void {
 function unlink(resource: ResourceDto): void {
   if (resource.linkedItemCount === 0) return
   store.openPicker(resource, 'unlink')
+}
+
+function requestDelete(resource: ResourceDto): void {
+  void store.beginDelete(resource)
+}
+
+async function unlinkFromDelete(link: ResourceLinkDto): Promise<void> {
+  await store.unlinkFromDelete(link)
+}
+
+async function confirmDelete(): Promise<void> {
+  await store.confirmDelete()
 }
 
 async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]): Promise<void> {
@@ -163,23 +188,23 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
       <p v-if="error !== null" class="resources__error" data-resource-error>{{ error }}</p>
 
       <div class="resources__list" data-resource-list>
-        <p v-if="resources.length === 0" class="resources__empty" data-resource-empty>
+        <p v-if="rows.length === 0" class="resources__empty" data-resource-empty>
           {{ emptyText }}
         </p>
         <article
-          v-for="resource in resources"
-          :key="resource.id"
+          v-for="row in rows"
+          :key="row.resource.id"
           class="resource-row"
           data-resource-row
-          :data-resource-id="resource.id"
-          :data-resource-kind="resource.kind"
+          :data-resource-id="row.resource.id"
+          :data-resource-kind="row.resource.kind"
         >
-          <span class="resource-row__icon" :class="`is-${resource.kind}`" aria-hidden="true">
-            <svg v-if="resource.kind === 'file'" viewBox="0 0 20 20">
+          <span class="resource-row__icon" :class="`is-${row.resource.kind}`" aria-hidden="true">
+            <svg v-if="row.resource.kind === 'file'" viewBox="0 0 20 20">
               <path d="M5 2.8h6.2L15 6.6v10.6H5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
               <path d="M11.2 2.9v3.8H15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
             </svg>
-            <svg v-else-if="resource.kind === 'url'" viewBox="0 0 20 20">
+            <svg v-else-if="row.resource.kind === 'url'" viewBox="0 0 20 20">
               <circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.3" />
               <path d="M3.4 10h13.2M10 3c2.2 2.2 2.2 11.8 0 14M10 3c-2.2 2.2-2.2 11.8 0 14" fill="none" stroke="currentColor" stroke-width="1.1" />
             </svg>
@@ -190,32 +215,70 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
           </span>
 
           <div class="resource-row__main">
-            <p class="resource-row__name" data-resource-name>{{ resource.name }}</p>
-            <p class="resource-row__detail" data-resource-detail>{{ resourceDetailLine(resource) }}</p>
+            <p class="resource-row__name" data-resource-name>{{ row.resource.name }}</p>
+            <p class="resource-row__detail" data-resource-detail>
+              {{ resourceDetailLine(row.resource) }}
+            </p>
+            <p v-if="row.hit !== null" class="resource-row__snippet" data-resource-snippet>
+              <span class="resource-row__matched" data-resource-matched-in>
+                {{ matchedInLabel(row.hit.matchedIn) }}
+              </span>
+              <template v-if="row.hit.snippet !== ''">
+                <span
+                  v-for="(segment, index) in splitSnippet(row.hit.snippet)"
+                  :key="index"
+                  :class="{ 'is-highlight': segment.highlight }"
+                  :data-snippet-highlight="segment.highlight ? '' : undefined"
+                  >{{ segment.text }}</span
+                >
+              </template>
+            </p>
           </div>
           <span class="resource-row__kind" data-resource-kind-label>
-            {{ resourceKindLabel(resource.kind) }}
+            {{ resourceKindLabel(row.resource.kind) }}
           </span>
           <span class="resource-row__linked" data-resource-linked>
-            {{ linkedCountLabel(resource.linkedItemCount) }}
+            {{ linkedCountLabel(row.resource.linkedItemCount) }}
           </span>
           <div class="resource-row__actions">
-            <button class="resource-row__action" data-resource-link type="button" @click="link(resource)">
+            <button class="resource-row__action" data-resource-link type="button" @click="link(row.resource)">
               关联
             </button>
             <button
               class="resource-row__action"
               data-resource-unlink
               type="button"
-              :disabled="resource.linkedItemCount === 0"
-              @click="unlink(resource)"
+              :disabled="row.resource.linkedItemCount === 0"
+              @click="unlink(row.resource)"
             >
               解除
+            </button>
+            <button
+              class="resource-row__action resource-row__action--danger"
+              data-resource-delete
+              type="button"
+              @click="requestDelete(row.resource)"
+            >
+              删除
             </button>
           </div>
         </article>
       </div>
     </section>
+
+    <ResourceDeleteDialog
+      v-if="deleteOpen && deleteResource !== null"
+      :resource="deleteResource"
+      :links="deleteLinks"
+      :doc-card-days="deleteDocCardDays"
+      :loading="deleteLoading"
+      :saving="deleteSaving"
+      :error="deleteError"
+      :conflict-message="deleteConflictMessage"
+      @close="store.closeDelete()"
+      @unlink="unlinkFromDelete"
+      @confirm="confirmDelete"
+    />
 
     <ResourceLinkPicker
       v-if="pickerOpen && pickerResource !== null"
@@ -433,6 +496,34 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
   white-space: nowrap;
 }
 
+.resource-row__snippet {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-row__matched {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 3px;
+  font-size: 10px;
+}
+
+.resource-row__snippet :deep(.is-highlight) {
+  background: rgba(53, 101, 89, 0.16);
+  color: var(--color-ink);
+  border-radius: 2px;
+}
+
 .resource-row__kind {
   flex: none;
   min-width: 58px;
@@ -468,6 +559,15 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
 
 .resource-row__action:hover:not(:disabled) {
   background: var(--color-hover-fill);
+}
+
+.resource-row__action--danger {
+  border-color: rgba(150, 63, 56, 0.38);
+  color: var(--color-error);
+}
+
+.resource-row__action--danger:hover:not(:disabled) {
+  background: rgba(150, 63, 56, 0.08);
 }
 
 .resource-row__action:disabled {
