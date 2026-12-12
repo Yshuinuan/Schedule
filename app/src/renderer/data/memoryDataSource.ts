@@ -22,6 +22,9 @@ import type {
   CreateTaskInput,
   Day,
   DeleteInput,
+  DocumentDetailDto,
+  DocumentDto,
+  DocumentRevisionDto,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
@@ -31,6 +34,7 @@ import type {
   RepeatRuleDto,
   RestoreInput,
   RestoreResult,
+  SaveDocumentInput,
   SeriesDto,
   TaskChangeDto,
   TaskStatus,
@@ -72,6 +76,9 @@ interface MemoryDb {
   changes: TaskChangeDto[]
   workLogs: WorkLogDto[]
   series: MemorySeries[]
+  documents: DocumentDto[]
+  documentRevisions: DocumentRevisionDto[]
+  docSeq: number
 }
 
 export interface MemoryDataSourceOptions {
@@ -97,6 +104,9 @@ function emptyDb(): MemoryDb {
     changes: [],
     workLogs: [],
     series: [],
+    documents: [],
+    documentRevisions: [],
+    docSeq: 0,
   }
 }
 
@@ -137,6 +147,11 @@ function normalizeDb(parsed: Record<string, unknown>): MemoryDb {
     changes: Array.isArray(parsed.changes) ? (parsed.changes as TaskChangeDto[]) : [],
     workLogs: Array.isArray(parsed.workLogs) ? (parsed.workLogs as WorkLogDto[]) : [],
     series: Array.isArray(parsed.series) ? (parsed.series as MemorySeries[]) : [],
+    documents: Array.isArray(parsed.documents) ? (parsed.documents as DocumentDto[]) : [],
+    documentRevisions: Array.isArray(parsed.documentRevisions)
+      ? (parsed.documentRevisions as DocumentRevisionDto[])
+      : [],
+    docSeq: typeof parsed.docSeq === 'number' ? parsed.docSeq : 0,
   }
 }
 
@@ -248,6 +263,14 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
 
   function findByItem(day: Day, itemId: string): BoardCardDto | undefined {
     return db.cards.find((card) => card.boardDay === day && card.itemId === itemId)
+  }
+
+  function findDocument(docId: string): DocumentDto | undefined {
+    return db.documents.find((document) => document.id === docId)
+  }
+
+  function findDocumentCard(day: Day, docId: string): BoardCardDto | undefined {
+    return db.cards.find((card) => card.boardDay === day && card.docId === docId)
   }
 
   function sortCards(cards: BoardCardDto[]): BoardCardDto[] {
@@ -450,8 +473,6 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         id: nextId('card'),
         boardDay: day,
         itemId: item.id,
-        // 值 = null（内存数据源只有事项卡）；为什么暂不完整：文档卡需按 docId 建卡；
-        // 谁替换：P2m 实现文档卡后按契约填 itemId/docId（恰一非空），删除本占位（p0q 兼容补丁）。
         docId: null,
         x: position.x,
         y: position.y,
@@ -595,6 +616,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       const cards = sortCards(db.cards.filter((card) => card.boardDay === day))
       const itemsById: Record<string, BoardItemDto> = {}
       for (const card of cards) {
+        if (card.itemId === null) continue
         const item = db.items.find((candidate) => candidate.id === card.itemId)
         if (!item) continue
         itemsById[item.id] = clone({
@@ -604,7 +626,13 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
           repeatLabel: item.kind === 'repeat' ? labelForSeriesId(item.seriesId) : null,
         })
       }
-      return clone({ day, cards, itemsById })
+      const documentsById: Record<string, DocumentDto> = {}
+      for (const card of cards) {
+        if (card.docId === null) continue
+        const document = findDocument(card.docId)
+        if (document) documentsById[document.id] = clone(document)
+      }
+      return clone({ day, cards, itemsById, documentsById })
     },
 
     async place(input: PlaceCardInput): Promise<BoardCardDto> {
@@ -628,8 +656,6 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         id: nextId('card'),
         boardDay: day,
         itemId: input.itemId,
-        // 值 = null（内存数据源只有事项卡）；为什么暂不完整：文档卡需按 docId 建卡；
-        // 谁替换：P2m 实现文档卡后按契约填 itemId/docId（恰一非空），删除本占位（p0q 兼容补丁）。
         docId: null,
         x: position.x,
         y: position.y,
@@ -993,6 +1019,124 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         for (const child of children) cascadeDeleteItemRow(child)
       }
       cascadeDeleteItemRow(item)
+      persist()
+    },
+
+    async documentCreate(input: SaveDocumentInput): Promise<DocumentDto> {
+      if (input.id !== undefined) throw new Error('新建文档不能带 id')
+      const homeDay = assertDay(input.homeDay)
+      const title = typeof input.title === 'string' ? input.title.trim() : ''
+      const bodyMd = typeof input.bodyMd === 'string' ? input.bodyMd : ''
+      const document: DocumentDto = {
+        id: nextId('doc'),
+        homeDay,
+        title,
+        bodyMd,
+        version: 1,
+        archived: false,
+      }
+      db.documents.push(document)
+      persist()
+      return clone(document)
+    },
+
+    async documentSave(input: SaveDocumentInput): Promise<DocumentDto> {
+      if (input.id === undefined) throw new Error('保存文档必须带 id')
+      const document = findDocument(input.id)
+      if (!document) throw new Error('文档不存在，可能已被删除')
+      if (
+        typeof input.expectedVersion !== 'number' ||
+        document.version !== input.expectedVersion
+      ) {
+        throw new Error('文档已在别处更新，请刷新后重试')
+      }
+      db.documentRevisions.push({
+        docId: document.id,
+        version: document.version,
+        title: document.title,
+        bodyMd: document.bodyMd,
+        savedAt: readNow().toISOString(),
+      })
+      document.title = typeof input.title === 'string' ? input.title.trim() : ''
+      document.bodyMd = typeof input.bodyMd === 'string' ? input.bodyMd : ''
+      document.version += 1
+      persist()
+      return clone(document)
+    },
+
+    async documentDetail(docId: string): Promise<DocumentDetailDto> {
+      const document = findDocument(docId)
+      if (!document) throw new Error('文档不存在，可能已被删除')
+      const revisions = db.documentRevisions
+        .filter((revision) => revision.docId === docId)
+        .sort((a, b) => b.version - a.version)
+      return clone({ doc: document, revisions })
+    },
+
+    async documentArchive(input: {
+      id: string
+      expectedVersion: number
+    }): Promise<DocumentDto> {
+      const document = findDocument(input.id)
+      if (!document) throw new Error('文档不存在，可能已被删除')
+      if (document.archived) return clone(document)
+      if (document.version !== input.expectedVersion) {
+        throw new Error('文档已在别处更新，请刷新后重试')
+      }
+      document.archived = true
+      document.version += 1
+      persist()
+      return clone(document)
+    },
+
+    async placeDocument(input: {
+      day: Day
+      docId: string
+      x: number
+      y: number
+      w: number
+      h: number
+    }): Promise<BoardCardDto> {
+      const day = assertDay(input.day)
+      const document = findDocument(input.docId)
+      if (!document) throw new Error('文档不存在，无法放置')
+      if (!document.archived && document.homeDay !== day) {
+        throw new Error('未归档文档只能放在所属白板')
+      }
+      const existing = findDocumentCard(day, input.docId)
+      if (existing) return clone(existing)
+      const w = assertFinite(input.w, '文档卡宽度')
+      const h = assertFinite(input.h, '文档卡高度')
+      if (!(w > 0) || !(h > 0)) throw new Error('文档卡尺寸不合法')
+      const position = clampPosition(clamp01(input.x), clamp01(input.y), w, h)
+      const maxZOrder = db.cards.reduce(
+        (max, card) => (card.boardDay === day ? Math.max(max, card.zOrder) : max),
+        0,
+      )
+      const card: BoardCardDto = {
+        id: nextId('card'),
+        boardDay: day,
+        itemId: null,
+        docId: input.docId,
+        x: position.x,
+        y: position.y,
+        w,
+        h,
+        zOrder: maxZOrder + 1,
+        version: 1,
+      }
+      db.cards.push(card)
+      persist()
+      return clone(card)
+    },
+
+    async removeDocument(input: { day: Day; docId: string }): Promise<void> {
+      const day = assertDay(input.day)
+      const index = db.cards.findIndex(
+        (card) => card.boardDay === day && card.docId === input.docId,
+      )
+      if (index === -1) return
+      db.cards.splice(index, 1)
       persist()
     },
   }

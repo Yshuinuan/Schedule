@@ -21,6 +21,8 @@ import type {
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  DocumentDetailDto,
+  DocumentDto,
   ItemDetailDto,
   ItemDto,
   TaskStatus,
@@ -122,6 +124,23 @@ export const useBoardStore = defineStore('board', () => {
   const dragState = ref<DragState | null>(null)
   /** 卡片引用的事项（含按日状态）：来自 getBoard 的视图数据、框列表与新建/放置结果。 */
   const itemsById = ref<Record<string, BoardItemDto>>({})
+  /** 文档卡引用的文档（正文唯一真源；保存后同步所有引用）。 */
+  const documentsById = ref<Record<string, DocumentDto>>({})
+  /** 文档全文窗。 */
+  const documentOpen = ref(false)
+  const documentId = ref('')
+  const documentDetail = ref<DocumentDetailDto | null>(null)
+  const documentLoading = ref(false)
+  const documentSaving = ref(false)
+  const documentError = ref<string | null>(null)
+  const documentStale = ref(false)
+  const documentHint = ref<string | null>(null)
+  const documentResetToken = ref(0)
+  const documentReadonly = ref(false)
+  const documentReadonlyReason = ref('')
+  /** 文档卡默认尺寸（相对板面；本轮不做缩放拖角，固定比例，汇报说明）。 */
+  const DOCUMENT_CARD_W = 0.24
+  const DOCUMENT_CARD_H = 0.3
   /** 详情面板状态（任务详情 / 执行记录）。 */
   const detailOpen = ref(false)
   const detailItemId = ref<string>('')
@@ -266,6 +285,7 @@ export const useBoardStore = defineStore('board', () => {
     if (currentDay.value !== day) return
     cards.value = sortCards(snapshot.cards)
     itemsById.value = { ...snapshot.itemsById }
+    documentsById.value = { ...(snapshot.documentsById ?? {}) }
     trayItems.value = tray
     books.value = bookTray
     rememberItems(tray)
@@ -323,6 +343,7 @@ export const useBoardStore = defineStore('board', () => {
     if (!dataSource || today.value === '' || currentDay.value === '') return
     if (detailOpen.value) closeDetail()
     if (bookOpen.value) closeBook()
+    if (documentOpen.value) closeDocument()
     const next = stepBoardDay(currentDay.value, today.value, delta)
     if (next === currentDay.value) return
     const previous = currentDay.value
@@ -351,6 +372,7 @@ export const useBoardStore = defineStore('board', () => {
     if (!dataSource || !isValidDay(day)) return
     if (detailOpen.value) closeDetail()
     if (bookOpen.value) closeBook()
+    if (documentOpen.value) closeDocument()
     if (day === currentDay.value) return
     const previous = currentDay.value
     currentDay.value = day
@@ -482,18 +504,229 @@ export const useBoardStore = defineStore('board', () => {
   /** 拖到左下便签框图标：仅移除该日摆放，内容保留并回到框末位。 */
   async function recycleCard(card: BoardCardDto): Promise<boolean> {
     if (!dataSource || currentDay.value === '') return false
-    // 值 = 直接返回 false（文档卡暂无“收回”命令）；为什么暂不完整：contract 本波只加了 placeDocument，
-    // 文档卡回收语义待定；谁替换：P2m 补文档卡回收后改为按 docId 处理并删除本占位（p0q 兼容补丁）。
-    if (card.itemId === null) return false
     const day = currentDay.value
     saving.value = true
     lastError.value = null
     try {
+      if (card.docId !== null) {
+        // 文档卡：只移除该日引用，不删除文档与其它日卡片（R26）。
+        await dataSource.removeDocument({ day, docId: card.docId })
+        if (currentDay.value === day) {
+          cards.value = cards.value.filter((existing) => existing.id !== card.id)
+        }
+        return true
+      }
+      if (card.itemId === null) return false
       await dataSource.remove({ day, itemId: card.itemId })
       if (currentDay.value === day) {
         cards.value = cards.value.filter((existing) => existing.id !== card.id)
       }
       await refreshTray()
+      return true
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /** 文档卡当前正文快照（按 docId 查）。 */
+  function documentFor(docId: string): DocumentDto | null {
+    return documentsById.value[docId] ?? null
+  }
+
+  function rememberDocuments(documents: DocumentDto[]): void {
+    if (documents.length === 0) return
+    const merged = { ...documentsById.value }
+    for (const document of documents) merged[document.id] = document
+    documentsById.value = merged
+  }
+
+  function canEditDocument(document: DocumentDto): boolean {
+    return document.archived || document.homeDay === currentDay.value
+  }
+
+  /** 打开全文窗：拉详情并计算只读原因（未归档且不在 homeDay → 只读）。 */
+  async function openDocument(docId: string): Promise<void> {
+    if (!dataSource) return
+    documentId.value = docId
+    documentOpen.value = true
+    documentDetail.value = null
+    documentLoading.value = true
+    documentSaving.value = false
+    documentError.value = null
+    documentStale.value = false
+    documentHint.value = null
+    try {
+      const detail = await dataSource.documentDetail(docId)
+      if (documentId.value !== docId) return
+      documentDetail.value = detail
+      rememberDocuments([detail.doc])
+      documentReadonly.value = !canEditDocument(detail.doc)
+      documentReadonlyReason.value = documentReadonly.value
+        ? `未归档文档只能在所属白板（${detail.doc.homeDay}）编辑`
+        : ''
+    } catch (error) {
+      if (documentId.value === docId) documentError.value = mapDataError(error)
+    } finally {
+      if (documentId.value === docId) documentLoading.value = false
+    }
+  }
+
+  function closeDocument(): void {
+    documentOpen.value = false
+    documentId.value = ''
+    documentDetail.value = null
+    documentLoading.value = false
+    documentSaving.value = false
+    documentError.value = null
+    documentStale.value = false
+    documentHint.value = null
+    documentReadonly.value = false
+    documentReadonlyReason.value = ''
+  }
+
+  /** 只重拉详情，不动全文窗里未保存的输入（STALE 时保住用户内容）。 */
+  async function refreshDocument(): Promise<void> {
+    if (!dataSource || documentId.value === '') return
+    const docId = documentId.value
+    try {
+      const detail = await dataSource.documentDetail(docId)
+      if (documentId.value !== docId) return
+      documentDetail.value = detail
+      rememberDocuments([detail.doc])
+      documentReadonly.value = !canEditDocument(detail.doc)
+      documentReadonlyReason.value = documentReadonly.value
+        ? `未归档文档只能在所属白板（${detail.doc.homeDay}）编辑`
+        : ''
+    } catch (error) {
+      if (documentId.value === docId) documentError.value = mapDataError(error)
+    }
+  }
+
+  async function saveDocumentSnapshot(title: string, bodyMd: string): Promise<boolean> {
+    if (!dataSource || documentDetail.value === null) return false
+    const current = documentDetail.value.doc
+    documentSaving.value = true
+    documentError.value = null
+    try {
+      const saved = await dataSource.documentSave({
+        id: current.id,
+        homeDay: current.homeDay,
+        title,
+        bodyMd,
+        expectedVersion: current.version,
+      })
+      rememberDocuments([saved])
+      documentDetail.value = { ...(documentDetail.value as DocumentDetailDto), doc: saved }
+      documentStale.value = false
+      await refreshDocument()
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        // 关键：不丢输入。先刷新服务端最新版本，由对话框提供“覆盖保存/放弃”。
+        await refreshDocument()
+        documentStale.value = true
+        documentError.value = '这篇文档已在别处更新，已刷新'
+      } else {
+        documentError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      documentSaving.value = false
+    }
+  }
+
+  /** STALE 后覆盖保存：用最新版本号 + 对话框里用户当前的输入。 */
+  async function overwriteDocument(title: string, bodyMd: string): Promise<boolean> {
+    if (!dataSource || documentDetail.value === null) return false
+    documentSaving.value = true
+    documentError.value = null
+    try {
+      await refreshDocument()
+      if (documentDetail.value === null) return false
+      const latest = documentDetail.value.doc
+      const saved = await dataSource.documentSave({
+        id: latest.id,
+        homeDay: latest.homeDay,
+        title,
+        bodyMd,
+        expectedVersion: latest.version,
+      })
+      rememberDocuments([saved])
+      documentDetail.value = { ...(documentDetail.value as DocumentDetailDto), doc: saved }
+      documentStale.value = false
+      await refreshDocument()
+      return true
+    } catch (error) {
+      documentError.value = isBoardDataError(error) && error.code === 'STALE_VERSION'
+        ? '文档又更新了，请再确认一次'
+        : mapDataError(error)
+      return false
+    } finally {
+      documentSaving.value = false
+    }
+  }
+
+  /** STALE 后放弃本地修改：刷新到服务端最新并重置对话框输入。 */
+  async function discardDocumentChanges(): Promise<void> {
+    documentStale.value = false
+    documentError.value = null
+    await refreshDocument()
+    documentResetToken.value += 1
+  }
+
+  async function archiveDocument(): Promise<boolean> {
+    if (!dataSource || documentDetail.value === null) return false
+    const current = documentDetail.value.doc
+    documentSaving.value = true
+    documentError.value = null
+    try {
+      const archived = await dataSource.documentArchive({
+        id: current.id,
+        expectedVersion: current.version,
+      })
+      rememberDocuments([archived])
+      documentDetail.value = { ...(documentDetail.value as DocumentDetailDto), doc: archived }
+      documentHint.value = '已归档，可在其它日期引用'
+      documentStale.value = false
+      await refreshDocument()
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        await refreshDocument()
+        documentError.value = '这篇文档已在别处更新，已刷新'
+      } else {
+        documentError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      documentSaving.value = false
+    }
+  }
+
+  /** 新建文档并落到当前板日（homeDay=当前板日）。 */
+  async function createDocument(title: string, bodyMd: string): Promise<boolean> {
+    if (!dataSource || currentDay.value === '') return false
+    const day = currentDay.value
+    saving.value = true
+    lastError.value = null
+    try {
+      const document = await dataSource.documentCreate({ homeDay: day, title, bodyMd })
+      rememberDocuments([document])
+      const count = cards.value.length
+      const card = await dataSource.placeDocument({
+        day,
+        docId: document.id,
+        x: Math.min(0.08 + (count % 3) * 0.26, 1 - DOCUMENT_CARD_W),
+        y: Math.min(0.12 + Math.floor(count / 3) * 0.32, 1 - DOCUMENT_CARD_H),
+        w: DOCUMENT_CARD_W,
+        h: DOCUMENT_CARD_H,
+      })
+      if (currentDay.value === day) {
+        cards.value = sortCards([...cards.value.filter((existing) => existing.id !== card.id), card])
+      }
       return true
     } catch (error) {
       lastError.value = mapDataError(error)
@@ -1036,6 +1269,19 @@ export const useBoardStore = defineStore('board', () => {
     bookSaving,
     bookError,
     itemFor,
+    documentsById,
+    documentOpen,
+    documentId,
+    documentDetail,
+    documentLoading,
+    documentSaving,
+    documentError,
+    documentStale,
+    documentHint,
+    documentResetToken,
+    documentReadonly,
+    documentReadonlyReason,
+    documentFor,
     init,
     switchDay,
     openDay,
@@ -1044,6 +1290,14 @@ export const useBoardStore = defineStore('board', () => {
     placeCard,
     moveCard,
     recycleCard,
+    openDocument,
+    closeDocument,
+    refreshDocument,
+    saveDocumentSnapshot,
+    overwriteDocument,
+    discardDocumentChanges,
+    archiveDocument,
+    createDocument,
     openDetail,
     closeDetail,
     refreshDetail,

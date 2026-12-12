@@ -11,6 +11,8 @@ import { storeToRefs } from 'pinia'
 import type { BoardCardDto, ItemDto, WorkLogInput } from '../../shared/api'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import DateNavigator from '../components/DateNavigator.vue'
+import DocumentCard from '../components/DocumentCard.vue'
+import DocumentDialog from '../components/DocumentDialog.vue'
 import NoteTray from '../components/NoteTray.vue'
 import StickyNoteCard from '../components/StickyNoteCard.vue'
 import TaskDetailPanel from '../components/TaskDetailPanel.vue'
@@ -39,9 +41,21 @@ const {
   canGoPrevious,
   canGoNext,
   currentDay,
+  documentOpen,
+  documentDetail,
+  documentLoading,
+  documentSaving,
+  documentError,
+  documentStale,
+  documentHint,
+  documentResetToken,
+  documentReadonly,
+  documentReadonlyReason,
 } = storeToRefs(store)
 
 const drag = useCardDrag()
+/** 文档卡：按下点与当前点距离，用于区分“拖动”和“点击打开全文窗”。 */
+let docPress: { x: number; y: number } | null = null
 
 onMounted(() => {
   void store.init(boardDataSource)
@@ -80,8 +94,22 @@ function isDraggingCard(card: BoardCardDto): boolean {
 }
 
 function onCardPointerDown(card: BoardCardDto, event: PointerEvent): void {
+  if (card.docId !== null) docPress = { x: event.clientX, y: event.clientY }
   drag.startCardDrag(card, event)
 }
+
+function onDocumentCardClick(docId: string | null, event: MouseEvent): void {
+  if (docId === null) return
+  const press = docPress
+  docPress = null
+  if (press !== null && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return
+  void store.openDocument(docId)
+}
+
+const ghostDocument = computed(() => {
+  const docId = dragState.value?.card?.docId ?? null
+  return docId === null ? null : store.documentFor(docId)
+})
 
 function onTrayDragStart(item: ItemDto, event: PointerEvent): void {
   drag.startTrayDrag(item, event)
@@ -106,6 +134,7 @@ async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
   else if (payload.kind === 'repeat') created = await store.createRepeat(payload.input)
   else if (payload.kind === 'event') created = await calendar.saveEvent(payload.input)
   else if (payload.kind === 'eventSeries') created = await calendar.createEventSeries(payload.input)
+  else if (payload.kind === 'document') created = await store.createDocument(payload.title, payload.bodyMd)
   else created = await store.createBook(payload.input)
   // 失败时保留面板与已填内容，原因由对应 store 的错误就地显示。
   if (created) store.closeCreate()
@@ -142,6 +171,22 @@ function onOpenArchivedItem(itemId: string): void {
 
 function onOpenArchivedBook(bookId: string): void {
   void store.openArchivedBook(bookId)
+}
+
+async function onDocumentSave(payload: { title: string; bodyMd: string }): Promise<void> {
+  await store.saveDocumentSnapshot(payload.title, payload.bodyMd)
+}
+
+async function onDocumentOverwrite(payload: { title: string; bodyMd: string }): Promise<void> {
+  await store.overwriteDocument(payload.title, payload.bodyMd)
+}
+
+async function onDocumentDiscard(): Promise<void> {
+  await store.discardDocumentChanges()
+}
+
+async function onDocumentArchive(): Promise<void> {
+  await store.archiveDocument()
 }
 
 function onRestoreArchivedItem(): void {
@@ -231,6 +276,12 @@ function onNext(): void {
             mode="board"
             @open-detail="onOpenDetail(card.itemId)"
           />
+          <DocumentCard
+            v-else
+            :document="card.docId === null ? null : store.documentFor(card.docId)"
+            mode="board"
+            @click="onDocumentCardClick(card.docId, $event)"
+          />
         </div>
 
         <NoteTray
@@ -312,8 +363,31 @@ function onNext(): void {
 
       <div v-if="dragState" class="board__drag-layer" aria-hidden="true">
         <div class="board__ghost" :style="ghostStyle">
-          <StickyNoteCard :item="ghostItem" mode="ghost" />
+          <StickyNoteCard v-if="dragState.card?.docId === null || dragState.card === null" :item="ghostItem" mode="ghost" />
+          <DocumentCard v-else :document="ghostDocument" mode="ghost" />
         </div>
+      </div>
+
+      <DocumentDialog
+        v-if="documentOpen && documentDetail !== null"
+        :document="documentDetail.doc"
+        :revisions="documentDetail.revisions"
+        :readonly="documentReadonly"
+        :readonly-reason="documentReadonlyReason"
+        :saving="documentSaving"
+        :error="documentError"
+        :stale="documentStale"
+        :hint="documentHint"
+        :reset-token="documentResetToken"
+        @close="store.closeDocument()"
+        @save="onDocumentSave"
+        @overwrite="onDocumentOverwrite"
+        @discard="onDocumentDiscard"
+        @archive="onDocumentArchive"
+      />
+
+      <div v-if="documentOpen && documentLoading" class="board__doc-loading" data-doc-loading>
+        正在读取文档…
       </div>
     </section>
   </main>
@@ -361,6 +435,22 @@ function onNext(): void {
 }
 
 /* 日历入口：白板右上角（产品/视觉未指定入口，P2j 自定的最小页面切换落点）。 */
+/* 文档全文窗加载态：只占一行提示，不改变板面布局。 */
+.board__doc-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 46;
+  padding: 8px 14px;
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-glass-fill);
+  box-shadow: var(--shadow-panel);
+  color: var(--color-muted);
+  font-size: var(--text-aux);
+  transform: translate(-50%, -50%);
+}
+
 .board__page-link {
   display: inline-flex;
   align-items: center;

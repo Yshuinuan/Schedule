@@ -5,7 +5,7 @@
  * 正文与按日状态要按 itemId 索引。IPC 实现负责把 `BoardSnapshotDto` 映射成
  * `BoardViewData`，页面与 store 不改。
  */
-import type { BoardCardDto, BoardItemDto, Day } from '../../shared/api'
+import type { BoardCardDto, BoardItemDto, Day, DocumentDto } from '../../shared/api'
 
 export interface BoardViewData {
   day: Day
@@ -16,4 +16,6 @@ export interface BoardViewData {
    * 缺项时页面画「正文缺失」的真实错误态。
    */
   itemsById: Record<string, BoardItemDto>
+  /** 文档卡引用的文档（按 document.detail 读；缺项时页面画「正文缺失」错误态）。 */
+  documentsById?: Record<string, DocumentDto>
 }

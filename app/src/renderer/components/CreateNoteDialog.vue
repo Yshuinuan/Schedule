@@ -40,6 +40,7 @@ const NOTE_TYPE_LABELS: Record<NoteType, string> = {
   repeat: '重复任务',
   event: '日程',
   eventSeries: '重复日程',
+  document: 'Markdown 文档',
 }
 
 const DEFAULT_TYPES_INLINE: NoteType[] = [
@@ -49,6 +50,7 @@ const DEFAULT_TYPES_INLINE: NoteType[] = [
   'repeat',
   'event',
   'eventSeries',
+  'document',
 ]
 
 interface Props {
@@ -62,7 +64,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  allowedTypes: () => ['plain', 'task', 'book', 'repeat', 'event', 'eventSeries'],
+  allowedTypes: () => ['plain', 'task', 'book', 'repeat', 'event', 'eventSeries', 'document'],
   error: null,
 })
 
@@ -78,6 +80,7 @@ const typeOptions = computed<NoteType[]>(() =>
 const dialogTitle = computed(() => {
   if (type.value === 'event') return '新建日程'
   if (type.value === 'eventSeries') return '新建重复日程'
+  if (type.value === 'document') return '新建文档'
   return '新建便签'
 })
 
@@ -175,6 +178,7 @@ const canCreate = computed(() => {
   if (type.value === 'book') return bookForm.value.canCreate
   if (type.value === 'event') return eventForm.value.canSave
   if (type.value === 'eventSeries') return eventSeriesForm.value.canCreate
+  if (type.value === 'document') return true
   return repeatForm.value.canCreate
 })
 const titleError = computed(() => {
@@ -304,6 +308,10 @@ function submit(): void {
     emit('submit', { kind: 'eventSeries', input: result.input })
     return
   }
+  if (type.value === 'document') {
+    emit('submit', { kind: 'document', title: title.value.trim(), bodyMd: body.value })
+    return
+  }
   const bookResult = bookForm.value
   if (bookResult.input === null) return
   emit('submit', { kind: 'book', input: bookResult.input })
@@ -362,6 +370,37 @@ function onKeydown(event: KeyboardEvent): void {
             class="create-dialog__input"
             rows="6"
             placeholder="写点什么…（支持 # 标题、**粗体**、*斜体*、- 列表、~~删除线~~）"
+          ></textarea>
+        </div>
+      </template>
+
+      <template v-else-if="type === 'document'">
+        <div class="create-dialog__field">
+          <div class="create-dialog__label-row">
+            <label class="create-dialog__label" for="create-dialog-doc-title">标题（可选）</label>
+            <span class="create-dialog__counter">{{ title.length }}/200</span>
+          </div>
+          <input
+            id="create-dialog-doc-title"
+            ref="titleInput"
+            v-model="title"
+            class="create-dialog__input create-dialog__input--single"
+            data-doc-title
+            type="text"
+            maxlength="200"
+            placeholder="例如：概率论复习提纲"
+          />
+        </div>
+        <div class="create-dialog__field">
+          <label class="create-dialog__label" for="create-dialog-doc-body">正文（Markdown）</label>
+          <textarea
+            id="create-dialog-doc-body"
+            ref="bodyInput"
+            v-model="body"
+            class="create-dialog__input create-dialog__input--doc"
+            data-doc-body
+            rows="12"
+            placeholder="# 标题&#10;&#10;- 列表项"
           ></textarea>
         </div>
       </template>
@@ -958,6 +997,12 @@ function onKeydown(event: KeyboardEvent): void {
   min-height: var(--hit-area-min);
   padding: 6px 10px;
   resize: none;
+}
+
+.create-dialog__input--doc {
+  min-height: 240px;
+  line-height: 1.6;
+  resize: vertical;
 }
 
 .create-dialog__input--compact {

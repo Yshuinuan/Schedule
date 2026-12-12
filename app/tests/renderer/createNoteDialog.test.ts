@@ -404,17 +404,20 @@ describe('CreateNoteDialog：重复任务类型', () => {
 })
 
 describe('CreateNoteDialog：日程类型（含日历页限定类型）', () => {
-  it('默认六类都出现（含「日程」「重复日程」）；切到日程时标题变为「新建日程」（Q22）', async () => {
+  it('默认七类都出现（含「日程」「重复日程」「Markdown 文档」）；标题随类型变化', async () => {
     const wrapper = mountDialog()
     expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建便签')
     const types = wrapper.findAll('[data-note-type]').map((button) => button.attributes('data-note-type'))
-    expect(types).toEqual(['plain', 'task', 'book', 'repeat', 'event', 'eventSeries'])
+    expect(types).toEqual(['plain', 'task', 'book', 'repeat', 'event', 'eventSeries', 'document'])
     expect(wrapper.find('[data-note-type="event"]').text()).toBe('日程')
     expect(wrapper.find('[data-note-type="eventSeries"]').text()).toBe('重复日程')
+    expect(wrapper.find('[data-note-type="document"]').text()).toBe('Markdown 文档')
     await wrapper.find('[data-note-type="event"]').trigger('click')
     expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建日程')
     await wrapper.find('[data-note-type="eventSeries"]').trigger('click')
     expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建重复日程')
+    await wrapper.find('[data-note-type="document"]').trigger('click')
+    expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建文档')
     wrapper.unmount()
   })
 
@@ -574,6 +577,38 @@ describe('CreateNoteDialog：重复日程类型', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-field-error="seriesEnd"]').text()).toContain('暂不支持跨午夜')
     expect(wrapper.find('.create-dialog__button--primary').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+})
+
+describe('CreateNoteDialog：Markdown 文档类型', () => {
+  it('标题可空；提交 payload = {kind:document,title,bodyMd}', async () => {
+    const wrapper = mountDialog() as unknown as DialogWrapper
+    await wrapper.find('[data-note-type="document"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建文档')
+    await wrapper.find('[data-doc-title]').setValue('复习提纲')
+    await wrapper.find('[data-doc-body]').setValue('# 标题\n\n- 一')
+    await wrapper.find('.create-dialog__button--primary').trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'document',
+      title: '复习提纲',
+      bodyMd: '# 标题\n\n- 一',
+    })
+    wrapper.unmount()
+  })
+
+  it('空标题/空正文也可创建（文档允许空内容）', async () => {
+    const wrapper = mountDialog() as unknown as DialogWrapper
+    await wrapper.find('[data-note-type="document"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.create-dialog__button--primary').attributes('disabled')).toBeUndefined()
+    await wrapper.find('.create-dialog__button--primary').trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      kind: 'document',
+      title: '',
+      bodyMd: '',
+    })
     wrapper.unmount()
   })
 })

@@ -22,6 +22,8 @@ import type {
   CreateTaskInput,
   Day,
   DeleteInput,
+  DocumentDetailDto,
+  DocumentDto,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
@@ -30,6 +32,7 @@ import type {
   RemoveCardInput,
   RestoreInput,
   RestoreResult,
+  SaveDocumentInput,
   SeriesDto,
   TransitionInput,
   TransitionResult,
@@ -80,4 +83,23 @@ export interface BoardDataSource {
   restore(input: RestoreInput): Promise<RestoreResult>
   /** 永久删除归档项（仅 archived=true，不可撤销）：级联删除卡片/状态变更/投入；本连带子任务。 */
   delete(input: DeleteInput): Promise<void>
+  /** 新建 Markdown 文档（不建卡；卡由 placeDocument 建，homeDay=所属白板日）。 */
+  documentCreate(input: SaveDocumentInput): Promise<DocumentDto>
+  /** 保存文档新版本（带 id + expectedVersion；旧版本成为 revision）。 */
+  documentSave(input: SaveDocumentInput): Promise<DocumentDto>
+  /** 文档详情（doc + revisions）。 */
+  documentDetail(docId: string): Promise<DocumentDetailDto>
+  /** 归档到资源库（archived=true，原卡保留）。 */
+  documentArchive(input: { id: string; expectedVersion: number }): Promise<DocumentDto>
+  /** 在某日白板放置文档卡（未归档仅 homeDay 允许；已归档可跨日）。 */
+  placeDocument(input: {
+    day: Day
+    docId: string
+    x: number
+    y: number
+    w: number
+    h: number
+  }): Promise<BoardCardDto>
+  /** 移除某日的文档卡（只删该日卡，不删文档）。 */
+  removeDocument(input: { day: Day; docId: string }): Promise<void>
 }

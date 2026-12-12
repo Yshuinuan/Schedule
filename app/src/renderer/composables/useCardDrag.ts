@@ -243,8 +243,7 @@ export function useCardDrag(options: UseCardDragOptions = {}): CardDrag {
     const pointer = pointerPoint(event)
     const grab: Point = { x: pointer.x - left, y: pointer.y - top }
     const { drop, overTray, overDock } = resolveDrop(pointer, grab, sizePx)
-    // 值 = null（文档卡还没实现拖拽）；为什么暂不完整：文档卡无 item，拖拽语义待定；
-    // 谁替换：P2m 实现文档卡拖拽时按 docId 分支处理并删除本占位（p0q 兼容补丁）。
+    // 文档卡没有事项，但有 docId；拖动/移动走同一 board.move 命令。
     dragItem = card.itemId === null ? null : store.itemFor(card.itemId)
     dragCard = card
     startPointer = pointer

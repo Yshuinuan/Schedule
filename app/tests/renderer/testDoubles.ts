@@ -22,6 +22,7 @@ import type {
   Day,
   DeadlineDto,
   DeleteInput,
+  DocumentDetailDto,
   DocumentDto,
   FixedEventDto,
   ItemDetailDto,
@@ -800,6 +801,8 @@ export class FakeBoardSource implements BoardDataSource {
   bookDetailResult: BookDetailDto = { book: makeBookSummary(), children: [] }
   detailResult: ItemDetailDto = makeDetail()
   archivedResult: ArchivedItemsDto = { items: [], books: [] }
+  documents: DocumentDto[] = []
+  documentDetailResult: DocumentDetailDto | null = null
   readonly calls = {
     today: 0,
     createPlainNote: 0,
@@ -822,6 +825,12 @@ export class FakeBoardSource implements BoardDataSource {
     seriesSkip: 0,
     restore: 0,
     delete: 0,
+    documentCreate: 0,
+    documentSave: 0,
+    documentDetail: 0,
+    documentArchive: 0,
+    placeDocument: 0,
+    removeDocument: 0,
   }
   todayImpl: (() => Promise<Day>) | null = null
   createImpl: (() => Promise<ItemDto>) | null = null
@@ -855,6 +864,10 @@ export class FakeBoardSource implements BoardDataSource {
   lastRestoreInput: RestoreInput | null = null
   lastDeleteInput: DeleteInput | null = null
   lastBoardDay: Day | null = null
+  lastArchiveDocumentInput: { id: string; expectedVersion: number } | null = null
+  lastPlaceDocumentInput: { day: Day; docId: string; x: number; y: number; w: number; h: number } | null =
+    null
+  lastRemoveDocumentInput: { day: Day; docId: string } | null = null
 
   async today(): Promise<Day> {
     this.calls.today += 1
@@ -1029,6 +1042,86 @@ export class FakeBoardSource implements BoardDataSource {
   async listBookTray(): Promise<BookSummaryDto[]> {
     this.calls.bookListTray += 1
     return this.bookTray
+  }
+
+  async documentCreate(input: SaveDocumentInput): Promise<DocumentDto> {
+    this.calls.documentCreate += 1
+    const document = makeDocument({
+      homeDay: input.homeDay,
+      title: input.title.trim(),
+      bodyMd: input.bodyMd,
+    })
+    this.documents.push(document)
+    return { ...document }
+  }
+
+  async documentSave(input: SaveDocumentInput): Promise<DocumentDto> {
+    this.calls.documentSave += 1
+    const existing = this.documents.find((document) => document.id === input.id) ?? makeDocument()
+    const updated: DocumentDto = {
+      ...existing,
+      title: input.title.trim(),
+      bodyMd: input.bodyMd,
+      version: existing.version + 1,
+    }
+    this.documents = [...this.documents.filter((document) => document.id !== updated.id), updated]
+    return { ...updated }
+  }
+
+  async documentDetail(docId: string): Promise<DocumentDetailDto> {
+    this.calls.documentDetail += 1
+    const stored = this.documents.find((candidate) => candidate.id === docId)
+    if (stored) return { doc: { ...stored }, revisions: [] }
+    if (this.documentDetailResult !== null) return this.documentDetailResult
+    const document = makeDocument({ id: docId })
+    return { doc: { ...document }, revisions: [] }
+  }
+
+  async documentArchive(input: { id: string; expectedVersion: number }): Promise<DocumentDto> {
+    this.calls.documentArchive += 1
+    this.lastArchiveDocumentInput = input
+    const existing = this.documents.find((document) => document.id === input.id) ?? makeDocument({ id: input.id })
+    const updated: DocumentDto = {
+      ...existing,
+      archived: true,
+      version: existing.version + 1,
+    }
+    this.documents = [...this.documents.filter((document) => document.id !== updated.id), updated]
+    return { ...updated }
+  }
+
+  async placeDocument(input: {
+    day: Day
+    docId: string
+    x: number
+    y: number
+    w: number
+    h: number
+  }): Promise<BoardCardDto> {
+    this.calls.placeDocument += 1
+    this.lastPlaceDocumentInput = input
+    const card = makeCard({
+      boardDay: input.day,
+      itemId: null,
+      docId: input.docId,
+      x: input.x,
+      y: input.y,
+      w: input.w,
+      h: input.h,
+    })
+    this.board = { ...this.board, day: input.day, cards: [...this.board.cards, card] }
+    return card
+  }
+
+  async removeDocument(input: { day: Day; docId: string }): Promise<void> {
+    this.calls.removeDocument += 1
+    this.lastRemoveDocumentInput = input
+    this.board = {
+      ...this.board,
+      cards: this.board.cards.filter(
+        (card) => !(card.boardDay === input.day && card.docId === input.docId),
+      ),
+    }
   }
 
   /** 默认：建本并把快速列表子任务放进本详情（计数按子任务现算）。 */

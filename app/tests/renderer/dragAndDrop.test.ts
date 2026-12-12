@@ -68,6 +68,12 @@ function countingSource(source: BoardDataSource): { counts: CallCounts; source: 
     listArchived: () => source.listArchived(),
     restore: (input) => source.restore(input),
     delete: (input) => source.delete(input),
+    documentCreate: (input) => source.documentCreate(input),
+    documentSave: (input) => source.documentSave(input),
+    documentDetail: (docId) => source.documentDetail(docId),
+    documentArchive: (input) => source.documentArchive(input),
+    placeDocument: (input) => source.placeDocument(input),
+    removeDocument: (input) => source.removeDocument(input),
   }
   return { counts, source: wrapped }
 }

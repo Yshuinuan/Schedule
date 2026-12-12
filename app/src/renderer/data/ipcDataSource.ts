@@ -24,6 +24,8 @@ import type {
   CreateTaskInput,
   Day,
   DeleteInput,
+  DocumentDetailDto,
+  DocumentDto,
   ItemDetailDto,
   ItemDto,
   MoveCardInput,
@@ -33,6 +35,7 @@ import type {
   RestoreInput,
   RestoreResult,
   Result,
+  SaveDocumentInput,
   SeriesDto,
   TransitionInput,
   TransitionResult,
@@ -105,7 +108,28 @@ export function createIpcDataSource(
 
     async getBoard(day: Day): Promise<BoardViewData> {
       const snapshot = unwrapResult(await api.board.get(day))
-      return toBoardViewData(snapshot, warn)
+      const view = toBoardViewData(snapshot, warn)
+      const docIds = [
+        ...new Set(
+          snapshot.cards
+            .map((card) => card.docId)
+            .filter((docId): docId is string => docId !== null),
+        ),
+      ]
+      if (docIds.length > 0) {
+        const documentsById: Record<string, DocumentDto> = {}
+        await Promise.all(
+          docIds.map(async (docId) => {
+            try {
+              documentsById[docId] = unwrapResult(await api.document.detail(docId)).doc
+            } catch (error) {
+              warn(`文档 ${docId} 读取失败：${error instanceof Error ? error.message : String(error)}`)
+            }
+          }),
+        )
+        view.documentsById = documentsById
+      }
+      return view
     },
 
     async place(input: PlaceCardInput): Promise<BoardCardDto> {
@@ -170,6 +194,37 @@ export function createIpcDataSource(
 
     async delete(input: DeleteInput): Promise<void> {
       return unwrapResult(await api.item.delete(input))
+    },
+
+    async documentCreate(input: SaveDocumentInput): Promise<DocumentDto> {
+      return unwrapResult(await api.document.create(input))
+    },
+
+    async documentSave(input: SaveDocumentInput): Promise<DocumentDto> {
+      return unwrapResult(await api.document.save(input))
+    },
+
+    async documentDetail(docId: string): Promise<DocumentDetailDto> {
+      return unwrapResult(await api.document.detail(docId))
+    },
+
+    async documentArchive(input: { id: string; expectedVersion: number }): Promise<DocumentDto> {
+      return unwrapResult(await api.document.archive(input))
+    },
+
+    async placeDocument(input: {
+      day: Day
+      docId: string
+      x: number
+      y: number
+      w: number
+      h: number
+    }): Promise<BoardCardDto> {
+      return unwrapResult(await api.board.placeDocument(input))
+    },
+
+    async removeDocument(input: { day: Day; docId: string }): Promise<void> {
+      return unwrapResult(await api.board.removeDocument(input))
     },
   }
 }
