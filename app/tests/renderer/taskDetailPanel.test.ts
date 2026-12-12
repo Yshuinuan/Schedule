@@ -313,13 +313,17 @@ describe('TaskDetailPanel：归档只读', () => {
     wrapper.unmount()
   })
 
-  it('恢复：直接发出 restore，并说明会回「待处理」/保留投入与复盘', async () => {
+  it('恢复：直接发出 restore，并说明会回到活动集/变回「待处理」/保留投入与复盘', async () => {
     const wrapper = mountPanel({
       item: baseItem({ statusOnDay: 'done', status: 'done', archived: true }),
       readonly: true,
     })
-    expect(wrapper.find('[data-restore-hint]').text()).toContain('回到「待处理」')
-    expect(wrapper.find('[data-restore-hint]').text()).toContain('投入与复盘保留')
+    const hint = wrapper.find('[data-restore-hint]').text()
+    expect(hint).toContain('回到活动集')
+    expect(hint).toContain('变回「待处理」')
+    expect(hint).toContain('投入与复盘保留')
+    // D-021：恢复不挪卡，不能承诺一定出现在便签框。
+    expect(hint).not.toContain('便签框')
     await wrapper.find('[data-restore-button]').trigger('click')
     expect(wrapper.emitted('restore')).toHaveLength(1)
     wrapper.unmount()

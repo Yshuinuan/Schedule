@@ -151,7 +151,7 @@ onUnmounted(() => {
       <div v-if="readonly" class="task-detail__archive" data-detail-archive-actions>
         <p class="task-detail__readonly" data-detail-readonly>{{ READONLY_BANNER }}</p>
         <p class="task-detail__archive-hint" data-restore-hint>
-          恢复后：已完成的任务会回到「待处理」并出现在便签框，投入与复盘保留。
+          恢复后它会回到活动集；已完成或已取消的会变回「待处理」，投入与复盘保留
         </p>
         <div class="task-detail__archive-buttons">
           <button
