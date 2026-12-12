@@ -256,10 +256,13 @@ app/
     `document.detail(docId)`；`document.archive({ id, expectedVersion })`。
   - `board.placeDocument({ day, docId, x, y, w, h })`：在指定日放文档卡（`itemId=null`、`docId=docId`）；
     未归档文档只能放其 `homeDay` 那块板，归档后可跨日引用；同日同文档重复摆放幂等返回原卡。
+  - `board.removeDocument({ day, docId })`（P0r 补丁）：从该日白板移除那张**文档卡**——
+    **只移除该日的卡，文档本身与版本历史不动**（R26：移除引用不删原文），归档文档被移除后仍可从资源库引用；
+    该日没有这张卡时**幂等成功**（与 `board.remove` 的事项语义一致）。不删文档（删除共享正文属后续「删除影响核对」）。
     由 P1m 实现、P2m 消费。
-- **`src/shared/channels.ts`**：33 个通道名常量（`app.today`、`item.createPlainNote`、
+- **`src/shared/channels.ts`**：34 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument`、
+  `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
   `document.create/save/detail/archive`）。禁止手写通道名字符串。

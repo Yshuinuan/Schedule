@@ -60,6 +60,8 @@ const api: AppApi = {
     remove: (input) => invokeWithInput<void, typeof input>(CHANNELS.board.remove, input),
     placeDocument: (input) =>
       invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.placeDocument, input),
+    removeDocument: (input) =>
+      invokeWithInput<void, typeof input>(CHANNELS.board.removeDocument, input),
   },
   book: {
     create: (input) => invokeWithInput<BookSummaryDto, typeof input>(CHANNELS.book.create, input),

@@ -26,6 +26,7 @@ export const CHANNELS = {
     move: 'board.move',
     remove: 'board.remove',
     placeDocument: 'board.placeDocument',
+    removeDocument: 'board.removeDocument',
   },
   book: {
     create: 'book.create',
@@ -82,6 +83,7 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.board.move,
   CHANNELS.board.remove,
   CHANNELS.board.placeDocument,
+  CHANNELS.board.removeDocument,
   CHANNELS.book.create,
   CHANNELS.book.addChild,
   CHANNELS.book.listTray,

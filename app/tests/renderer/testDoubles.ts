@@ -313,6 +313,7 @@ export interface MockApiCalls {
   seriesCreateEvent: number
   calendarCandidates: number
   placeDocument: number
+  boardRemoveDocument: number
   documentCreate: number
   documentSave: number
   documentDetail: number
@@ -339,6 +340,7 @@ export interface MockApiState {
   lastBlockDeleteInput: { id: string; expectedVersion: number } | null
   lastCreateEventInput: CreateEventSeriesInput | null
   lastPlaceDocumentInput: { day: Day; docId: string; x: number; y: number; w: number; h: number } | null
+  lastRemoveDocumentInput: { day: Day; docId: string } | null
   lastCreateDocumentInput: SaveDocumentInput | null
   lastSaveDocumentInput: SaveDocumentInput | null
   lastArchiveDocumentInput: { id: string; expectedVersion: number } | null
@@ -380,6 +382,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     seriesCreateEvent: 0,
     calendarCandidates: 0,
     placeDocument: 0,
+    boardRemoveDocument: 0,
     documentCreate: 0,
     documentSave: 0,
     documentDetail: 0,
@@ -404,6 +407,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastBlockDeleteInput: null,
     lastCreateEventInput: null,
     lastPlaceDocumentInput: null,
+    lastRemoveDocumentInput: null,
     lastCreateDocumentInput: null,
     lastSaveDocumentInput: null,
     lastArchiveDocumentInput: null,
@@ -577,6 +581,11 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
             h: input.h,
           }),
         )
+      },
+      removeDocument: async (input) => {
+        calls.boardRemoveDocument += 1
+        state.lastRemoveDocumentInput = input
+        return ok(undefined)
       },
     },
     book: {

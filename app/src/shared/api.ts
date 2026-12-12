@@ -395,6 +395,14 @@ export interface AppApi {
      * - 同日同文档重复摆放应幂等返回原卡（与事项卡一致），坐标夹紧规则同 `board.place`。
      */
     placeDocument(input: { day: Day; docId: string; x: number; y: number; w: number; h: number }): Promise<Result<BoardCardDto>>;
+    /**
+     * 从某日的白板上移除一张**文档卡**（`docId` 那张卡）。
+     * - **只移除该日的那张卡**；**文档本身与版本历史不动**（R26：移除引用不删原文）；
+     *   已归档文档被移除后仍可从资源库引用。
+     * - 该日没有这张卡（或本来就没放过）→ **幂等成功**，与 `board.remove` 的事项语义一致，不报错。
+     * - 不删除文档：删除共享正文属于后续“删除影响核对”范围，本命令不含。
+     */
+    removeDocument(input: { day: Day; docId: string }): Promise<Result<void>>;
   };
   book: {
     create(input: CreateBookInput): Promise<Result<BookSummaryDto>>;
