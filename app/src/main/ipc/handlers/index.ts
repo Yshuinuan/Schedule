@@ -2,6 +2,7 @@ import { getCurrentDatabase } from '../../db/connection'
 import { createArchiveService } from '../../services/archiveService'
 import { createBoardService } from '../../services/boardService'
 import { createBookService } from '../../services/bookService'
+import { createCalendarService } from '../../services/calendarService'
 import { createItemService } from '../../services/itemService'
 import { createSeriesService } from '../../services/seriesService'
 import { createSystemClock } from '../../services/clock'
@@ -9,6 +10,7 @@ import { createItemActivityService } from '../../services/transitionService'
 import { registerAppHandlers } from './appHandlers'
 import { registerBoardHandlers } from './boardHandlers'
 import { registerBookHandlers } from './bookHandlers'
+import { registerCalendarHandlers } from './calendarHandlers'
 import { registerItemHandlers } from './itemHandlers'
 import { registerSeriesHandlers } from './seriesHandlers'
 
@@ -32,10 +34,12 @@ export const registerAllHandlers = (): void => {
   const bookService = createBookService({ db, clock })
   const seriesService = createSeriesService({ db, clock })
   const archiveService = createArchiveService({ db, clock })
+  const calendarService = createCalendarService({ db })
 
   registerAppHandlers(clock)
   registerItemHandlers(itemService, activityService, archiveService)
   registerBoardHandlers(boardService)
   registerBookHandlers(bookService)
   registerSeriesHandlers(seriesService)
+  registerCalendarHandlers(calendarService)
 }

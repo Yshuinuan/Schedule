@@ -118,6 +118,26 @@ export function listChangesByItem(db: SqliteDatabase, itemId: string): TaskChang
   return rows.map(mapChangeRow)
 }
 
+/**
+ * 批量取多个事项的全部状态事件（日历截止投影算 statusOnDay 用，一次查询、无 N+1）。
+ * 排序：item_id → effective_day → seq，方便调用方按事项分组后顺序折叠。
+ */
+export function listChangesForItems(
+  db: SqliteDatabase,
+  itemIds: readonly string[],
+): TaskChangeDto[] {
+  if (itemIds.length === 0) return []
+  const placeholders = itemIds.map(() => '?').join(', ')
+  const rows = db
+    .prepare(
+      `SELECT ${CHANGE_COLUMNS} FROM task_change
+       WHERE item_id IN (${placeholders})
+       ORDER BY item_id ASC, effective_day ASC, seq ASC`,
+    )
+    .all(...itemIds) as TaskChangeRow[]
+  return rows.map(mapChangeRow)
+}
+
 /** 某个白板日折叠后的状态行。 */
 export interface StatusFoldRow {
   readonly itemId: string

@@ -255,3 +255,33 @@ export const archiveItemCommandSchema = z.object({
   itemId: idSchema,
   expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
 })
+
+/** `calendar.range` 入参：两端都含的本地日期区间。 */
+export const calendarRangeSchema = z.object({
+  startDay: daySchema,
+  endDay: daySchema,
+})
+
+/**
+ * `calendar.saveEvent` 入参：新建（无 id）/ 改期（有 id 且必带 expectedVersion）。
+ * 时间边界（allDay 两态、半开区间、eventDay 与开始日期一致）在服务层做语义校验。
+ */
+export const saveEventSchema = z.object({
+  id: z.string().min(1, '日程 ID 不能为空').max(100, '日程 ID 过长').optional(),
+  eventDay: daySchema,
+  title: titleSchema('日程标题'),
+  description: z
+    .string()
+    .max(MAX_BODY_MD_LENGTH, `日程说明不能超过 ${MAX_BODY_MD_LENGTH} 字符`)
+    .optional(),
+  allDay: z.boolean(),
+  startLocal: z.string().nullable().optional(),
+  endLocal: z.string().nullable().optional(),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数').optional(),
+})
+
+/** `calendar.deleteEvent` 入参。 */
+export const deleteEventSchema = z.object({
+  id: z.string().min(1, '日程 ID 不能为空').max(100, '日程 ID 过长'),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+})

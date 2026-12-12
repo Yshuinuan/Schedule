@@ -4,17 +4,20 @@ import {
   addChildSchema,
   archiveItemCommandSchema,
   bookIdSchema,
+  calendarRangeSchema,
   confirmBookDoneSchema,
   createBookSchema,
   createPlainNoteSchema,
   createRepeatSchema,
   createTaskSchema,
+  deleteEventSchema,
   itemIdSchema,
   MAX_BODY_MD_LENGTH,
   moveCardSchema,
   placeCardSchema,
   recordSchema,
   removeCardSchema,
+  saveEventSchema,
   seriesSkipSchema,
   transitionSchema,
 } from '../../../src/main/ipc/handlers/inputSchemas'
@@ -381,5 +384,64 @@ describe('archiveItemCommandSchema（item.restore / item.delete）', () => {
       archiveItemCommandSchema.safeParse({ itemId: 'task-1', expectedVersion: 1.5 }).success,
     ).toBe(false)
     expect(archiveItemCommandSchema.safeParse({ itemId: 'task-1' }).success).toBe(false)
+  })
+})
+
+describe('calendarRangeSchema / saveEventSchema / deleteEventSchema', () => {
+  it('range 要求两个合法本地日期', () => {
+    expect(
+      calendarRangeSchema.safeParse({ startDay: '2026-12-10', endDay: '2026-12-12' }).success,
+    ).toBe(true)
+    expect(
+      calendarRangeSchema.safeParse({ startDay: '2026-02-30', endDay: '2026-12-12' }).success,
+    ).toBe(false)
+  })
+
+  it('saveEvent 接受新建两态与改期（id + expectedVersion）', () => {
+    expect(
+      saveEventSchema.safeParse({ eventDay: '2026-12-10', title: '全天', allDay: true }).success,
+    ).toBe(true)
+    expect(
+      saveEventSchema.safeParse({
+        eventDay: '2026-12-10',
+        title: '定时',
+        allDay: false,
+        startLocal: '2026-12-10T09:00',
+        endLocal: '2026-12-10T10:00',
+      }).success,
+    ).toBe(true)
+    expect(
+      saveEventSchema.safeParse({
+        id: 'event-1',
+        expectedVersion: 1,
+        eventDay: '2026-12-10',
+        title: '改期',
+        allDay: true,
+      }).success,
+    ).toBe(true)
+  })
+
+  it('saveEvent 拒绝空标题、缺 allDay、非法日期与超长说明', () => {
+    expect(
+      saveEventSchema.safeParse({ eventDay: '2026-12-10', title: '', allDay: true }).success,
+    ).toBe(false)
+    expect(saveEventSchema.safeParse({ eventDay: '2026-12-10', title: 'x' }).success).toBe(false)
+    expect(
+      saveEventSchema.safeParse({ eventDay: '2026-02-30', title: 'x', allDay: true }).success,
+    ).toBe(false)
+    expect(
+      saveEventSchema.safeParse({
+        eventDay: '2026-12-10',
+        title: 'x',
+        allDay: true,
+        description: 'x'.repeat(MAX_BODY_MD_LENGTH + 1),
+      }).success,
+    ).toBe(false)
+  })
+
+  it('deleteEvent 要求非空 id 与正整数版本', () => {
+    expect(deleteEventSchema.safeParse({ id: 'event-1', expectedVersion: 1 }).success).toBe(true)
+    expect(deleteEventSchema.safeParse({ id: '', expectedVersion: 1 }).success).toBe(false)
+    expect(deleteEventSchema.safeParse({ id: 'event-1', expectedVersion: 0 }).success).toBe(false)
   })
 })

@@ -412,3 +412,48 @@ export function listArchivedBooks(db: SqliteDatabase): ItemDto[] {
 export function deleteItemRow(db: SqliteDatabase, itemId: string): number {
   return db.prepare('DELETE FROM item WHERE id = ?').run(itemId).changes
 }
+
+/** 日历截止投影的一行（item.due_day 的只读投影，不占时间轴）。 */
+export interface DeadlineItemRow {
+  readonly id: string
+  readonly kind: 'task' | 'book' | 'repeat'
+  readonly title: string
+  readonly dueDay: Day
+  readonly status: TaskStatus
+}
+
+/**
+ * 区间内截止投影：`kind IN ('task','book','repeat')` 且 `due_day` 在
+ * `[startDay, endDayExclusive)`、**排除 archived=1**（归档项不占日历）。
+ * 一次批量查询；`statusOnDay` 由服务层用 task_change 批量折叠补齐。
+ */
+export function listDeadlineItemsInRange(
+  db: SqliteDatabase,
+  startDay: Day,
+  endDayExclusive: Day,
+): DeadlineItemRow[] {
+  const rows = db
+    .prepare(
+      `SELECT id, kind, title, due_day, status FROM item
+       WHERE kind IN ('task', 'book', 'repeat')
+         AND archived = 0
+         AND due_day IS NOT NULL
+         AND due_day >= @startDay
+         AND due_day < @endDayExclusive
+       ORDER BY due_day ASC, id ASC`,
+    )
+    .all({ startDay, endDayExclusive }) as Array<{
+    readonly id: string
+    readonly kind: 'task' | 'book' | 'repeat'
+    readonly title: string
+    readonly due_day: Day
+    readonly status: TaskStatus
+  }>
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    dueDay: row.due_day,
+    status: row.status,
+  }))
+}
