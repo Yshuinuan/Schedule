@@ -237,6 +237,15 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
             {{ linkedCountLabel(row.resource.linkedItemCount) }}
           </span>
           <div class="resource-row__actions">
+            <button
+              v-if="row.resource.kind !== 'markdown'"
+              class="resource-row__action"
+              data-resource-open
+              type="button"
+              @click="store.openResource(row.resource)"
+            >
+              {{ row.resource.kind === 'file' ? '打开副本' : '打开链接' }}
+            </button>
             <button class="resource-row__action" data-resource-link type="button" @click="link(row.resource)">
               关联
             </button>

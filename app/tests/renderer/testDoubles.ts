@@ -1838,6 +1838,7 @@ export class FakeResourceSource implements ResourceDataSource {
     search: 0,
     listLinks: 0,
     listForItem: 0,
+    open: 0,
     link: 0,
     unlink: 0,
     delete: 0,
@@ -1846,6 +1847,7 @@ export class FakeResourceSource implements ResourceDataSource {
   lastSearchInput: { query: string; filter?: ResourceFilter } | null = null
   lastListLinksInput: { resourceId: string } | null = null
   lastListForItemInput: { itemId: string } | null = null
+  lastOpenInput: { resourceId: string } | null = null
   lastAddUrlInput: { name: string; url: string } | null = null
   lastLinkInput: LinkResourceInput | null = null
   lastUnlinkInput: LinkResourceInput | null = null
@@ -1897,6 +1899,11 @@ export class FakeResourceSource implements ResourceDataSource {
     this.calls.listForItem += 1
     this.lastListForItemInput = input
     return this.listForItemResult
+  }
+
+  async open(input: { resourceId: string }): Promise<void> {
+    this.calls.open += 1
+    this.lastOpenInput = input
   }
 
   async link(input: LinkResourceInput): Promise<void> {

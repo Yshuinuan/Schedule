@@ -523,3 +523,64 @@ describe('CalendarView：空闲时间（R25）', () => {
     month.unmount()
   })
 })
+
+describe('CalendarView：截止点击与月历事项', () => {
+  it('周历点截止：打开对应任务详情并切到白板页', async () => {
+    const ctx = await setup({
+      deadlines: [
+        makeDeadline({ itemId: 'task-deadline', dueDay: TEST_DAY, title: '交周报' }),
+      ],
+    })
+    await ctx.board.init(new FakeBoardSource())
+    const wrapper = mountCalendar()
+    await flush()
+    await wrapper.find('[data-deadline]').trigger('click')
+    await flush()
+    await flush()
+    expect(ctx.page.currentPage).toBe('board')
+    expect(ctx.board.detailOpen).toBe(true)
+    expect(ctx.board.detailItemId).toBe('task-deadline')
+    wrapper.unmount()
+  })
+
+  it('月历点事项：打开日程编辑', async () => {
+    const ctx = await setup({
+      view: 'month',
+      events: [
+        makeFixedEvent({
+          id: 'event-month',
+          eventDay: TEST_DAY,
+          title: '月历日程',
+          allDay: true,
+          startLocal: null,
+          endLocal: null,
+        }),
+      ],
+    })
+    const wrapper = mountCalendar()
+    await flush()
+    await wrapper.find('[data-month-item-kind="event"]').trigger('click')
+    expect(ctx.store.editorOpen).toBe(true)
+    expect(ctx.store.editingEvent?.id).toBe('event-month')
+    wrapper.unmount()
+  })
+
+  it('月历点截止：打开对应任务详情并切到白板页', async () => {
+    const ctx = await setup({
+      view: 'month',
+      deadlines: [
+        makeDeadline({ itemId: 'month-deadline', dueDay: TEST_DAY, title: '月历截止' }),
+      ],
+    })
+    await ctx.board.init(new FakeBoardSource())
+    const wrapper = mountCalendar()
+    await flush()
+    await wrapper.find('[data-month-item-kind="deadline"]').trigger('click')
+    await flush()
+    await flush()
+    expect(ctx.page.currentPage).toBe('board')
+    expect(ctx.board.detailOpen).toBe(true)
+    expect(ctx.board.detailItemId).toBe('month-deadline')
+    wrapper.unmount()
+  })
+})

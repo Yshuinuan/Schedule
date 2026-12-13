@@ -70,4 +70,12 @@ describe('BlockPanel：时段与「删除这一段」', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('「查看原任务」发出 itemId；注明块只改计划', async () => {
+    const wrapper = mountPanel()
+    expect(wrapper.find('[data-block-panel-note]').text()).toContain('块只改计划')
+    await wrapper.find('[data-block-open-task]').trigger('click')
+    expect(wrapper.emitted('openItem')?.[0]?.[0]).toBe('task-1')
+    wrapper.unmount()
+  })
 })

@@ -83,12 +83,12 @@ export interface TaskAttribute {
 }
 
 /** 纸面两行属性（视觉 4.3）：截止 · 预计 / 优先级 · 关联资源。 */
-export function taskAttributes(item: ItemDto): TaskAttribute[] {
+export function taskAttributes(item: ItemDto, resourceCount = 0): TaskAttribute[] {
   return [
     { key: 'due', label: '截止日期', value: formatDueDay(item.dueDay) },
     { key: 'estimate', label: '预计工作量', value: formatEstimateMin(item.estimateMin) },
     { key: 'priority', label: '优先级', value: formatPriority(item.priority) },
-    { key: 'resources', label: '关联资源', value: '0' },
+    { key: 'resources', label: '关联资源', value: String(Math.max(0, resourceCount)) },
   ]
 }
 

@@ -20,6 +20,8 @@ interface Props {
   mode?: 'board' | 'tray' | 'ghost'
   /** 子任务所属本名覆盖（本内视图里子任务 DTO 没有 parentTitle 字段）。 */
   parentTitle?: string | null
+  /** 事项关联资源数（真实计数；缺省 0）。 */
+  resourceCount?: number
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -49,7 +51,7 @@ const bodyEmpty = computed(() => bodyHtml.value.trim() === '')
 const title = computed(() => props.item?.title ?? '')
 const summary = computed(() => (props.item ? noteSummary(props.item.bodyMd, 60) : ''))
 const attributes = computed(() =>
-  props.item && isTaskLike.value ? taskAttributes(props.item) : [],
+  props.item && isTaskLike.value ? taskAttributes(props.item, props.resourceCount ?? 0) : [],
 )
 const parentBookTitle = computed<string | null>(() => {
   if (!isChild.value) return null

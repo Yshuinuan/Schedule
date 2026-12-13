@@ -8,8 +8,9 @@
  */
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
-import type { BoardItemDto, Day, ItemDetailDto, WorkLogInput } from '../../shared/api'
+import type { BoardItemDto, Day, ItemDetailDto, ResourceDto, WorkLogInput } from '../../shared/api'
 import { READONLY_BANNER, formatArchiveDeleteConfirm } from '../lib/archive'
+import { resourceKindLabel } from '../lib/resource'
 import { statusLabel } from '../lib/taskStatus'
 import type { TaskAction, TaskActionTarget } from '../lib/taskStatus'
 import { formatDueDay, formatEstimateMin, formatPriority } from '../lib/taskNote'
@@ -30,11 +31,21 @@ interface Props {
   seriesId?: string | null
   /** 归档项只读：不提供记录/状态/删除本次操作，只展示详情。 */
   readonly?: boolean
+  /** 事项关联资源（listForItem）；文件/网址无打开命令时只展示名称与类型。 */
+  resources?: ResourceDto[]
+  resourcesLoading?: boolean
+  resourcesError?: string | null
+  /** 打开资源的就地提示（失败原因）。 */
+  resourcesMessage?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   seriesId: null,
   readonly: false,
+  resources: () => [],
+  resourcesLoading: false,
+  resourcesError: null,
+  resourcesMessage: null,
 })
 
 const emit = defineEmits<{
@@ -44,6 +55,8 @@ const emit = defineEmits<{
   skip: []
   restore: []
   delete: []
+  unlinkResource: [resourceId: string]
+  openResource: [resourceId: string]
 }>()
 
 const skipConfirmOpen = ref(false)
@@ -239,6 +252,68 @@ onUnmounted(() => {
               <dd>{{ formatPriority(item.priority) }}</dd>
             </div>
           </dl>
+        </section>
+
+        <section v-if="!readonly" class="task-detail__section" data-detail-resources>
+          <h3 class="task-detail__section-title">关联资源</h3>
+          <p v-if="resourcesLoading" class="task-detail__empty" data-detail-resources-loading>
+            正在读取关联资源…
+          </p>
+          <p v-else-if="resourcesError !== null" class="task-detail__error" data-detail-resources-error>
+            {{ resourcesError }}
+          </p>
+          <p v-else-if="resources.length === 0" class="task-detail__empty" data-detail-resources-empty>
+            尚未关联资源
+          </p>
+          <ul v-else class="task-detail__resources" data-detail-resource-list>
+            <li
+              v-for="resource in resources"
+              :key="resource.id"
+              class="task-detail__resource"
+              data-detail-resource
+              :data-resource-id="resource.id"
+            >
+              <div class="task-detail__resource-main">
+                <p class="task-detail__resource-name">{{ resource.name }}</p>
+                <p class="task-detail__resource-meta">
+                  {{ resourceKindLabel(resource.kind) }}
+                  <span
+                    v-if="resource.kind === 'markdown'"
+                    class="task-detail__resource-open-note"
+                    data-detail-resource-open-note
+                  >
+                    在全文窗查看
+                  </span>
+                </p>
+              </div>
+              <button
+                v-if="resource.kind !== 'markdown'"
+                class="task-detail__button"
+                data-detail-resource-open
+                type="button"
+                :disabled="saving"
+                @click="emit('openResource', resource.id)"
+              >
+                {{ resource.kind === 'file' ? '打开副本' : '打开链接' }}
+              </button>
+              <button
+                class="task-detail__button"
+                data-detail-resource-unlink
+                type="button"
+                :disabled="saving"
+                @click="emit('unlinkResource', resource.id)"
+              >
+                解除
+              </button>
+            </li>
+          </ul>
+          <p
+            v-if="resourcesMessage !== null"
+            class="task-detail__error"
+            data-detail-resource-message
+          >
+            {{ resourcesMessage }}
+          </p>
         </section>
 
         <section class="task-detail__section">
@@ -540,6 +615,53 @@ onUnmounted(() => {
   color: var(--color-muted);
   font-size: var(--text-aux);
   font-weight: var(--font-weight-semibold);
+}
+
+.task-detail__resources {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-detail__resource {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 6px;
+  background: rgba(250, 249, 244, 0.6);
+}
+
+.task-detail__resource-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.task-detail__resource-name {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-detail__resource-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 0;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.task-detail__resource-open-note {
+  color: var(--color-muted);
+  opacity: 0.8;
 }
 
 .task-detail__status-row {

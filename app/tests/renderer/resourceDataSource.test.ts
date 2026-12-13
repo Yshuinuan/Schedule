@@ -32,12 +32,15 @@ describe('resourceIpcDataSource：五条命令解包', () => {
     await source.unlink({ resourceId: 'r1', itemId: 'task-1' })
     expect(state.lastUnlinkInput).toEqual({ resourceId: 'r1', itemId: 'task-1' })
 
+    await source.open({ resourceId: 'r1' })
+    expect(state.lastResourceOpenInput).toEqual({ resourceId: 'r1' })
+
     api.resource.list = async () => fail('IO_FAILED', '数据库不可用')
     await expect(source.list({})).rejects.toBeInstanceOf(BoardDataError)
   })
 
   it('search/listLinks/delete 透传；REFERENCED 转 BoardDataError 并保留 conflict', async () => {
-    const { api, calls, state } = makeMockApi()
+    const { api, state } = makeMockApi()
     const source = createIpcResourceDataSource(api)
     api.resource.search = async (input) => {
       state.lastSearchInput = input
@@ -73,7 +76,19 @@ describe('resourceIpcDataSource：五条命令解包', () => {
       conflict: impact,
     })
     await expect(source.delete({ resourceId: 'r1' })).rejects.toBeInstanceOf(BoardDataError)
-    expect(calls.resourceDelete).toBe(0) // 覆盖了 mock 方法，计数由覆盖实现自行维护
+  })
+
+  it('open：成功透传；失败错误可展示', async () => {
+    const { api, calls } = makeMockApi()
+    const source = createIpcResourceDataSource(api)
+    await source.open({ resourceId: 'r1' })
+    expect(calls.resourceOpen).toBe(1)
+
+    api.resource.open = async () => fail('IO_FAILED', '副本已丢失，请重新导入')
+    await expect(source.open({ resourceId: 'r1' })).rejects.toMatchObject({
+      code: 'IO_FAILED',
+      message: '副本已丢失，请重新导入',
+    })
   })
 })
 

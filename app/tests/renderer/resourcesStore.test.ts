@@ -144,6 +144,34 @@ describe('resources store：关联与解除', () => {
   })
 })
 
+describe('resources store：打开资源', () => {
+  it('file/url 调 open；失败走页面错误区；markdown 提示全文窗不调 open', async () => {
+    const { store, source } = setup()
+    const file = makeResource({ id: 'r-file', kind: 'file' })
+    expect(await store.openResource(file)).toBe(true)
+    expect(source.lastOpenInput).toEqual({ resourceId: 'r-file' })
+    expect(store.error).toBeNull()
+
+    source.open = async () => {
+      throw new Error('副本已丢失，请重新导入')
+    }
+    expect(await store.openResource(file)).toBe(false)
+    expect(store.error).toBe('副本已丢失，请重新导入')
+
+    const markdown = makeResource({
+      id: 'r-md',
+      kind: 'markdown',
+      sizeBytes: null,
+      mediaType: null,
+      canonicalUrl: null,
+      docId: 'doc-1',
+    })
+    expect(await store.openResource(markdown)).toBe(false)
+    expect(store.notice).toContain('全文窗')
+    expect(source.calls.open).toBe(1)
+  })
+})
+
 describe('resources store：搜索结果与删除流程', () => {
   it('搜索结果按服务端顺序渲染，不在前端重排/重归一化；snippet 来自服务端', async () => {
     const { store, source } = setup()

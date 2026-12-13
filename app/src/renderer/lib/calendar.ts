@@ -204,6 +204,8 @@ export interface MonthCellItem {
   done: boolean
   /** 仅 event 有值：用于点击打开编辑表单。 */
   eventId?: string
+  /** 仅 deadline 有值：用于点击打开任务详情。 */
+  deadlineItemId?: string
 }
 
 /** 月格内可见条数上限（视觉未给具体数字，P2j 自定）。 */
@@ -232,6 +234,7 @@ export function monthCellSummary(
       key: `deadline-${deadline.itemId}`,
       text: deadlineLabel(deadline),
       done: deadlineDone(deadline),
+      deadlineItemId: deadline.itemId,
     })
   }
   const visible = items.slice(0, limit)

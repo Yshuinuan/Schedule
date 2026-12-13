@@ -19,6 +19,10 @@ export interface ResourceDataSource {
   search(input: { query: string; filter?: ResourceFilter }): Promise<ResourceSearchHitDto[]>
   /** 列出资源的全部引用（含归档事项与文档卡），供删除前核对/解除。 */
   listLinks(input: { resourceId: string }): Promise<ResourceLinkDto[]>
+  /** 某事项关联的全部资源（卡上计数与详情资源区用）。 */
+  listForItem(input: { itemId: string }): Promise<ResourceDto[]>
+  /** 交给系统打开：file 打开库内副本，url 用浏览器；markdown 不支持。 */
+  open(input: { resourceId: string }): Promise<void>
   /** 关联到事项（已关联时幂等）。 */
   link(input: LinkResourceInput): Promise<void>
   /** 解除关联（未关联时幂等）。 */

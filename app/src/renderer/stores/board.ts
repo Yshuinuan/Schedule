@@ -25,10 +25,13 @@ import type {
   DocumentDto,
   ItemDetailDto,
   ItemDto,
+  ResourceDto,
   TaskStatus,
   WorkLogInput,
 } from '../../shared/api'
 import type { BoardDataSource } from '../data/BoardDataSource'
+import type { ResourceDataSource } from '../data/ResourceDataSource'
+import { resourceDataSource } from '../data'
 import { isBoardDataError, type BoardDataError } from '../data/errors'
 import { isValidDay } from '../../shared/date'
 import { ARCHIVE_STALE_MESSAGE } from '../lib/archive'
@@ -110,6 +113,8 @@ function sortCards(cards: BoardCardDto[]): BoardCardDto[] {
 export const useBoardStore = defineStore('board', () => {
   // 数据源不在响应式范围里（只是方法集合），页面通过 init 注入。
   let dataSource: BoardDataSource | null = null
+  /** 资源计数/详情资源区走既有 ResourceDataSource（p0z 的 listForItem）。 */
+  let resourceSource: ResourceDataSource = resourceDataSource
 
   const today = ref<Day>('')
   const currentDay = ref<Day>('')
@@ -148,6 +153,14 @@ export const useBoardStore = defineStore('board', () => {
   const detailLoading = ref(false)
   const detailSaving = ref(false)
   const detailError = ref<string | null>(null)
+  /** 事项关联资源计数（白板卡「关联资源 · N」）。 */
+  const resourceCountByItem = ref<Record<string, number>>({})
+  /** 详情面板资源区。 */
+  const detailResources = ref<ResourceDto[]>([])
+  const detailResourcesLoading = ref(false)
+  const detailResourcesError = ref<string | null>(null)
+  /** 打开资源的就地提示（成功静默；失败显示可读原因）。 */
+  const detailResourceMessage = ref<string | null>(null)
   /** 便签框里的本（未归档，按 trayOrder 排序）。 */
   const books = ref<BookSummaryDto[]>([])
   /** 本内视图（叠放/翻页）状态。 */
@@ -249,6 +262,92 @@ export const useBoardStore = defineStore('board', () => {
     return itemsById.value[itemId] ?? null
   }
 
+  function setResourceSource(source: ResourceDataSource): void {
+    resourceSource = source
+  }
+
+  function resourceCountFor(itemId: string): number {
+    return resourceCountByItem.value[itemId] ?? 0
+  }
+
+  /**
+   * 刷新当前板面/框内事项的资源计数。只读查询，失败静默为 0（卡面不能因此报错）；
+   * 详情资源区失败才在面板内显示原因。
+   */
+  async function refreshResourceCounts(): Promise<void> {
+    const ids = new Set<string>()
+    for (const item of Object.values(itemsById.value)) ids.add(item.id)
+    for (const item of trayItems.value) ids.add(item.id)
+    for (const card of cards.value) if (card.itemId !== null) ids.add(card.itemId)
+    if (ids.size === 0) {
+      resourceCountByItem.value = {}
+      return
+    }
+    const next: Record<string, number> = {}
+    await Promise.all(
+      [...ids].map(async (itemId) => {
+        try {
+          next[itemId] = (await resourceSource.listForItem({ itemId })).length
+        } catch {
+          next[itemId] = 0
+        }
+      }),
+    )
+    resourceCountByItem.value = next
+  }
+
+  async function loadDetailResources(itemId: string): Promise<void> {
+    detailResourcesLoading.value = true
+    detailResourcesError.value = null
+    try {
+      const resources = await resourceSource.listForItem({ itemId })
+      if (detailItemId.value === itemId) detailResources.value = resources
+    } catch (error) {
+      if (detailItemId.value === itemId) detailResourcesError.value = mapDataError(error)
+    } finally {
+      if (detailItemId.value === itemId) detailResourcesLoading.value = false
+    }
+  }
+
+  /** 详情面板打开资源：file 打开库内副本、url 交给系统浏览器；失败就地提示。 */
+  async function openDetailResource(resourceId: string): Promise<boolean> {
+    const resource = detailResources.value.find((entry) => entry.id === resourceId)
+    detailResourceMessage.value = null
+    if (resource === undefined) {
+      detailResourceMessage.value = '资源不存在，请刷新后重试'
+      return false
+    }
+    if (resource.kind === 'markdown') {
+      detailResourceMessage.value = 'Markdown 文档请在全文窗查看'
+      return false
+    }
+    try {
+      await resourceSource.open({ resourceId })
+      return true
+    } catch (error) {
+      detailResourceMessage.value = mapDataError(error)
+      return false
+    }
+  }
+
+  /** 详情面板解除一条关联：成功后同步资源区与卡上计数。 */
+  async function unlinkDetailResource(resourceId: string): Promise<boolean> {    const itemId = detailItemId.value
+    if (itemId === '') return false
+    detailSaving.value = true
+    detailResourcesError.value = null
+    try {
+      await resourceSource.unlink({ resourceId, itemId })
+      await loadDetailResources(itemId)
+      await refreshResourceCounts()
+      return true
+    } catch (error) {
+      detailResourcesError.value = mapDataError(error)
+      return false
+    } finally {
+      detailSaving.value = false
+    }
+  }
+
   /**
    * 合并事项正文。框列表/新建返回的是普通 `ItemDto`，没有按日状态：
    * 补上「按当前状态、变更日 null」的兜底（新事项/框内事项都是未上板状态，安全）。
@@ -289,6 +388,7 @@ export const useBoardStore = defineStore('board', () => {
     trayItems.value = tray
     books.value = bookTray
     rememberItems(tray)
+    void refreshResourceCounts()
   }
 
   async function refreshTray(): Promise<void> {
@@ -300,6 +400,7 @@ export const useBoardStore = defineStore('board', () => {
     trayItems.value = tray
     books.value = bookTray
     rememberItems(tray)
+    void refreshResourceCounts()
   }
 
   /**
@@ -744,10 +845,15 @@ export const useBoardStore = defineStore('board', () => {
     detailReadonly.value = options.readonly ?? false
     detail.value = null
     detailError.value = null
+    detailResources.value = []
+    detailResourcesError.value = null
     detailLoading.value = true
     try {
       const next = await dataSource.detail(itemId)
-      if (detailItemId.value === itemId) detail.value = next
+      if (detailItemId.value === itemId) {
+        detail.value = next
+        void loadDetailResources(itemId)
+      }
     } catch (error) {
       if (detailItemId.value === itemId) detailError.value = mapDataError(error)
     } finally {
@@ -763,6 +869,10 @@ export const useBoardStore = defineStore('board', () => {
     detailError.value = null
     detailLoading.value = false
     detailSaving.value = false
+    detailResources.value = []
+    detailResourcesError.value = null
+    detailResourcesLoading.value = false
+    detailResourceMessage.value = null
   }
 
   /** 重新拉当前面板事项的读模型（写入成功后刷新汇总/复盘/版本号）。 */
@@ -1258,6 +1368,17 @@ export const useBoardStore = defineStore('board', () => {
     detailActions,
     detailHint,
     detailSeriesId,
+    resourceCountByItem,
+    detailResources,
+    detailResourcesLoading,
+    detailResourcesError,
+    detailResourceMessage,
+    resourceCountFor,
+    refreshResourceCounts,
+    loadDetailResources,
+    openDetailResource,
+    unlinkDetailResource,
+    setResourceSource,
     detailDefaultDay,
     detailReadonly,
     bookOpen,

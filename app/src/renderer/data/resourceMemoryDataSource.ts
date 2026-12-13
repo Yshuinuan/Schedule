@@ -117,6 +117,30 @@ export function createMemoryResourceDataSource(): ResourceDataSource {
       return linksOf(input.resourceId)
     },
 
+    async listForItem(input: { itemId: string }): Promise<ResourceDto[]> {
+      const ids = new Set<string>()
+      for (const key of links) {
+        const [resourceId, itemId] = key.split('\u0000')
+        if (itemId === input.itemId && resourceId !== undefined) ids.add(resourceId)
+      }
+      return resources
+        .filter((resource) => ids.has(resource.id))
+        .map((resource) => clone({ ...resource, linkedItemCount: countLinks(resource.id) }))
+    },
+
+    async open(input: { resourceId: string }): Promise<void> {
+      const resource = resources.find((entry) => entry.id === input.resourceId)
+      if (!resource) throw new Error('资源不存在')
+      if (resource.kind === 'markdown') {
+        throw new BoardDataError({
+          code: 'INVALID_INPUT',
+          message: 'Markdown 文档请在全文窗查看',
+          retryable: false,
+        })
+      }
+      // 浏览器预览没有系统打开能力：只返回成功，真实运行走主进程。
+    },
+
     async link(input: LinkResourceInput): Promise<void> {
       if (!resources.some((resource) => resource.id === input.resourceId)) {
         throw new Error('资源不存在')

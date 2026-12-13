@@ -41,7 +41,7 @@ describe('独立任务纸面文案（视觉 4.3）', () => {
     expect(formatPriority(undefined)).toBe('未设置')
   })
 
-  it('taskAttributes 给出两行四项，关联资源本轮恒 0', () => {
+  it('taskAttributes 给出两行四项，关联资源用真实计数', () => {
     const item = makeItem({
       kind: 'task',
       title: '任务',
@@ -49,12 +49,12 @@ describe('独立任务纸面文案（视觉 4.3）', () => {
       priority: 3,
       estimateMin: 120,
     })
-    const attributes = taskAttributes(item)
+    const attributes = taskAttributes(item, 2)
     expect(attributes.map((attribute) => `${attribute.label} · ${attribute.value}`)).toEqual([
       '截止日期 · 12 月 15 日',
       '预计工作量 · 2 小时',
       '优先级 · 高',
-      '关联资源 · 0',
+      '关联资源 · 2',
     ])
   })
 

@@ -71,6 +71,11 @@ describe('StickyNoteCard：独立任务纸面（视觉 4.3）', () => {
     expect(attributes).toContain('关联资源 · 0')
   })
 
+  it('任务纸面关联资源使用传入的真实计数', () => {
+    const wrapper = mount(StickyNoteCard, { props: { item: TASK, resourceCount: 2 } })
+    expect(wrapper.find('[data-attr="resources"]').text()).toBe('关联资源 · 2')
+  })
+
   it('普通便签使用浅黄 class 且不显示属性行', () => {
     const wrapper = mount(StickyNoteCard, { props: { item: ITEM } })
     const note = wrapper.find('.note')

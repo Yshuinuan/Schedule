@@ -19,6 +19,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   close: []
   delete: []
+  openItem: [itemId: string]
 }>()
 
 const confirmOpen = ref(false)
@@ -51,6 +52,7 @@ function confirmDelete(): void {
     </header>
     <p class="block-panel__time" data-block-panel-time>{{ timeText }}</p>
     <p v-if="crossDay" class="block-panel__cross-day">跨日时间块，按天分段显示</p>
+    <p class="block-panel__note" data-block-panel-note>块只改计划，不改任务内容与完成状态。</p>
 
     <div v-if="confirmOpen" class="block-panel__confirm" data-block-delete-confirm>
       <p class="block-panel__confirm-text" data-block-delete-confirm-text>
@@ -75,6 +77,14 @@ function confirmDelete(): void {
     <p v-if="error !== null" class="block-panel__error" data-block-panel-error>{{ error }}</p>
 
     <footer class="block-panel__footer">
+      <button
+        class="block-panel__button"
+        data-block-open-task
+        type="button"
+        @click="emit('openItem', block.itemId)"
+      >
+        查看原任务
+      </button>
       <button
         class="block-panel__button block-panel__button--danger"
         data-block-delete
@@ -179,8 +189,16 @@ function confirmDelete(): void {
 
 .block-panel__footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 6px;
   margin-top: var(--space-control);
+}
+
+.block-panel__note {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
 }
 
 .block-panel__button {

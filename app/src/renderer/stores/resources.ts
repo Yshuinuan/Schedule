@@ -280,8 +280,7 @@ export const useResourcesStore = defineStore('resources', () => {
   }
 
   /** 选中一个事项：关联或解除，然后重拉列表让 linkedItemCount 就地刷新。 */
-  async function confirmTarget(target: ResourceTarget): Promise<boolean> {
-    const resource = pickerResource.value
+  async function confirmTarget(target: ResourceTarget): Promise<boolean> {    const resource = pickerResource.value
     if (resource === null) return false
     saving.value = true
     pickerError.value = null
@@ -300,6 +299,22 @@ export const useResourcesStore = defineStore('resources', () => {
       return false
     } finally {
       saving.value = false
+    }
+  }
+
+  /** 资源行「打开副本/打开链接」：失败走页面错误区，Markdown 提示走全文窗。 */
+  async function openResource(resource: ResourceDto): Promise<boolean> {
+    error.value = null
+    if (resource.kind === 'markdown') {
+      setNotice('Markdown 文档请在全文窗查看')
+      return false
+    }
+    try {
+      await dataSource.open({ resourceId: resource.id })
+      return true
+    } catch (caught) {
+      error.value = mapResourceError(caught)
+      return false
     }
   }
 
@@ -454,6 +469,7 @@ export const useResourcesStore = defineStore('resources', () => {
     openPicker,
     closePicker,
     confirmTarget,
+    openResource,
     beginDelete,
     closeDelete,
     refreshDeleteLinks,

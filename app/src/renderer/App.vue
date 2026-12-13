@@ -15,7 +15,7 @@ const { currentPage } = storeToRefs(page)
 
 <template>
   <div class="app-shell">
-    <BoardView v-show="currentPage === 'board'" />
+    <BoardView v-show="currentPage === 'board'" :active="currentPage === 'board'" />
     <CalendarView v-show="currentPage === 'calendar'" :active="currentPage === 'calendar'" />
     <ResourcesView v-show="currentPage === 'resources'" :active="currentPage === 'resources'" />
     <PageSwitcher />

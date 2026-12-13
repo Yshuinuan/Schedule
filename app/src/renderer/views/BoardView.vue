@@ -5,25 +5,35 @@
  * 数据一律经 `data/index.ts` 注入的 `BoardDataSource`；本页不出现 IPC / `window.api`。
  * 板卡坐标是相对画布的比例，渲染时换算成百分比，因此窗口缩放不需要重算数据。
  */
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import type { BoardCardDto, ItemDto, WorkLogInput } from '../../shared/api'
+import type { BoardCardDto, FixedEventDto, ItemDto, SaveEventInput, WorkLogInput } from '../../shared/api'
+import BoardSchedule from '../components/BoardSchedule.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import DateNavigator from '../components/DateNavigator.vue'
 import DocumentCard from '../components/DocumentCard.vue'
 import DocumentDialog from '../components/DocumentDialog.vue'
+import EventFormDialog from '../components/EventFormDialog.vue'
 import NoteTray from '../components/NoteTray.vue'
 import StickyNoteCard from '../components/StickyNoteCard.vue'
 import TaskDetailPanel from '../components/TaskDetailPanel.vue'
 import ToolDock from '../components/ToolDock.vue'
 import { useCardDrag } from '../composables/useCardDrag'
 import { boardDataSource } from '../data'
+import { boardScheduleRows } from '../lib/boardSchedule'
 import { formatBoardDate } from '../lib/dateFormat'
 import type { CreateNotePayload } from '../lib/taskNote'
 import type { TaskActionTarget } from '../lib/taskStatus'
 import { useBoardStore } from '../stores/board'
 import { useCalendarStore } from '../stores/calendar'
+
+interface Props {
+  /** App 切页时传 true；单独挂载（测试/预览）默认按激活处理。 */
+  active?: boolean
+}
+
+const props = withDefaults(defineProps<Props>(), { active: true })
 
 const store = useBoardStore()
 const calendar = useCalendarStore()
@@ -65,6 +75,58 @@ const dialogError = computed(() => lastError.value ?? calendar.error)
 const feedbackText = computed(() => lastError.value ?? (saving.value ? '正在保存…' : ''))
 const feedbackTone = computed(() => (lastError.value ? 'error' : 'info'))
 const ghostItem = computed<ItemDto | null>(() => dragState.value?.item ?? null)
+
+const {
+  boardDayRange,
+  boardDayLoading,
+  boardDayError,
+  editorOpen,
+  editingEvent,
+  saving: calendarSaving,
+  error: calendarError,
+} = storeToRefs(calendar)
+
+const scheduleRows = computed(() => boardScheduleRows(boardDayRange.value, currentDay.value))
+
+watch(
+  [currentDay, () => props.active],
+  ([day, active]) => {
+    if (active && day !== '') {
+      void calendar.loadBoardDay(day)
+      void store.refreshResourceCounts()
+    }
+  },
+  { immediate: true },
+)
+
+async function refreshBoardSchedule(): Promise<void> {
+  if (currentDay.value !== '') await calendar.loadBoardDay(currentDay.value)
+}
+
+function onScheduleEvent(event: FixedEventDto): void {
+  calendar.openEditor(event)
+}
+
+function onScheduleDeadline(itemId: string): void {
+  void store.openDetail(itemId)
+}
+
+async function onEditorSave(input: SaveEventInput): Promise<void> {
+  await calendar.saveEvent(input)
+  await refreshBoardSchedule()
+}
+
+async function onEditorDelete(): Promise<void> {
+  if (editingEvent.value === null) return
+  await calendar.deleteEvent(editingEvent.value)
+  await refreshBoardSchedule()
+}
+
+async function onEditorSkip(): Promise<void> {
+  if (editingEvent.value === null) return
+  await calendar.skipEventOccurrence(editingEvent.value)
+  await refreshBoardSchedule()
+}
 
 function cardStyle(card: BoardCardDto): Record<string, string> {
   return {
@@ -130,8 +192,13 @@ async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
   if (payload.kind === 'plain') created = await store.createPlainNote(payload.bodyMd)
   else if (payload.kind === 'task') created = await store.createTask(payload.input)
   else if (payload.kind === 'repeat') created = await store.createRepeat(payload.input)
-  else if (payload.kind === 'event') created = await calendar.saveEvent(payload.input)
-  else if (payload.kind === 'eventSeries') created = await calendar.createEventSeries(payload.input)
+  else if (payload.kind === 'event') {
+    created = await calendar.saveEvent(payload.input)
+    if (created) await refreshBoardSchedule()
+  } else if (payload.kind === 'eventSeries') {
+    created = await calendar.createEventSeries(payload.input)
+    if (created) await refreshBoardSchedule()
+  }
   else if (payload.kind === 'document') created = await store.createDocument(payload.title, payload.bodyMd)
   else created = await store.createBook(payload.input)
   // 失败时保留面板与已填内容，原因由对应 store 的错误就地显示。
@@ -237,10 +304,13 @@ function onNext(): void {
       </header>
 
       <div class="board__canvas" data-board-canvas>
-        <!-- 今日日程区域：本轮只按视觉稿留空占位，不取日程数据。 -->
-        <div class="board__schedule-placeholder" aria-hidden="true">
-          <span class="board__schedule-label">今日日程</span>
-        </div>
+        <BoardSchedule
+          :rows="scheduleRows"
+          :loading="boardDayLoading"
+          :error="boardDayError"
+          @open-event="onScheduleEvent"
+          @open-deadline="onScheduleDeadline"
+        />
 
         <p v-if="ready && cards.length === 0" class="board__empty">
           把便签框里的便签拖到板面上
@@ -257,6 +327,7 @@ function onNext(): void {
           <StickyNoteCard
             v-if="card.itemId !== null"
             :item="store.itemFor(card.itemId)"
+            :resource-count="store.resourceCountFor(card.itemId)"
             mode="board"
             @open-detail="onOpenDetail(card.itemId)"
           />
@@ -309,12 +380,18 @@ function onNext(): void {
           :hint="store.detailHint"
           :series-id="store.detailSeriesId"
           :readonly="store.detailReadonly"
+          :resources="store.detailResources"
+          :resources-loading="store.detailResourcesLoading"
+          :resources-error="store.detailResourcesError"
+          :resources-message="store.detailResourceMessage"
           @close="store.closeDetail()"
           @transition="onTransitionTask"
           @record="onRecordWork"
           @skip="onSkipRepeat"
           @restore="onRestoreArchivedItem"
           @delete="onDeleteArchivedItem"
+          @unlink-resource="store.unlinkDetailResource"
+          @open-resource="store.openDetailResource"
         />
       </div>
 
@@ -368,6 +445,17 @@ function onNext(): void {
         @overwrite="onDocumentOverwrite"
         @discard="onDocumentDiscard"
         @archive="onDocumentArchive"
+      />
+
+      <EventFormDialog
+        v-if="editorOpen && editingEvent !== null"
+        :event="editingEvent"
+        :saving="calendarSaving"
+        :error="calendarError"
+        @cancel="calendar.closeEditor()"
+        @save="onEditorSave"
+        @delete="onEditorDelete"
+        @skip="onEditorSkip"
       />
 
       <div v-if="documentOpen && documentLoading" class="board__doc-loading" data-doc-loading>
@@ -458,28 +546,6 @@ function onNext(): void {
   position: relative;
   flex: 1;
   min-height: 0;
-}
-
-.board__schedule-placeholder {
-  position: absolute;
-  top: 22px;
-  left: 20px;
-  width: 196px;
-  height: min(300px, calc(100% - 44px));
-  border: 1px solid var(--color-line);
-  border-radius: 2px;
-  pointer-events: none;
-}
-
-.board__schedule-label {
-  position: absolute;
-  top: -10px;
-  left: 8px;
-  padding: 0 5px;
-  background: var(--color-board-bg);
-  color: var(--color-muted);
-  font-size: var(--text-aux);
-  line-height: 1.5;
 }
 
 .board__empty {

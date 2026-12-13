@@ -384,9 +384,27 @@ function openEvent(event: FixedEventDto): void {
 }
 
 function openMonthItem(item: MonthCellItem): void {
-  if (item.kind !== 'event' || item.eventId === undefined) return
-  const event = calendar.range?.events.find((candidate) => candidate.id === item.eventId)
-  if (event) openEvent(event)
+  if (item.kind === 'event' && item.eventId !== undefined) {
+    const event = calendar.range?.events.find((candidate) => candidate.id === item.eventId)
+    if (event) openEvent(event)
+    return
+  }
+  if (item.kind === 'deadline' && item.deadlineItemId !== undefined) {
+    openDeadline(item.deadlineItemId)
+  }
+}
+
+/** 截止旗标：打开任务详情。详情面板在白板页，因此同时切到该日白板。 */
+function openDeadline(itemId: string): void {
+  void board.openDetail(itemId)
+  page.goBoard()
+}
+
+/** 时间块「查看原任务」：打开任务详情并回到白板页（详情面板所在页）。 */
+function onOpenBlockTask(itemId: string): void {
+  calendar.closeBlockPanel()
+  void board.openDetail(itemId)
+  page.goBoard()
 }
 
 function openCreate(): void {
@@ -479,6 +497,7 @@ async function onEditorSkip(): Promise<void> {
                 :data-deadline-id="entry.deadline.itemId"
                 :data-deadline-done="deadlineDone(entry.deadline)"
                 type="button"
+                @click="openDeadline(entry.deadline.itemId)"
               >
                 <span class="cal-week__deadline-text">{{ deadlineLabel(entry.deadline) }}</span>
                 <span v-if="deadlineDone(entry.deadline)" class="cal-week__deadline-check" data-deadline-check>
@@ -692,6 +711,7 @@ async function onEditorSkip(): Promise<void> {
       :error="error"
       @close="calendar.closeBlockPanel()"
       @delete="onPanelDelete"
+      @open-item="onOpenBlockTask"
     />
 
     <BlockOverlapNotice

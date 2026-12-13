@@ -69,6 +69,11 @@ export const useCalendarStore = defineStore('calendar', () => {
   const anchorDay = ref<Day>(todayOf(new Date()))
   const today = ref<Day>(todayOf(new Date()))
   const range = ref<CalendarRangeDto | null>(null)
+  /** 白板左侧「今日日程」单独拉当天闭区间；不复用日历页的整屏 range。 */
+  const boardDay = ref<Day | null>(null)
+  const boardDayRange = ref<CalendarRangeDto | null>(null)
+  const boardDayLoading = ref(false)
+  const boardDayError = ref<string | null>(null)
   const loading = ref(false)
   const saving = ref(false)
   const error = ref<string | null>(null)
@@ -193,6 +198,24 @@ export const useCalendarStore = defineStore('calendar', () => {
       error.value = mapCalendarError(caught)
     } finally {
       loading.value = false
+    }
+  }
+
+  /**
+   * 白板左侧「今日日程」：只查当天（startDay=endDay），不碰日历页 range；
+   * 与日历页共用同一 CalendarDataSource，不新增 IPC。
+   */
+  async function loadBoardDay(day: Day): Promise<void> {
+    boardDay.value = day
+    boardDayLoading.value = true
+    boardDayError.value = null
+    try {
+      boardDayRange.value = await dataSource.range({ startDay: day, endDay: day })
+    } catch (caught) {
+      boardDayError.value = mapCalendarError(caught)
+      boardDayRange.value = null
+    } finally {
+      boardDayLoading.value = false
     }
   }
 
@@ -454,6 +477,10 @@ export const useCalendarStore = defineStore('calendar', () => {
     anchorDay,
     today,
     range,
+    boardDay,
+    boardDayRange,
+    boardDayLoading,
+    boardDayError,
     loading,
     saving,
     error,
@@ -479,6 +506,7 @@ export const useCalendarStore = defineStore('calendar', () => {
     setSource,
     setBoardSource,
     load,
+    loadBoardDay,
     setView,
     prevPeriod,
     nextPeriod,

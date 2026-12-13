@@ -5,7 +5,7 @@ import type { ComponentPublicInstance } from 'vue'
 import TaskDetailPanel from '../../src/renderer/components/TaskDetailPanel.vue'
 import { actionsForStatus, statusHint } from '../../src/renderer/lib/taskStatus'
 import type { BoardItemDto, TaskStatus, WorkLogDto } from '../../src/shared/api'
-import { makeBoardItem, makeDetail, makeWorkLog } from './testDoubles'
+import { makeBoardItem, makeDetail, makeResource, makeWorkLog } from './testDoubles'
 
 const TODAY = '2026-12-12'
 
@@ -34,6 +34,9 @@ function mountPanel(options: {
   seriesId?: string | null
   readonly?: boolean
   saving?: boolean
+  resources?: ReturnType<typeof makeResource>[]
+  resourcesLoading?: boolean
+  resourcesError?: string | null
 }): PanelWrapper {
   const item = options.item ?? baseItem({ statusOnDay: options.status ?? 'pending' })
   return mount(TaskDetailPanel, {
@@ -49,6 +52,9 @@ function mountPanel(options: {
       hint: statusHint(options.status ?? item.statusOnDay),
       seriesId: options.seriesId ?? null,
       readonly: options.readonly ?? false,
+      resources: options.resources ?? [],
+      resourcesLoading: options.resourcesLoading ?? false,
+      resourcesError: options.resourcesError ?? null,
     },
   }) as unknown as PanelWrapper
 }
@@ -59,6 +65,52 @@ function inputValue(wrapper: PanelWrapper, selector: string): string {
 }
 
 describe('TaskDetailPanel：顶部信息与汇总', () => {
+  it('资源区：file/url 给打开按钮，markdown 提示全文窗；解除发 resourceId', async () => {
+    const wrapper = mountPanel({
+      resources: [
+        makeResource({ id: 'r-file', kind: 'file', name: '讲义.pdf' }),
+        makeResource({
+          id: 'r-url',
+          kind: 'url',
+          name: '课程主页',
+          sizeBytes: null,
+          mediaType: null,
+          canonicalUrl: 'https://example.com',
+          docId: null,
+        }),
+        makeResource({
+          id: 'r-md',
+          kind: 'markdown',
+          name: '共享正文',
+          sizeBytes: null,
+          mediaType: null,
+          canonicalUrl: null,
+          docId: 'doc-1',
+        }),
+      ],
+    })
+    expect(wrapper.findAll('[data-detail-resource]')).toHaveLength(3)
+    const openButtons = wrapper.findAll('[data-detail-resource-open]')
+    expect(openButtons).toHaveLength(2)
+    expect(openButtons[0]?.text()).toBe('打开副本')
+    expect(openButtons[1]?.text()).toBe('打开链接')
+    expect(wrapper.find('[data-detail-resource-open-note]').text()).toBe('在全文窗查看')
+    await openButtons[0]?.trigger('click')
+    expect(wrapper.emitted('openResource')?.[0]?.[0]).toBe('r-file')
+    const unlink = wrapper.find('[data-detail-resource-unlink]')
+    await unlink.trigger('click')
+    expect(wrapper.emitted('unlinkResource')?.[0]?.[0]).toBe('r-file')
+    wrapper.unmount()
+
+    const empty = mountPanel({ resources: [] })
+    expect(empty.find('[data-detail-resources-empty]').text()).toBe('尚未关联资源')
+    empty.unmount()
+
+    const loading = mountPanel({ resourcesLoading: true })
+    expect(loading.find('[data-detail-resources-loading]').exists()).toBe(true)
+    loading.unmount()
+  })
+
   it('显示任务名、状态、截止/预计/优先级', () => {
     const wrapper = mountPanel({})
     expect(wrapper.find('[data-detail-title]').text()).toBe('整理 Java 错题')
