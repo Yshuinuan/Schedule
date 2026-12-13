@@ -10,6 +10,7 @@ import {
   resourceListForItemSchema,
   resourceListLinksSchema,
   resourceListSchema,
+  resourceOpenSchema,
   resourceSearchSchema,
 } from './inputSchemas'
 
@@ -42,4 +43,5 @@ export function registerResourceHandlers(resourceService: ResourceService): void
   registerHandler(CHANNELS.resource.delete, resourceDeleteSchema, (input) =>
     resourceService.delete(input),
   )
+  registerHandler(CHANNELS.resource.open, resourceOpenSchema, (input) => resourceService.open(input))
 }

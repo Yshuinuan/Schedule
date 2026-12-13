@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, shell } from 'electron'
 
 import { getCurrentDatabase } from '../../db/connection'
 import { createAiService } from '../../services/aiService'
@@ -56,6 +56,9 @@ export const registerAllHandlers = (): void => {
     clock,
     userDataPath: app.getPath('userData'),
     pickFiles: pickResourceFiles,
+    // 打开交给系统：file 走库内副本（service 内解析路径），url 走系统浏览器。
+    openPath: (absolutePath) => shell.openPath(absolutePath),
+    openExternal: (url) => shell.openExternal(url),
   })
 
   registerAppHandlers(clock)

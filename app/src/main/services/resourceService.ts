@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, rename, stat, unlink } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
@@ -21,6 +22,7 @@ import { withImmediateTransaction } from '../db/connection'
 import { findItemById } from '../db/repositories/itemRepository'
 import {
   findAssetBySha256,
+  findAssetForResource,
   findResourceById,
   insertAsset,
   insertResource,
@@ -78,6 +80,12 @@ export interface ResourceService {
   unlink(input: LinkResourceInput): void
   /** 删除资源；有引用 → REFERENCED（非破坏性，库不变），零引用才删并回收副本。 */
   delete(input: { resourceId: string; expectedVersion?: number }): void
+  /**
+   * 打开资源（交给系统默认程序/浏览器）：
+   * - file → **库内副本** `userData/assets/<storage_key>`，绝不用源路径；副本缺失 → IO_FAILED；
+   * - url → 再校验 http/https 后 `openExternal`；markdown → INVALID_INPUT；资源不存在 → INVALID_INPUT。
+   */
+  open(input: { resourceId: string }): Promise<void>
 }
 
 export interface ResourceServiceDeps {
@@ -86,6 +94,13 @@ export interface ResourceServiceDeps {
   readonly userDataPath: string
   /** 弹选择器并返回文件路径；取消返回空数组。由主进程注入（测试可替身）。 */
   readonly pickFiles: () => Promise<readonly string[]>
+  /**
+   * 打开本地文件（生产注入 `shell.openPath`，返回**空字符串=成功**、非空=可读错误）。
+   * 测试注入假适配器，绝不真的拉起系统程序。
+   */
+  readonly openPath?: (absolutePath: string) => Promise<string>
+  /** 用系统浏览器打开网址（生产注入 `shell.openExternal`）。 */
+  readonly openExternal?: (url: string) => Promise<void>
 }
 
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
@@ -227,6 +242,8 @@ export function createResourceService({
   clock,
   userDataPath,
   pickFiles,
+  openPath,
+  openExternal,
 }: ResourceServiceDeps): ResourceService {
   const assets = assetsDir(userDataPath)
   const staging = stagingDir(userDataPath)
@@ -513,5 +530,66 @@ export function createResourceService({
         // markdown 资源删除不删 document（正文属文档）。
       })
     },
+
+    async open(input) {
+      const resource = requireResource(input.resourceId)
+
+      // markdown：本轮不交给系统程序（文档走应用内全文窗）。
+      if (resource.kind === 'markdown') {
+        throwAppError('INVALID_INPUT', '文档请在全文窗中查看', false)
+      }
+
+      // url：导入时已校验，这里**再校验一次**，只允许 http/https。
+      if (resource.kind === 'url') {
+        const rawUrl = resource.canonicalUrl ?? ''
+        let parsed: URL
+        try {
+          parsed = new URL(rawUrl)
+        } catch {
+          throwAppError('INVALID_INPUT', '网址无效，无法打开', false)
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throwAppError('INVALID_INPUT', '只允许打开 http/https 网址', false)
+        }
+        if (openExternal === undefined) {
+          throwAppError('IO_FAILED', '系统打开能力不可用', true)
+        }
+        try {
+          await openExternal(parsed.href)
+        } catch (error) {
+          throwAppError('IO_FAILED', `打开网址失败：${readableError(error)}`, true)
+        }
+        return
+      }
+
+      // file：只打开**库内副本**（userData/assets/<storage_key>），绝不用用户原始路径。
+      const asset = findAssetForResource(db, resource.id)
+      if (asset === null) {
+        throwAppError('IO_FAILED', '副本已丢失，请重新导入', false)
+      }
+      const copyPath = join(assets, asset.storageKey)
+      if (!existsSync(copyPath)) {
+        throwAppError('IO_FAILED', '副本已丢失，请重新导入', false)
+      }
+      if (openPath === undefined) {
+        throwAppError('IO_FAILED', '系统打开能力不可用', true)
+      }
+      let failure: string
+      try {
+        failure = await openPath(copyPath)
+      } catch (error) {
+        failure = readableError(error)
+      }
+      if (typeof failure === 'string' && failure.length > 0) {
+        throwAppError('IO_FAILED', `无法打开文件：${readableError(failure)}`, true)
+      }
+    },
   }
+}
+
+/** 把系统/异常错误转成单行、可读、限长的 message（不透传堆栈）。 */
+function readableError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  const singleLine = text.replace(/\s+/g, ' ').trim()
+  return singleLine.length > 200 ? `${singleLine.slice(0, 200)}…` : singleLine || '未知错误'
 }

@@ -44,6 +44,20 @@ export function findAssetBySha256(db: SqliteDatabase, sha256: string): AssetReco
   return row === undefined ? null : mapAssetRow(row)
 }
 
+/** 按资源取它指向的副本登记（file 资源打开库内副本用）；无 asset 返回 null。 */
+export function findAssetForResource(db: SqliteDatabase, resourceId: string): AssetRecord | null {
+  const row = db
+    .prepare(
+      `SELECT a.id AS id, a.sha256 AS sha256, a.storage_key AS storage_key,
+              a.size_bytes AS size_bytes, a.media_type AS media_type, a.created_at AS created_at
+       FROM resource r
+       JOIN asset a ON a.id = r.asset_id
+       WHERE r.id = ?`,
+    )
+    .get(resourceId) as AssetRow | undefined
+  return row === undefined ? null : mapAssetRow(row)
+}
+
 export interface InsertAssetParams {
   readonly id: string
   readonly sha256: string

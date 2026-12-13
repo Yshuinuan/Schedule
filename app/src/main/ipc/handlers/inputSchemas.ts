@@ -393,6 +393,11 @@ export const resourceListForItemSchema = z.object({
   itemId: idSchema,
 })
 
+/** `resource.open` 入参：交给系统程序/浏览器打开。 */
+export const resourceOpenSchema = z.object({
+  resourceId: idSchema,
+})
+
 /** `resource.delete` 入参（expectedVersion 为契约预留字段，0008 的 resource 无版本列）。 */
 export const resourceDeleteSchema = z.object({
   resourceId: idSchema,
