@@ -110,6 +110,9 @@ export function getWorkTotals(db: SqliteDatabase, itemId: string): WorkTotalsDto
   return {
     actualMin: row.actual_min,
     workLogCount: row.work_log_count,
+    // 值 = 0；为什么暂不完整：本函数只查 work_log，plannedMin 需要 plan_block 汇总；
+    // 谁替换：P1x 实现「已安排时长」后把 plan_block 合计并入 WorkTotalsDto，删除本占位（p0ac 兼容补丁）。
+    plannedMin: 0,
   }
 }
 

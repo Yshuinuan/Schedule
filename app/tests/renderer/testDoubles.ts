@@ -62,6 +62,7 @@ import type {
   TimerTogglesInput,
   TransitionInput,
   TransitionResult,
+  UpdateDeadlineInput,
   WorkLogDto,
   WorkLogInput,
 } from '../../src/shared/api'
@@ -211,7 +212,13 @@ export function makeDetail(
     totals: {
       actualMin: workLogs.reduce((sum, workLog) => sum + (workLog.minutes ?? 0), 0),
       workLogCount: workLogs.length,
+      // 值 = 0；为什么暂不完整：替身未模拟 plan_block 汇总；
+      // 谁替换：P2v 需要已安排时长样本时显式传入 overrides.totals.plannedMin，删除本占位（p0ac 兼容补丁）。
+      plannedMin: 0,
     },
+    // 值 = 空数组；为什么暂不完整：替身未模拟该事项的弹性块；
+    // 谁替换：P2v 需要样本时显式传入 overrides.plannedBlocks，删除本占位（p0ac 兼容补丁）。
+    plannedBlocks: [],
   }
 }
 
@@ -455,6 +462,7 @@ export interface MockApiCalls {
   listArchived: number
   restore: number
   delete: number
+  updateDeadline: number
   calendarRange: number
   calendarSaveEvent: number
   calendarDeleteEvent: number
@@ -519,6 +527,7 @@ export interface MockApiState {
   lastSkipSeriesInput: { seriesId: string; originDay: Day } | null
   lastRestoreInput: RestoreInput | null
   lastDeleteInput: DeleteInput | null
+  lastUpdateDeadlineInput: UpdateDeadlineInput | null
   lastRangeInput: { startDay: Day; endDay: Day } | null
   lastSaveEventInput: SaveEventInput | null
   lastDeleteEventInput: { id: string; expectedVersion: number } | null
@@ -582,6 +591,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     listArchived: 0,
     restore: 0,
     delete: 0,
+    updateDeadline: 0,
     calendarRange: 0,
     calendarSaveEvent: 0,
     calendarDeleteEvent: 0,
@@ -644,6 +654,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastSkipSeriesInput: null,
     lastRestoreInput: null,
     lastDeleteInput: null,
+    lastUpdateDeadlineInput: null,
     lastRangeInput: null,
     lastSaveEventInput: null,
     lastDeleteEventInput: null,
@@ -710,10 +721,13 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     return { ...book }
   }
 
-  function totals(): { actualMin: number; workLogCount: number } {
+  function totals(): { actualMin: number; workLogCount: number; plannedMin: number } {
     return {
       actualMin: workLogs.reduce((sum, workLog) => sum + (workLog.minutes ?? 0), 0),
       workLogCount: workLogs.length,
+      // 值 = 0；为什么暂不完整：替身未模拟 plan_block；
+      // 谁替换：P2v 需要已安排时长样本时覆盖本方法/返回值，删除本占位（p0ac 兼容补丁）。
+      plannedMin: 0,
     }
   }
 
@@ -794,6 +808,9 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
           changes: changes.map((change) => ({ ...change })),
           workLogs: workLogs.map((workLog) => ({ ...workLog })),
           totals: totals(),
+          // 值 = 空数组；为什么暂不完整：替身未模拟该事项的弹性块；
+          // 谁替换：P2v 需要样本时覆盖，删除本占位（p0ac 兼容补丁）。
+          plannedBlocks: [],
         })
       },
       listArchived: async () => {
@@ -812,6 +829,12 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.delete += 1
         state.lastDeleteInput = input
         return ok(undefined)
+      },
+      updateDeadline: async (input) => {
+        calls.updateDeadline += 1
+        state.lastUpdateDeadlineInput = input
+        // 占位：按契约只改 dueDay 与 version+1（不动状态/归档/排期）；需要其它样本时覆盖此方法。
+        return ok({ ...item, dueDay: input.dueDay, version: input.expectedVersion + 1 })
       },
     },
     board: {
@@ -1451,6 +1474,9 @@ export class FakeBoardSource implements BoardDataSource {
     const totals = {
       actualMin: workLogs.reduce((sum, log) => sum + (log.minutes ?? 0), 0),
       workLogCount: workLogs.length,
+      // 值 = 0；为什么暂不完整：替身未模拟 plan_block；
+      // 谁替换：P2v 需要已安排时长样本时覆盖，删除本占位（p0ac 兼容补丁）。
+      plannedMin: 0,
     }
     this.detailResult = { ...this.detailResult, workLogs, totals }
     return { workLog, totals }

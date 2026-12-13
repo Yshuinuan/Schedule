@@ -137,6 +137,15 @@ app/
   读模型必须能区分（数据库规范要求），不得把未填归一成 0。**
   `target` 直接用 `TaskStatus` 联合类型，`pending` 即「撤销完成 / 撤销取消」，
   没有独立的 `undo` 枚举。由 P1d 实现、P2e 消费。
+- **期限编辑与已安排时长契约（P0ac 增补，验收修复 B）**：
+  - `item.updateDeadline({ itemId, dueDay: Day | null, expectedVersion })` → `ItemDto`：
+    `dueDay = null` = 清除期限；**只改 `due_day` 并 `version + 1`**，不动状态 / 归档 / 排期
+    （board_card、plan_block、series 保持原样）；允许补记过去日期（合法本地日期即可）；
+    非法日期 → `INVALID_INPUT`，版本不符 → `STALE_VERSION`。
+  - `ItemDetailDto` 增 `plannedBlocks: PlanBlockDto[]`（该事项的弹性块，按 `startLocal` 升序，同时刻按 id）。
+  - `WorkTotalsDto` 增 `plannedMin: number`：**已安排弹性块时长合计（分钟），不含实际投入**；
+    块增删只影响 `plannedMin`，**`actualMin` 不受影响**（两个口径独立，UI 不要混用）。
+    由 P1x 实现、P2v 消费。
 - **便签本契约（P0f 增补）**：新增 `book` 域五条命令——
   `book.create(CreateBookInput) → BookSummaryDto`（标题 trim 1–200，可选正文 / 截止 / 优先级，
   可带 `children: string[]` 快速列表，上限 50 项逐项 trim 非空）、`book.addChild({ bookId, title }) →
@@ -382,9 +391,9 @@ app/
    这组用例全部用确定性 `mockAdapter`，覆盖查询直执/写操作只出计划、版本锁
    `STALE_VERSION`、同 step 幂等重放、`clearSession` 不碰记忆与简报、Key 脱敏等。
 
-- **`src/shared/channels.ts`**：70 个通道名常量（`app.today`、`item.createPlainNote`、
+- **`src/shared/channels.ts`**：71 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
+  `item.listArchived`、`item.restore`、`item.delete`、`item.updateDeadline`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
   `document.create/save/detail/archive`、

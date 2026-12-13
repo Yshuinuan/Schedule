@@ -19,6 +19,7 @@ export const CHANNELS = {
     listArchived: 'item.listArchived',
     restore: 'item.restore',
     delete: 'item.delete',
+    updateDeadline: 'item.updateDeadline',
   },
   board: {
     get: 'board.get',
@@ -127,6 +128,7 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.item.listArchived,
   CHANNELS.item.restore,
   CHANNELS.item.delete,
+  CHANNELS.item.updateDeadline,
   CHANNELS.board.get,
   CHANNELS.board.place,
   CHANNELS.board.move,

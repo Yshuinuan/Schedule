@@ -323,6 +323,9 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     return {
       actualMin: workLogs.reduce((sum, workLog) => sum + (workLog.minutes ?? 0), 0),
       workLogCount: workLogs.length,
+      // 值 = 0；为什么暂不完整：内存数据源尚未接 plan_block 汇总；
+      // 谁替换：P2v 实现「已安排时长」后改为按 db.blocks 算块时长合计，删除本占位（p0ac 兼容补丁）。
+      plannedMin: 0,
     }
   }
 
@@ -789,6 +792,9 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         changes: sortChanges(db.changes.filter((change) => change.itemId === itemId)),
         workLogs: sortWorkLogs(db.workLogs.filter((workLog) => workLog.itemId === itemId)),
         totals: totalsFor(itemId),
+        // 值 = 空数组；为什么暂不完整：内存数据源尚未按事项查 db.blocks；
+        // 谁替换：P2v 实现后改为按 startLocal 升序返回该事项的块，删除本占位（p0ac 兼容补丁）。
+        plannedBlocks: [],
       })
     },
 

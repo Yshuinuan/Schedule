@@ -99,7 +99,7 @@ describe('详情面板：打开与记录投入', () => {
       nextStep: '',
     })
     expect(source.calls.detail).toBe(2)
-    expect(store.detail?.totals).toEqual({ actualMin: 45, workLogCount: 1 })
+    expect(store.detail?.totals).toEqual({ actualMin: 45, workLogCount: 1, plannedMin: 0 })
     expect(store.detail?.workLogs).toHaveLength(1)
     expect(store.detailSaving).toBe(false)
     expect(store.detailError).toBeNull()
@@ -114,7 +114,7 @@ describe('详情面板：打开与记录投入', () => {
     const ok = await store.recordWork({ itemId: 'item-1', workDay: TEST_DAY, minutes: 30 })
     expect(ok).toBe(false)
     expect(store.detailError).toBe('数据库不可用：数据库文件被占用')
-    expect(store.detail?.totals).toEqual({ actualMin: 0, workLogCount: 0 })
+    expect(store.detail?.totals).toEqual({ actualMin: 0, workLogCount: 0, plannedMin: 0 })
     expect(store.detailSaving).toBe(false)
   })
 })

@@ -149,7 +149,7 @@ describe('Result<T> 解包', () => {
       outcome: '完成第一章',
     })
     expect(state.lastRecordInput?.outcome).toBe('完成第一章')
-    expect(recorded.totals).toEqual({ actualMin: 45, workLogCount: 1 })
+    expect(recorded.totals).toEqual({ actualMin: 45, workLogCount: 1, plannedMin: 0 })
 
     const detail = await source.detail('item-1')
     expect(detail.item.id).toBe('item-1')

@@ -307,10 +307,10 @@ describe('memoryDataSource：按日状态 / transition / record / detail', () =>
       minutes: null,
       outcome: '只写复盘',
     })
-    expect(third.totals).toEqual({ actualMin: 105, workLogCount: 3 })
+    expect(third.totals).toEqual({ actualMin: 105, workLogCount: 3, plannedMin: 0 })
 
     const detail = await source.detail(task.id)
-    expect(detail.totals).toEqual({ actualMin: 105, workLogCount: 3 })
+    expect(detail.totals).toEqual({ actualMin: 105, workLogCount: 3, plannedMin: 0 })
     expect(detail.workLogs.map((workLog) => workLog.workDay)).toEqual([YESTERDAY, TODAY, TODAY])
     expect(detail.workLogs[1]?.minutes).toBe(45)
     expect(detail.workLogs[2]?.minutes).toBeNull()
@@ -342,7 +342,7 @@ describe('memoryDataSource：按日状态 / transition / record / detail', () =>
 
     const detail = await source.detail(task.id)
     expect(detail.item.status).toBe('pending')
-    expect(detail.totals).toEqual({ actualMin: 60, workLogCount: 1 })
+    expect(detail.totals).toEqual({ actualMin: 60, workLogCount: 1, plannedMin: 0 })
     expect(detail.changes.map((change) => change.toState)).toEqual(['done', 'pending'])
     const view = await source.getBoard(TODAY)
     expect(view.itemsById[task.id]?.statusOnDay).toBe('pending')

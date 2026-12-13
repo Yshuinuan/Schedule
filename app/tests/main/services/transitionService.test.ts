@@ -144,13 +144,13 @@ describe('item.transition', () => {
       outcome: '掌握坐标变换',
     })
 
-    expect(first.totals).toEqual({ actualMin: 60, workLogCount: 1 })
-    expect(second.totals).toEqual({ actualMin: 105, workLogCount: 2 })
+    expect(first.totals).toEqual({ actualMin: 60, workLogCount: 1, plannedMin: 0 })
+    expect(second.totals).toEqual({ actualMin: 105, workLogCount: 2, plannedMin: 0 })
 
     const beforeUndo = activity.detail(task.id)
     expect(beforeUndo.item.status).toBe('done')
     expect(beforeUndo.item.archived).toBe(true)
-    expect(beforeUndo.totals).toEqual({ actualMin: 105, workLogCount: 2 })
+    expect(beforeUndo.totals).toEqual({ actualMin: 105, workLogCount: 2, plannedMin: 0 })
 
     const undone = activity.transition({
       itemId: task.id,
@@ -163,7 +163,7 @@ describe('item.transition', () => {
 
     // 撤销只改状态，不动已记录的实际投入。
     const afterUndo = activity.detail(task.id)
-    expect(afterUndo.totals).toEqual({ actualMin: 105, workLogCount: 2 })
+    expect(afterUndo.totals).toEqual({ actualMin: 105, workLogCount: 2, plannedMin: 0 })
     expect(afterUndo.workLogs.map((log) => log.workDay)).toEqual([TEST_DAY_PREV, TEST_DAY])
     expect(afterUndo.workLogs.map((log) => log.minutes)).toEqual([60, 45])
     expect(afterUndo.changes.map((change) => change.toState)).toEqual(['done', 'pending'])
@@ -273,7 +273,7 @@ describe('item.record', () => {
       activity: '只写复盘不填分钟',
     })
     expect(nullLog.workLog.minutes).toBeNull()
-    expect(nullLog.totals).toEqual({ actualMin: 0, workLogCount: 1 })
+    expect(nullLog.totals).toEqual({ actualMin: 0, workLogCount: 1, plannedMin: 0 })
 
     temp.clock.setInstant(new Date(2026, 11, 10, 10, 0, 0))
     const zeroLog = activity.record({
@@ -283,7 +283,7 @@ describe('item.record', () => {
       outcome: '明确记录零分钟',
     })
     expect(zeroLog.workLog.minutes).toBe(0)
-    expect(zeroLog.totals).toEqual({ actualMin: 0, workLogCount: 2 })
+    expect(zeroLog.totals).toEqual({ actualMin: 0, workLogCount: 2, plannedMin: 0 })
 
     // 库里 NULL 与 0 保持不同。
     const rows = temp.db
@@ -301,7 +301,7 @@ describe('item.record', () => {
     activity.record({ itemId: task.id, workDay: TEST_DAY_PREV, minutes: 30 })
     activity.record({ itemId: task.id, workDay: TEST_DAY, minutes: null, activity: '复盘' })
     const third = activity.record({ itemId: task.id, workDay: TEST_DAY, minutes: 0 })
-    expect(third.totals).toEqual({ actualMin: 30, workLogCount: 3 })
+    expect(third.totals).toEqual({ actualMin: 30, workLogCount: 3, plannedMin: 0 })
   })
 
   it('文本字段 trim 后保存；全空记录 → INVALID_INPUT', () => {
@@ -412,7 +412,7 @@ describe('item.detail', () => {
       [TEST_DAY_PREV, '2026-12-10T03:00:00.000Z'],
       [TEST_DAY, '2026-12-10T01:00:00.000Z'],
     ])
-    expect(detail.totals).toEqual({ actualMin: 30, workLogCount: 2 })
+    expect(detail.totals).toEqual({ actualMin: 30, workLogCount: 2, plannedMin: 0 })
   })
 
   it('事项不存在 → INVALID_INPUT', () => {

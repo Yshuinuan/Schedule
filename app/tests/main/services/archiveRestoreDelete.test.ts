@@ -113,7 +113,7 @@ describe('item.restore：恢复归档项', () => {
 
     // 投入与历史记录全部保留。
     const detail = activity.detail(task.id)
-    expect(detail.totals).toEqual({ actualMin: 75, workLogCount: 2 })
+    expect(detail.totals).toEqual({ actualMin: 75, workLogCount: 2, plannedMin: 0 })
     expect(detail.workLogs.map((log) => log.workDay)).toEqual([TEST_DAY_PREV, TEST_DAY])
     expect(detail.changes.map((change) => change.toState)).toEqual(['done', 'pending'])
 

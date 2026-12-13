@@ -55,6 +55,17 @@ export interface RemoveCardInput { day: Day; itemId: string }
 export interface RestoreInput { itemId: string; expectedVersion: number }
 export interface DeleteInput { itemId: string; expectedVersion: number }
 
+/**
+ * 任务端改/清期限（`item.updateDeadline`）：只改 `due_day` 并 `version + 1`，
+ * **不动状态 / 归档 / 排期（board_card、plan_block、series 都保持原样）**；
+ * `dueDay = null` = 清除期限；允许补记过去日期（合法本地日期即可），非法 → `INVALID_INPUT`。
+ */
+export interface UpdateDeadlineInput {
+  itemId: string;
+  dueDay: Day | null;
+  expectedVersion: number;
+}
+
 export interface TransitionInput {
   itemId: string;
   target: TaskStatus;                        // 'done' | 'cancelled' | 'pending'（pending = 撤销完成/撤销取消）
@@ -84,13 +95,21 @@ export interface WorkLogDto {
   activity: string; outcome: string; difficulty: string; nextStep: string;
   createdAt: string;
 }
-export interface WorkTotalsDto { actualMin: number; workLogCount: number }
+/**
+ * 事项详情的工作量汇总。
+ * - `actualMin`：实际投入分钟合计（来自 work_log，`minutes=null` 不计入、0 计 0）；
+ * - `workLogCount`：记录条数；
+ * - `plannedMin`：**已安排弹性块时长合计（分钟）**——只按 `plan_block` 计算，**不含实际投入**；
+ *   块增删只影响 `plannedMin`，**不影响 `actualMin`**（两者独立口径，UI 不要混用）。
+ */
+export interface WorkTotalsDto { actualMin: number; workLogCount: number; plannedMin: number }
 export interface RecordResult { workLog: WorkLogDto; totals: WorkTotalsDto }
 export interface ItemDetailDto {
   item: ItemDto;
   changes: TaskChangeDto[];                  // 按 effectiveDay, seq 升序
   workLogs: WorkLogDto[];                    // 按 workDay, createdAt 升序
   totals: WorkTotalsDto;
+  plannedBlocks: PlanBlockDto[];             // 该事项的弹性时间块，按 startLocal 升序（同时刻按 id 升序稳定）
 }
 
 export interface ArchivedItemsDto {
@@ -624,6 +643,14 @@ export interface AppApi {
      * - `expectedVersion` 与服务端版本不符 → `STALE_VERSION`，`conflict` 带最新事项。
      */
     delete(input: DeleteInput): Promise<Result<void>>;
+    /**
+     * 改/清事项期限（任务端排期入口）。
+     * - `dueDay = null` = 清除期限；允许补记过去的日期。
+     * - **只改 `due_day` 并 `version + 1`**：不动状态、归档、板上卡片、弹性块、重复规则；
+     *   返回更新后的 `ItemDto`（详情里的 work_log / 排期不变）。
+     * - `dueDay` 非法 → `INVALID_INPUT`；`expectedVersion` 不符 → `STALE_VERSION`（`conflict` 带最新事项）。
+     */
+    updateDeadline(input: UpdateDeadlineInput): Promise<Result<ItemDto>>;
   };
   board: {
     get(day: Day): Promise<Result<BoardSnapshotDto>>;

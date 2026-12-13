@@ -301,7 +301,16 @@ describe('board store：详情面板的本名回退', () => {
       item: child,
       changes: [],
       workLogs: [],
-      totals: { actualMin: 0, workLogCount: 0 },
+      totals: {
+        actualMin: 0,
+        workLogCount: 0,
+        // 值 = 0；为什么暂不完整：本用例只测 parentTitle，未涉及 plan_block；
+        // 谁替换：P2v 需要已安排时长断言时显式给值，删除本占位（p0ac 兼容补丁）。
+        plannedMin: 0,
+      },
+      // 值 = 空数组；为什么暂不完整：本用例只测 parentTitle，未涉及弹性块；
+      // 谁替换：P2v 需要 blocks 样本时显式传入，删除本占位（p0ac 兼容补丁）。
+      plannedBlocks: [],
     }
     await store.init(source)
     source.bookDetailResult = makeBookDetail([child])

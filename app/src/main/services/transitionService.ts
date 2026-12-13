@@ -255,6 +255,9 @@ export function createItemActivityService({
         changes: listChangesByItem(db, item.id),
         workLogs: listWorkLogsByItem(db, item.id),
         totals: getWorkTotals(db, item.id),
+        // 值 = 空数组；为什么暂不完整：详情读模型尚未查询 plan_block；
+        // 谁替换：P1x 实现 plannedBlocks（按 startLocal 升序）后删除本占位（p0ac 兼容补丁）。
+        plannedBlocks: [],
       }
     },
   }

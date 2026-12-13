@@ -64,6 +64,8 @@ const api: WindowApi = {
     listArchived: () => invoke<ArchivedItemsDto>(CHANNELS.item.listArchived),
     restore: (input) => invokeWithInput<RestoreResult, typeof input>(CHANNELS.item.restore, input),
     delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.item.delete, input),
+    updateDeadline: (input) =>
+      invokeWithInput<ItemDto, typeof input>(CHANNELS.item.updateDeadline, input),
   },
   board: {
     get: (day) => invokeWithInput<BoardSnapshotDto, Day>(CHANNELS.board.get, day),

@@ -290,7 +290,7 @@ describe('计数与汇总', () => {
     activity.record({ itemId: childB.id, workDay: TEST_DAY, minutes: 20 })
 
     // 单个子任务自身的汇总仍正确（75）。
-    expect(activity.detail(childA.id).totals).toEqual({ actualMin: 75, workLogCount: 2 })
+    expect(activity.detail(childA.id).totals).toEqual({ actualMin: 75, workLogCount: 2, plannedMin: 0 })
 
     const summary = books.detail(book.id).book
     expect(summary.actualMinTotal).toBe(95)
