@@ -10,6 +10,7 @@ import type { AiDataSource } from './AiDataSource'
 import type { BackgroundDataSource } from './BackgroundDataSource'
 import type { BoardDataSource } from './BoardDataSource'
 import type { CalendarDataSource } from './CalendarDataSource'
+import type { DecorDataSource } from './DecorDataSource'
 import type { ResourceDataSource } from './ResourceDataSource'
 import type { TimerDataSource } from './TimerDataSource'
 import { createIpcAiDataSource } from './aiIpcDataSource'
@@ -18,6 +19,8 @@ import { createIpcBackgroundDataSource } from './backgroundIpcDataSource'
 import { createMemoryBackgroundDataSource } from './backgroundMemoryDataSource'
 import { createIpcCalendarDataSource } from './calendarIpcDataSource'
 import { createMemoryCalendarDataSource } from './calendarMemoryDataSource'
+import { createIpcDecorDataSource } from './decorIpcDataSource'
+import { createMemoryDecorDataSource } from './decorMemoryDataSource'
 import { createIpcDataSource } from './ipcDataSource'
 import { createMemoryDataSource } from './memoryDataSource'
 import { createIpcResourceDataSource } from './resourceIpcDataSource'
@@ -55,6 +58,16 @@ export function createBackgroundDataSource(
 
 /** 白板背景编辑实际使用的单例。 */
 export const backgroundDataSource: BackgroundDataSource = createBackgroundDataSource()
+
+/** 装饰数据源：有 window.api 走 IPC，否则内存兜底。 */
+export function createDecorDataSource(
+  api: AppApi | undefined = readInjectedApi(),
+): DecorDataSource {
+  return api ? createIpcDecorDataSource(api) : createMemoryDecorDataSource()
+}
+
+/** 白板装饰实际使用的单例。 */
+export const decorDataSource: DecorDataSource = createDecorDataSource()
 
 export function createCalendarDataSource(
   api: AppApi | undefined = readInjectedApi(),

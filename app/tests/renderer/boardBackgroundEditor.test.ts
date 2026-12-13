@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import BoardBackgroundEditor from '../../src/renderer/components/BoardBackgroundEditor.vue'
 import { useBackgroundStore } from '../../src/renderer/stores/background'
-import { FakeBackgroundSource, makeZonePreset, TEST_DAY } from './testDoubles'
+import { FakeBackgroundSource, FakeDecorSource, makePickedImage, makeZonePreset, TEST_DAY } from './testDoubles'
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -12,9 +12,11 @@ async function setup() {
   setActivePinia(createPinia())
   const store = useBackgroundStore()
   const source = new FakeBackgroundSource()
+  const decor = new FakeDecorSource()
   store.setSource(source)
+  store.setDecorSource(decor)
   await store.openEdit(TEST_DAY)
-  return { store, source }
+  return { store, source, decor }
 }
 
 function mountEditor(store: ReturnType<typeof useBackgroundStore>) {
@@ -114,16 +116,72 @@ describe('BoardBackgroundEditor：分区绘制与面板', () => {
     wrapper.unmount()
   })
 
-  it('装饰页签显示占位；Esc 完成编辑并保存', async () => {
+  it('装饰：添加图片、列表层级、等比缩放、删除与保存', async () => {
+    const { store, decor } = await setup()
+    decor.picked = makePickedImage({ assetId: 'asset-1', width: 1200, height: 800 })
+    const wrapper = mountEditor(store)
+    mockRect('[data-board-background]', wrapper as unknown as ReturnType<typeof mount>)
+    await wrapper.find('[data-bg-tab="decor"]').trigger('click')
+    await wrapper.find('[data-decor-add]').trigger('click')
+    await flush()
+    expect(store.decorEntries).toHaveLength(1)
+    expect(wrapper.find('[data-decor-row]').exists()).toBe(true)
+    expect(wrapper.find('[data-edit-decor-id] img').attributes('src')).toMatch(/^asset:\/\//)
+    const first = store.decorEntries[0]!
+    expect(first.w).toBeCloseTo(0.3)
+    expect(first.h).toBeGreaterThan(0)
+    // 等比缩放：newH = newW * origH / origW。
+    const canvas = wrapper.find('[data-board-background]').element as HTMLElement
+    canvas.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+    const handle = wrapper.find('[data-decor-resize]').element
+    const startX = first.x + first.w
+    const startY = first.y + first.h
+    handle.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: startX * 1000,
+        clientY: startY * 600,
+      }),
+    )
+    window.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: (startX + 0.1) * 1000, clientY: startY * 600 }),
+    )
+    window.dispatchEvent(
+      new MouseEvent('pointerup', { bubbles: true, clientX: (startX + 0.1) * 1000, clientY: startY * 600 }),
+    )
+    await flush()
+    const resized = store.decorEntries[0]!
+    expect(resized.w).toBeCloseTo(first.w + 0.1)
+    expect(resized.h / resized.w).toBeCloseTo(first.h / first.w)
+
+    await wrapper.find('[data-decor-delete]').trigger('click')
+    expect(store.decorEntries).toHaveLength(0)
+    store.createDecor(makePickedImage(), { x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await wrapper.find('[data-bg-save]').trigger('click')
+    await flush()
+    expect(decor.calls.saveToday).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('装饰页签：今天可添加、历史只读提示；Esc 完成编辑并保存', async () => {
     const { store, source } = await setup()
-    store.createZone({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
     const wrapper = mountEditor(store)
     await wrapper.find('[data-bg-tab="decor"]').trigger('click')
     expect(store.tab).toBe('decor')
-    expect(wrapper.find('[data-bg-decor-tab]').text()).toContain('下一段')
+    expect(wrapper.find('[data-decor-add]').exists()).toBe(true)
+    expect(wrapper.find('[data-decor-empty]').exists()).toBe(true)
+    wrapper.unmount()
+
+    await store.openEdit('2026-12-11', TEST_DAY)
+    const readonly = mountEditor(store)
+    await readonly.find('[data-bg-tab="decor"]').trigger('click')
+    expect(readonly.find('[data-decor-readonly]').text()).toContain('装饰可在今日白板调整')
+    expect(readonly.find('[data-decor-add]').exists()).toBe(false)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await vi.waitFor(() => expect(store.editOpen).toBe(false))
-    expect(source.calls.replaceZones).toBe(1)
-    wrapper.unmount()
+    readonly.unmount()
+    expect(source.calls.replaceZones).toBe(0)
   })
 })

@@ -7,7 +7,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type { Day, ZoneDto } from '../../shared/api'
 import { ZONE_COLORS, useBackgroundStore } from '../stores/background'
-
 const props = defineProps<{ day: Day; active: boolean }>()
 
 const store = useBackgroundStore()
@@ -36,6 +35,23 @@ type Gesture =
       originW: number
       originH: number
     }
+  | {
+      kind: 'decor-move'
+      id: string
+      startX: number
+      startY: number
+      originX: number
+      originY: number
+    }
+  | {
+      kind: 'decor-resize'
+      id: string
+      startX: number
+      originW: number
+      originH: number
+      canvasWidth: number
+      canvasHeight: number
+    }
 
 let gesture: Gesture | null = null
 
@@ -55,6 +71,15 @@ function zoneStyle(zone: ZoneDto): Record<string, string> {
     width: `${zone.w * 100}%`,
     height: `${zone.h * 100}%`,
     background: zone.color,
+  }
+}
+
+function decorStyle(entry: { x: number; y: number; w: number; h: number }): Record<string, string> {
+  return {
+    left: `${entry.x * 100}%`,
+    top: `${entry.y * 100}%`,
+    width: `${entry.w * 100}%`,
+    height: `${entry.h * 100}%`,
   }
 }
 
@@ -129,6 +154,23 @@ function onPointerMove(event: PointerEvent): void {
     })
     return
   }
+  if (gesture.kind === 'decor-move') {
+    store.updateDecor(gesture.id, {
+      x: gesture.originX + (point.x - gesture.startX),
+      y: gesture.originY + (point.y - gesture.startY),
+    })
+    return
+  }
+  if (gesture.kind === 'decor-resize') {
+    const targetW = gesture.originW + (point.x - gesture.startX)
+    // 等比缩放：保持图片像素宽高比 —— 相对 w/h 同用一块画布，故 newH = newW * origH / origW。
+    const targetH = (targetW * gesture.originH) / gesture.originW
+    store.updateDecor(gesture.id, {
+      w: targetW,
+      h: targetH,
+    })
+    return
+  }
   store.updateZone(gesture.id, {
     w: gesture.originW + (point.x - gesture.startX),
     h: gesture.originH + (point.y - gesture.startY),
@@ -156,6 +198,78 @@ function onPointerCancel(): void {
   gesture = null
   draftRect.value = null
 }
+
+function onDecorPointerDown(event: PointerEvent, decorId: string): void {
+  if (!store.editOpen || event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const point = ratio(event)
+  if (!point) return
+  const entry = store.decorEntries.find((candidate) => candidate.decorId === decorId)
+  if (!entry) return
+  store.selectDecor(decorId)
+  gesture = {
+    kind: 'decor-move',
+    id: decorId,
+    startX: point.x,
+    startY: point.y,
+    originX: entry.x,
+    originY: entry.y,
+  }
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', onPointerUp, { once: true })
+  window.addEventListener('pointercancel', onPointerCancel, { once: true })
+}
+
+function onDecorResizeDown(event: PointerEvent, decorId: string): void {
+  if (!store.editOpen || event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const point = ratio(event)
+  const rect = rootEl.value?.getBoundingClientRect()
+  const entry = store.decorEntries.find((candidate) => candidate.decorId === decorId)
+  if (!point || !rect || !entry) return
+  store.selectDecor(decorId)
+  gesture = {
+    kind: 'decor-resize',
+    id: decorId,
+    startX: point.x,
+    originW: entry.w,
+    originH: entry.h,
+    canvasWidth: rect.width,
+    canvasHeight: rect.height,
+  }
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', onPointerUp, { once: true })
+  window.addEventListener('pointercancel', onPointerCancel, { once: true })
+}
+
+async function onAddDecor(): Promise<void> {
+  const picked = await store.pickDecorImage()
+  if (picked === null) return
+  const rect = rootEl.value?.getBoundingClientRect()
+  const canvasWidth = rect?.width ?? 1000
+  const canvasHeight = rect?.height ?? 600
+  const widthRatio = 0.3
+  const imageRatio =
+    picked.width !== null && picked.height !== null && picked.width > 0
+      ? picked.height / picked.width
+      : 0.66
+  let w = widthRatio
+  let h = (widthRatio * canvasWidth * imageRatio) / canvasHeight
+  if (h > 0.6) {
+    h = 0.6
+    w = (h * canvasHeight) / (imageRatio * canvasWidth)
+  }
+  store.createDecor(picked, {
+    x: Math.min(Math.max((1 - w) / 2, 0), 1 - w),
+    y: Math.min(Math.max((1 - h) / 2, 0), 1 - h),
+    w,
+    h,
+  })
+}
+
+const decorRows = computed(() => [...store.decorEntries].reverse())
 
 async function onSavePreset(): Promise<void> {
   const name = presetName.value.trim()
@@ -229,6 +343,19 @@ const selected = computed(() => store.selectedZone)
       </div>
     </div>
 
+    <div v-if="!store.editOpen" class="board-bg__decor" data-board-decor aria-hidden="true">
+      <img
+        v-for="entry in store.decorEntries"
+        :key="entry.decorId"
+        class="board-bg__decor-image"
+        :style="decorStyle(entry)"
+        :src="entry.url"
+        alt=""
+        draggable="false"
+        :data-decor-id="entry.decorId"
+      />
+    </div>
+
     <!-- 编辑态：只命中背景的覆盖层；便签仍在原位但不接收点击。 -->
     <div v-if="store.editOpen" class="board-bg__editor" data-board-background-editor>
       <div
@@ -250,6 +377,23 @@ const selected = computed(() => store.selectedZone)
             class="board-bg__resize"
             data-zone-resize
             @pointerdown="onZoneResizeDown($event, zone)"
+          ></span>
+        </div>
+        <div
+          v-for="entry in store.decorEntries"
+          :key="entry.decorId"
+          class="board-bg__edit-decor"
+          :class="{ 'is-selected': store.decorSelectedId === entry.decorId }"
+          :style="decorStyle(entry)"
+          :data-edit-decor-id="entry.decorId"
+          @pointerdown="onDecorPointerDown($event, entry.decorId)"
+        >
+          <img class="board-bg__decor-image" :src="entry.url" alt="" draggable="false" />
+          <span
+            v-if="store.decorSelectedId === entry.decorId"
+            class="board-bg__decor-resize"
+            data-decor-resize
+            @pointerdown="onDecorResizeDown($event, entry.decorId)"
           ></span>
         </div>
         <div
@@ -291,7 +435,58 @@ const selected = computed(() => store.selectedZone)
         </header>
 
         <div v-if="store.tab === 'decor'" class="board-bg__body" data-bg-decor-tab>
-          <p class="board-bg__hint">装饰编辑将在下一段开放。</p>
+          <p v-if="store.decorLoading" class="board-bg__hint" data-decor-loading>正在读取装饰…</p>
+          <p v-else-if="store.decorError !== null" class="board-bg__error" data-decor-error>
+            {{ store.decorError }}
+          </p>
+          <p v-if="!store.decorEditable" class="board-bg__warn" data-decor-readonly>
+            装饰可在今日白板调整；当前日期只读。
+          </p>
+          <template v-else>
+            <button class="board-bg__button" data-decor-add type="button" @click="onAddDecor">
+              添加图片
+            </button>
+            <p class="board-bg__hint" data-decor-shared-note>
+              调整装饰会应用于今天及以后；历史板保留各自旧版。
+            </p>
+          </template>
+          <p v-if="store.decorEntries.length === 0" class="board-bg__hint" data-decor-empty>
+            还没有装饰图片
+          </p>
+          <ul v-else class="board-bg__presets" data-decor-list>
+            <li
+              v-for="entry in decorRows"
+              :key="entry.decorId"
+              class="board-bg__decor-row"
+              :class="{ 'is-selected': store.decorSelectedId === entry.decorId }"
+              data-decor-row
+              :data-decor-row-id="entry.decorId"
+              @click="store.selectDecor(entry.decorId)"
+            >
+              <img class="board-bg__decor-thumb" :src="entry.url" alt="" />
+              <span class="board-bg__preset-name">装饰</span>
+              <div class="board-bg__row">
+                <button class="board-bg__button" data-decor-up type="button" :disabled="!store.decorEditable" @click.stop="store.moveDecor(entry.decorId, 1)">
+                  上移
+                </button>
+                <button class="board-bg__button" data-decor-down type="button" :disabled="!store.decorEditable" @click.stop="store.moveDecor(entry.decorId, -1)">
+                  下移
+                </button>
+                <button
+                  class="board-bg__button board-bg__button--danger"
+                  data-decor-delete
+                  type="button"
+                  :disabled="!store.decorEditable"
+                  @click.stop="store.removeDecor(entry.decorId)"
+                >
+                  删除
+                </button>
+              </div>
+            </li>
+          </ul>
+          <p v-if="store.decorNotice !== null" class="board-bg__notice" data-decor-notice>
+            {{ store.decorNotice }}
+          </p>
         </div>
 
         <div v-else class="board-bg__body" data-bg-zone-tab>
@@ -467,6 +662,74 @@ const selected = computed(() => store.selectedZone)
   color: rgba(38, 54, 48, 0.72);
   font-family: var(--font-hand);
   font-size: var(--text-aux);
+}
+
+.board-bg__decor {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.board-bg__decor-image {
+  position: absolute;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  user-select: none;
+}
+
+.board-bg__edit-decor {
+  position: absolute;
+  z-index: 3;
+  cursor: move;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.board-bg__edit-decor.is-selected {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.board-bg__decor-resize {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--color-paper-white);
+  border-radius: 2px;
+  background: var(--color-accent);
+  cursor: nwse-resize;
+}
+
+.board-bg__decor-row {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 6px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.board-bg__decor-row.is-selected {
+  border-color: var(--color-accent);
+}
+
+.board-bg__decor-row > .board-bg__row {
+  grid-column: 1 / -1;
+}
+
+.board-bg__decor-thumb {
+  width: 26px;
+  height: 22px;
+  border-radius: 3px;
+  object-fit: cover;
 }
 
 .board-bg__editor {

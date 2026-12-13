@@ -21,7 +21,7 @@ import StickyNoteCard from '../components/StickyNoteCard.vue'
 import TaskDetailPanel from '../components/TaskDetailPanel.vue'
 import ToolDock from '../components/ToolDock.vue'
 import { useCardDrag } from '../composables/useCardDrag'
-import { boardDataSource, backgroundDataSource } from '../data'
+import { boardDataSource, backgroundDataSource, decorDataSource } from '../data'
 import { boardScheduleRows } from '../lib/boardSchedule'
 import { formatBoardDate } from '../lib/dateFormat'
 import type { CreateNotePayload } from '../lib/taskNote'
@@ -72,6 +72,7 @@ let docPress: { x: number; y: number } | null = null
 
 onMounted(() => {
   background.setSource(backgroundDataSource)
+  background.setDecorSource(decorDataSource)
   void store.init(boardDataSource)
 })
 
@@ -291,7 +292,7 @@ function onCanvasContextMenu(event: MouseEvent): void {
 function openBackgroundEditor(): void {
   backgroundMenu.value = null
   if (currentDay.value === '') return
-  void background.openEdit(currentDay.value)
+  void background.openEdit(currentDay.value, store.today)
 }
 
 function closeBackgroundMenu(): void {
@@ -757,6 +758,7 @@ function onNext(): void {
 
 .board__card-slot {
   position: absolute;
+  z-index: 2;
   cursor: grab;
   touch-action: none;
   user-select: none;

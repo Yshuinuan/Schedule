@@ -76,6 +76,7 @@ import type {
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
 import type { BackgroundDataSource } from '../../src/renderer/data/BackgroundDataSource'
+import type { DecorDataSource } from '../../src/renderer/data/DecorDataSource'
 import type { CalendarDataSource } from '../../src/renderer/data/CalendarDataSource'
 import type { AiDataSource } from '../../src/renderer/data/AiDataSource'
 import type { ResourceDataSource } from '../../src/renderer/data/ResourceDataSource'
@@ -2577,5 +2578,43 @@ export class FakeBackgroundSource implements BackgroundDataSource {
   async setDefaultPreset(presetId: string | null): Promise<void> {
     this.calls.setDefaultPreset += 1
     this.settingsResult.defaultPresetId = presetId
+  }
+}
+
+/** 可注入行为的装饰数据源替身。 */
+export class FakeDecorSource implements DecorDataSource {
+  listByDay: Record<Day, DecorEntryDto[]> = {}
+  picked: PickedImageDto = makePickedImage()
+  readonly calls = { list: 0, pickImage: 0, saveToday: 0 }
+  lastSaveInput: DecorInput[] | null = null
+  private seq = 0
+
+  async list(day: Day): Promise<DecorEntryDto[]> {
+    this.calls.list += 1
+    return [...(this.listByDay[day] ?? [])]
+  }
+
+  async pickImage(): Promise<PickedImageDto> {
+    this.calls.pickImage += 1
+    return { ...this.picked }
+  }
+
+  async saveToday(entries: DecorInput[]): Promise<DecorEntryDto[]> {
+    this.calls.saveToday += 1
+    this.lastSaveInput = entries
+    const saved = entries.map((entry, index) => {
+      this.seq += 1
+      return {
+        decorId: entry.decorId,
+        assetId: entry.assetId,
+        url: `asset://${'c'.repeat(64)}.png`,
+        x: entry.x,
+        y: entry.y,
+        w: entry.w,
+        h: entry.h,
+        zOrder: index,
+      }
+    })
+    return saved
   }
 }

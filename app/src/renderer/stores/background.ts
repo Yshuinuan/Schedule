@@ -2,9 +2,17 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import type { Day, ZoneDto, ZonePresetDto } from '../../shared/api'
+import type {
+  Day,
+  DecorEntryDto,
+  DecorInput,
+  PickedImageDto,
+  ZoneDto,
+  ZonePresetDto,
+} from '../../shared/api'
 import type { BackgroundDataSource } from '../data/BackgroundDataSource'
 import { toZoneInput } from '../data/BackgroundDataSource'
+import type { DecorDataSource } from '../data/DecorDataSource'
 
 export const ZONE_COLORS = [
   '#d9e8e2',
@@ -28,9 +36,11 @@ export interface ZoneRect {
 
 export const useBackgroundStore = defineStore('background', () => {
   let source: BackgroundDataSource | null = null
+  let decorSource: DecorDataSource | null = null
   const editOpen = ref(false)
   const tab = ref<BackgroundTab>('zone')
   const day = ref<Day>('')
+  const today = ref<Day>('')
   const zones = ref<ZoneDto[]>([])
   const selectedId = ref<string | null>(null)
   const dirty = ref(false)
@@ -38,6 +48,16 @@ export const useBackgroundStore = defineStore('background', () => {
   const saving = ref(false)
   const error = ref<string | null>(null)
   const notice = ref<string | null>(null)
+
+  /* 装饰（D2）：跨日期共享；只有今天可编辑。 */
+  const decorEntries = ref<DecorEntryDto[]>([])
+  const decorSelectedId = ref<string | null>(null)
+  const decorDirty = ref(false)
+  const decorLoading = ref(false)
+  const decorSaving = ref(false)
+  const decorError = ref<string | null>(null)
+  const decorNotice = ref<string | null>(null)
+  let decorLocalSeq = 0
 
   const presets = ref<ZonePresetDto[]>([])
   const presetsLoading = ref(false)
@@ -47,6 +67,12 @@ export const useBackgroundStore = defineStore('background', () => {
 
   const selectedZone = computed(
     () => zones.value.find((zone) => zone.id === selectedId.value) ?? null,
+  )
+  const selectedDecor = computed(
+    () => decorEntries.value.find((entry) => entry.decorId === decorSelectedId.value) ?? null,
+  )
+  const decorEditable = computed(
+    () => today.value !== '' && day.value === today.value,
   )
   const zoneInputs = computed(() => toZoneInput(zones.value))
   const defaultPresetName = computed(() => {
@@ -58,11 +84,18 @@ export const useBackgroundStore = defineStore('background', () => {
     source = next
   }
 
+  function setDecorSource(next: DecorDataSource): void {
+    decorSource = next
+  }
+
   function resetTransient(): void {
     error.value = null
     notice.value = null
     presetError.value = null
+    decorError.value = null
+    decorNotice.value = null
     selectedId.value = null
+    decorSelectedId.value = null
   }
 
   async function loadPresets(): Promise<void> {
@@ -81,14 +114,17 @@ export const useBackgroundStore = defineStore('background', () => {
   }
 
   /** 进入背景编辑：此时才拉分区（一次）；切日时重新拉。 */
-  async function openEdit(nextDay: Day): Promise<void> {
+  async function openEdit(nextDay: Day, todayDay: Day = nextDay): Promise<void> {
     if (!source) return
     resetTransient()
     day.value = nextDay
+    today.value = todayDay
     editOpen.value = true
     loading.value = true
     dirty.value = false
     zones.value = []
+    decorEntries.value = []
+    decorDirty.value = false
     try {
       zones.value = await source.zones(nextDay)
     } catch (caught) {
@@ -96,16 +132,43 @@ export const useBackgroundStore = defineStore('background', () => {
     } finally {
       loading.value = false
     }
+    await loadDecor(nextDay)
     void loadPresets()
   }
 
+  /** 拉某日生效装饰（历史日只读；今天可编辑）。 */
+  async function loadDecor(targetDay: Day): Promise<void> {
+    if (!decorSource) return
+    decorLoading.value = true
+    decorError.value = null
+    try {
+      const list = await decorSource.list(targetDay)
+      // 只接受 asset:// 图片协议，绝不把 file:// 交给 <img>。
+      decorEntries.value = list.filter((entry) => entry.url.startsWith('asset://'))
+      decorSelectedId.value = null
+    } catch (caught) {
+      decorError.value = caught instanceof Error ? caught.message : String(caught)
+    } finally {
+      decorLoading.value = false
+    }
+  }
+
   /** 非编辑态的展示读取：只更新背景层，不进入编辑/不改 dirty。 */
-  async function loadDisplay(day: Day): Promise<void> {
+  async function loadDisplay(targetDay: Day): Promise<void> {
     if (!source || editOpen.value) return
     try {
-      zones.value = await source.zones(day)
+      zones.value = await source.zones(targetDay)
     } catch {
       // 展示读取失败不阻塞白板；进入编辑时会再次读取并显示错误。
+    }
+    if (decorSource) {
+      try {
+        decorEntries.value = (await decorSource.list(targetDay)).filter((entry) =>
+          entry.url.startsWith('asset://'),
+        )
+      } catch {
+        decorEntries.value = []
+      }
     }
   }
 
@@ -124,6 +187,7 @@ export const useBackgroundStore = defineStore('background', () => {
     } finally {
       loading.value = false
     }
+    await loadDecor(nextDay)
   }
 
   /** 一次保存整天分区；失败保留本地改动与编辑态。 */
@@ -135,33 +199,142 @@ export const useBackgroundStore = defineStore('background', () => {
       zones.value = await source.replaceZones(day.value, toZoneInput(zones.value))
       dirty.value = false
       notice.value = '背景已保存'
-      return true
     } catch (caught) {
       error.value = caught instanceof Error ? caught.message : String(caught)
-      return false
-    } finally {
       saving.value = false
+      return false
     }
+    let decorOk = true
+    if (decorSource !== null && decorEditable.value && decorDirty.value) {
+      decorOk = await saveDecor()
+    }
+    saving.value = false
+    return decorOk
   }
 
   /** 完成：有改动先保存，失败则留在编辑态。 */
   async function finishEdit(): Promise<boolean> {
-    if (dirty.value) {
+    if (dirty.value || decorDirty.value) {
       const ok = await save()
       if (!ok) return false
     }
     editOpen.value = false
     selectedId.value = null
+    decorSelectedId.value = null
     return true
   }
 
   function cancelEdit(): void {
     editOpen.value = false
     zones.value = []
+    decorEntries.value = []
     dirty.value = false
+    decorDirty.value = false
     selectedId.value = null
+    decorSelectedId.value = null
     error.value = null
     notice.value = null
+    decorError.value = null
+    decorNotice.value = null
+  }
+
+  /* ----------------------------- 装饰（D2） ----------------------------- */
+  function selectDecor(decorId: string | null): void {
+    decorSelectedId.value = decorId
+  }
+
+  function createDecor(picked: PickedImageDto, rect: { x: number; y: number; w: number; h: number }): DecorEntryDto {
+    decorLocalSeq += 1
+    const entry: DecorEntryDto = {
+      decorId: `local-decor-${decorLocalSeq}`,
+      assetId: picked.assetId,
+      url: picked.url,
+      x: rect.x,
+      y: rect.y,
+      w: rect.w,
+      h: rect.h,
+      zOrder: decorEntries.value.length,
+    }
+    decorEntries.value = [...decorEntries.value, entry]
+    decorSelectedId.value = entry.decorId
+    decorDirty.value = true
+    decorNotice.value = '调整装饰会应用于今天及以后'
+    return entry
+  }
+
+  function updateDecor(
+    decorId: string,
+    patch: Partial<Pick<DecorEntryDto, 'x' | 'y' | 'w' | 'h'>>,
+  ): void {
+    const index = decorEntries.value.findIndex((entry) => entry.decorId === decorId)
+    if (index < 0) return
+    const current = decorEntries.value[index]
+    if (!current) return
+    const next = { ...current, ...patch }
+    next.x = Math.min(Math.max(next.x, 0), 1 - 0.05)
+    next.y = Math.min(Math.max(next.y, 0), 1 - 0.05)
+    next.w = Math.min(Math.max(next.w, 0.05), 1 - next.x)
+    next.h = Math.min(Math.max(next.h, 0.05), 1 - next.y)
+    decorEntries.value = decorEntries.value.map((entry) =>
+      entry.decorId === decorId ? next : entry,
+    )
+    decorDirty.value = true
+  }
+
+  function removeDecor(decorId: string): void {
+    decorEntries.value = decorEntries.value.filter((entry) => entry.decorId !== decorId)
+    decorEntries.value = decorEntries.value.map((entry, index) => ({ ...entry, zOrder: index }))
+    if (decorSelectedId.value === decorId) decorSelectedId.value = null
+    decorDirty.value = true
+  }
+
+  /** 层级：+1 上移一层（后绘制），-1 下移一层。 */
+  function moveDecor(decorId: string, direction: 1 | -1): void {
+    const index = decorEntries.value.findIndex((entry) => entry.decorId === decorId)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= decorEntries.value.length) return
+    const next = [...decorEntries.value]
+    const [moved] = next.splice(index, 1)
+    if (!moved) return
+    next.splice(target, 0, moved)
+    decorEntries.value = next.map((entry, order) => ({ ...entry, zOrder: order }))
+    decorDirty.value = true
+  }
+
+  async function pickDecorImage(): Promise<PickedImageDto | null> {
+    if (!decorSource || !decorEditable.value) return null
+    decorError.value = null
+    try {
+      return await decorSource.pickImage()
+    } catch (caught) {
+      decorError.value = caught instanceof Error ? caught.message : String(caught)
+      return null
+    }
+  }
+
+  async function saveDecor(): Promise<boolean> {
+    if (!decorSource || !decorEditable.value) return false
+    decorSaving.value = true
+    decorError.value = null
+    try {
+      const inputs: DecorInput[] = decorEntries.value.map((entry) => ({
+        decorId: entry.decorId,
+        assetId: entry.assetId,
+        x: entry.x,
+        y: entry.y,
+        w: entry.w,
+        h: entry.h,
+      }))
+      decorEntries.value = await decorSource.saveToday(inputs)
+      decorDirty.value = false
+      decorNotice.value = '装饰已保存（今天及以后生效）'
+      return true
+    } catch (caught) {
+      decorError.value = caught instanceof Error ? caught.message : String(caught)
+      return false
+    } finally {
+      decorSaving.value = false
+    }
   }
 
   function setTab(next: BackgroundTab): void {
@@ -312,7 +485,17 @@ export const useBackgroundStore = defineStore('background', () => {
     editOpen,
     tab,
     day,
+    today,
     zones,
+    decorEntries,
+    decorSelectedId,
+    selectedDecor,
+    decorEditable,
+    decorDirty,
+    decorLoading,
+    decorSaving,
+    decorError,
+    decorNotice,
     selectedId,
     selectedZone,
     dirty,
@@ -328,8 +511,10 @@ export const useBackgroundStore = defineStore('background', () => {
     defaultPresetName,
     zoneInputs,
     setSource,
+    setDecorSource,
     openEdit,
     loadDisplay,
+    loadDecor,
     loadForDay,
     loadPresets,
     save,
@@ -341,6 +526,13 @@ export const useBackgroundStore = defineStore('background', () => {
     updateZone,
     removeZone,
     moveZone,
+    selectDecor,
+    createDecor,
+    updateDecor,
+    removeDecor,
+    moveDecor,
+    pickDecorImage,
+    saveDecor,
     presetNameExists,
     savePreset,
     applyPreset,
