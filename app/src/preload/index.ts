@@ -115,6 +115,8 @@ const api: WindowApi = {
       invokeWithInput<ResourceSearchHitDto[], typeof input>(CHANNELS.resource.search, input),
     listLinks: (input) =>
       invokeWithInput<ResourceLinkDto[], typeof input>(CHANNELS.resource.listLinks, input),
+    listForItem: (input) =>
+      invokeWithInput<ResourceDto[], typeof input>(CHANNELS.resource.listForItem, input),
     link: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.link, input),
     unlink: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.unlink, input),
     delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.delete, input),

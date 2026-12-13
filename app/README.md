@@ -282,6 +282,9 @@ app/
     **中文按二元词切分**（不按空格切）；排序「完全匹配 → 前缀 → 子串 → 二元组相似度」；空查询 → `INVALID_INPUT`。
   - `resource.listLinks({ resourceId })` → `ResourceLinkDto[]`：全部引用，**含归档事项与文档卡**
     （`cardDays` 为该事项被放在哪些日期的板上；文档卡引用在 `docCardDays`/`cardDays` 用空数组）。
+  - `resource.listForItem({ itemId })`（P0z 验收补丁）→ `ResourceDto[]`：**按事项反向查其关联资源**
+    （`listLinks` 的反方向，任务卡「关联资源 · N」用）；**按 `createdAt` 升序**（同时刻再按 id）；
+    **无关联 → 空数组（不是错误）**；事项不存在 → `INVALID_INPUT`。
   - `resource.delete({ resourceId, expectedVersion? })`：**有引用时拒绝**，返回 `REFERENCED`（**预期错误**），
     `error.conflict` 为 `ResourceDeleteImpactDto { links, docCardDays, assetShared }`，UI 应展示清单而不是崩溃。
     **只有零引用**才删库内记录；**用户源文件永不删除**；磁盘副本按引用计数进入**回收队列**
@@ -375,13 +378,13 @@ app/
    这组用例全部用确定性 `mockAdapter`，覆盖查询直执/写操作只出计划、版本锁
    `STALE_VERSION`、同 step 幂等重放、`clearSession` 不碰记忆与简报、Key 脱敏等。
 
-- **`src/shared/channels.ts`**：68 个通道名常量（`app.today`、`item.createPlainNote`、
+- **`src/shared/channels.ts`**：69 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
   `document.create/save/detail/archive`、
-  `resource.pickAndImport/addUrl/list/search/listLinks/link/unlink/delete`、
+  `resource.pickAndImport/addUrl/list/search/listLinks/listForItem/link/unlink/delete`、
   `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`、
   `ai.state/send/confirm/cancelStep/retryStep/clearSession/retryMessage/brief/setApiKey/keyStatus/clearApiKey/
   memoryList/memoryAdd/memoryUpdate/memoryRemove/memoryClear/memoryConfirmCandidate/memorySkipCandidate`）。

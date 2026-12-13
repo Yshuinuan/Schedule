@@ -476,6 +476,7 @@ export interface MockApiCalls {
   resourceLink: number
   resourceUnlink: number
   resourceDelete: number
+  resourceListForItem: number
   timerGet: number
   timerStart: number
   timerPause: number
@@ -535,6 +536,7 @@ export interface MockApiState {
   lastLinkInput: LinkResourceInput | null
   lastUnlinkInput: LinkResourceInput | null
   lastDeleteResourceInput: { resourceId: string; expectedVersion?: number } | null
+  lastResourceListForItemInput: { itemId: string } | null
   lastTimerDurationsInput: TimerDurationsInput | null
   lastTimerTogglesInput: TimerTogglesInput | null
   lastAiSendInput: { text: string } | null
@@ -599,6 +601,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     resourceLink: 0,
     resourceUnlink: 0,
     resourceDelete: 0,
+  resourceListForItem: 0,
     timerGet: 0,
     timerStart: 0,
     timerPause: 0,
@@ -656,6 +659,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastLinkInput: null,
     lastUnlinkInput: null,
     lastDeleteResourceInput: null,
+    lastResourceListForItemInput: null,
     lastTimerDurationsInput: null,
     lastTimerTogglesInput: null,
     lastAiSendInput: null,
@@ -1092,6 +1096,12 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         state.lastDeleteResourceInput = input
         // 占位：默认零引用可删；p2p 需要 REFERENCED 样本时覆盖此方法返回 fail('REFERENCED', …, 影响清单)。
         return ok(undefined)
+      },
+      listForItem: async (input) => {
+        calls.resourceListForItem += 1
+        state.lastResourceListForItemInput = input
+        // 占位：默认无关联资源（合法空数组）；p2u 需要样本时覆盖此方法。
+        return ok([] as ResourceDto[])
       },
     },
     timer: {

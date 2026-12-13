@@ -731,6 +731,13 @@ export interface AppApi {
     search(input: { query: string; filter?: ResourceFilter }): Promise<Result<ResourceSearchHitDto[]>>;
     /** 列出资源的全部引用（**含归档事项与文档卡**），供解除关联与删除前核对。 */
     listLinks(input: { resourceId: string }): Promise<Result<ResourceLinkDto[]>>;
+    /**
+     * 按**事项**查它关联的全部资源（`listLinks` 的反方向；任务卡「关联资源 · N」用）。
+     * - 返回该事项关联的全部资源，**按 `createdAt` 升序**（同时刻再按 id 升序，稳定）；
+     * - **无关联 → 空数组**（`ok: []`），**不是错误**；
+     * - 事项不存在（或已永久删除）→ `INVALID_INPUT`。
+     */
+    listForItem(input: { itemId: string }): Promise<Result<ResourceDto[]>>;
     /** 把资源关联到事项；已关联时幂等成功。 */
     link(input: LinkResourceInput): Promise<Result<void>>;
     /** 解除资源与事项的关联；未关联时幂等成功（不报错）。 */
