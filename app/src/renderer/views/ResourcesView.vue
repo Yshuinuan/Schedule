@@ -7,9 +7,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import AddUrlDialog from '../components/AddUrlDialog.vue'
+import CreateNoteDialog from '../components/CreateNoteDialog.vue'
+import DocumentReferenceDialog from '../components/DocumentReferenceDialog.vue'
 import ResourceDeleteDialog from '../components/ResourceDeleteDialog.vue'
 import ResourceLinkPicker from '../components/ResourceLinkPicker.vue'
 import type { ResourceDto, ResourceFilter, ResourceLinkDto } from '../../shared/api'
+import { todayOf } from '../../shared/date'
+import type { CreateNotePayload } from '../lib/taskNote'
 import {
   RESOURCE_FILTERS,
   linkedCountLabel,
@@ -19,10 +23,12 @@ import {
   splitSnippet,
 } from '../lib/resource'
 import { useResourcesStore } from '../stores/resources'
+import { useBoardStore } from '../stores/board'
 
 const props = defineProps<{ active: boolean }>()
 
 const store = useResourcesStore()
+const board = useBoardStore()
 const {
   filter,
   resources,
@@ -50,6 +56,10 @@ const {
 
 const searchInput = ref('')
 const urlOpen = ref(false)
+const docOpen = ref(false)
+const docError = ref<string | null>(null)
+const referenceResource = ref<ResourceDto | null>(null)
+const referenceError = ref<string | null>(null)
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
@@ -128,6 +138,47 @@ async function confirmDelete(): Promise<void> {
 async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]): Promise<void> {
   await store.confirmTarget(target)
 }
+
+/* ------------------------- 文档复用（验收 #6） ------------------------- */
+const todayDay = computed(() => (board.today !== '' ? board.today : todayOf(new Date())))
+
+function openDocumentCreate(): void {
+  docOpen.value = true
+  docError.value = null
+  store.setNotice(null)
+}
+
+async function onCreateDocument(payload: CreateNotePayload): Promise<void> {
+  if (payload.kind !== 'document') return
+  docError.value = null
+  const ok = await board.createDocumentOn(todayDay.value, payload.title, payload.bodyMd)
+  if (ok) {
+    docOpen.value = false
+    store.setNotice('已创建 Markdown 文档并放到今天的白板', 'success')
+  } else {
+    docError.value = board.lastError ?? '创建文档失败'
+  }
+}
+
+function openReference(resource: ResourceDto): void {
+  if (resource.kind !== 'markdown' || resource.docId === null) return
+  referenceResource.value = resource
+  referenceError.value = null
+  store.setNotice(null)
+}
+
+async function confirmReference(day: string): Promise<void> {
+  const resource = referenceResource.value
+  if (resource === null || resource.docId === null) return
+  referenceError.value = null
+  const ok = await board.placeDocumentOn(day, resource.docId)
+  if (ok) {
+    referenceResource.value = null
+    store.setNotice(`已引用到 ${day}`, 'success')
+  } else {
+    referenceError.value = board.lastError ?? '引用文档失败'
+  }
+}
 </script>
 
 <template>
@@ -144,6 +195,14 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
           </button>
           <button class="resources__button" data-resource-add-url type="button" @click="openUrlDialog">
             添加网址
+          </button>
+          <button
+            class="resources__button"
+            data-resources-create-doc
+            type="button"
+            @click="openDocumentCreate"
+          >
+            新建文档
           </button>
         </div>
       </header>
@@ -238,6 +297,16 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
           </span>
           <div class="resource-row__actions">
             <button
+              v-if="row.resource.kind === 'markdown'"
+              class="resource-row__action"
+              data-resource-reference
+              type="button"
+              :disabled="row.resource.docId === null"
+              @click="openReference(row.resource)"
+            >
+              引用到某日
+            </button>
+            <button
               v-if="row.resource.kind !== 'markdown'"
               class="resource-row__action"
               data-resource-open
@@ -303,6 +372,28 @@ async function confirmTarget(target: Parameters<typeof store.confirmTarget>[0]):
       :error="error"
       @close="urlOpen = false"
       @submit="submitUrl"
+    />
+
+    <CreateNoteDialog
+      v-if="docOpen"
+      :saving="board.saving"
+      :board-day="todayDay"
+      :allowed-types="['document']"
+      :error="docError"
+      @cancel="docOpen = false"
+      @submit="onCreateDocument"
+    />
+
+    <DocumentReferenceDialog
+      v-if="referenceResource !== null"
+      title="引用文档到某日"
+      hint="Markdown 文档会以文档卡出现在目标日期；已归档文档可跨日引用，未归档只能引用回它的首页日期。"
+      :initial-day="todayDay"
+      confirm-label="引用"
+      :saving="board.saving"
+      :error="referenceError"
+      @cancel="referenceResource = null"
+      @confirm="confirmReference"
     />
   </main>
 </template>

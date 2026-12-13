@@ -6,8 +6,11 @@ import type {
   BlockOverlapDto,
   CalendarRangeDto,
   CreateEventSeriesInput,
+  CreateLinkedNoteInput,
   Day,
   FixedEventDto,
+  ItemDto,
+  LinkedNotesDto,
   PlanBlockDto,
   SaveBlockInput,
   SaveBlockResult,
@@ -46,6 +49,9 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
   let seriesSeq = 0
   const events: MemoryEventRecord[] = []
   const blocks: MemoryBlockRecord[] = []
+  /** 日程 → 联建便签（浏览器兜底只存内存，不同步 board 框）。 */
+  const linkedNotesByEvent = new Map<string, ItemDto[]>()
+  let noteSeq = 0
 
   function nextId(): string {
     seq += 1
@@ -294,6 +300,48 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
         throw new Error('时间块已在别处更新，请刷新后重试')
       }
       blocks.splice(index, 1)
+    },
+
+    async linkedNotes(input: { eventId: string }): Promise<LinkedNotesDto> {
+      return {
+        eventId: input.eventId,
+        notes: clone(linkedNotesByEvent.get(input.eventId) ?? []),
+      }
+    },
+
+    async createLinkedNote(input: CreateLinkedNoteInput): Promise<ItemDto> {
+      noteSeq += 1
+      const title = input.kind === 'task' ? (input.title ?? '').trim() : ''
+      if (input.kind === 'task' && title === '') throw new Error('任务标题不能为空')
+      const note: ItemDto = {
+        id: `linked-note-${noteSeq}`,
+        kind: input.kind,
+        title: input.kind === 'task' ? title : '',
+        bodyMd: input.bodyMd ?? '',
+        dueDay: null,
+        priority: 0,
+        estimateMin: null,
+        version: 1,
+        archived: false,
+        parentId: null,
+        originDay: '',
+        status: 'pending',
+        trayOrder: 0,
+        seriesId: null,
+        returnedFromDay: null,
+      }
+      const list = linkedNotesByEvent.get(input.eventId) ?? []
+      list.push(note)
+      linkedNotesByEvent.set(input.eventId, list)
+      return clone(note)
+    },
+
+    async unlinkNote(input: { eventId: string; itemId: string }): Promise<void> {
+      const list = linkedNotesByEvent.get(input.eventId) ?? []
+      linkedNotesByEvent.set(
+        input.eventId,
+        list.filter((note) => note.id !== input.itemId),
+      )
     },
   }
 }

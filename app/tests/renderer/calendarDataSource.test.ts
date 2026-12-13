@@ -228,6 +228,63 @@ describe('calendarIpcDataSource：弹性块两条命令', () => {
   })
 })
 
+describe('calendarIpcDataSource：联建便签三条命令', () => {
+  it('linkedNotes/createLinkedNote/unlinkNote 透传并解包', async () => {
+    const { api, calls, state } = makeMockApi()
+    const source = createIpcCalendarDataSource(api)
+    const linked = await source.linkedNotes({ eventId: 'event-1' })
+    expect(linked.eventId).toBe('event-1')
+    expect(state.lastEventLinkedNotesInput).toEqual({ eventId: 'event-1' })
+
+    const note = await source.createLinkedNote({
+      eventId: 'event-1',
+      kind: 'task',
+      title: '整理资料',
+      bodyMd: '',
+    })
+    expect(note.kind).toBe('task')
+    expect(state.lastCreateLinkedNoteInput).toEqual({
+      eventId: 'event-1',
+      kind: 'task',
+      title: '整理资料',
+      bodyMd: '',
+    })
+
+    await source.unlinkNote({ eventId: 'event-1', itemId: note.id })
+    expect(state.lastUnlinkNoteInput).toEqual({ eventId: 'event-1', itemId: note.id })
+    expect(calls.eventCreateLinkedNote).toBe(1)
+    expect(calls.eventUnlinkNote).toBe(1)
+  })
+
+  it('失败转 BoardDataError', async () => {
+    const { api } = makeMockApi()
+    api.event.createLinkedNote = async () => fail('INVALID_INPUT', '任务标题不能为空')
+    const source = createIpcCalendarDataSource(api)
+    await expect(
+      source.createLinkedNote({ eventId: 'event-1', kind: 'task', title: '' }),
+    ).rejects.toBeInstanceOf(BoardDataError)
+  })
+})
+
+describe('calendarMemoryDataSource：联建便签兜底', () => {
+  it('新建收入列表、解除后移除（便签本体数据源之外保留）', async () => {
+    const source = createMemoryCalendarDataSource()
+    expect((await source.linkedNotes({ eventId: 'event-1' })).notes).toEqual([])
+    const note = await source.createLinkedNote({
+      eventId: 'event-1',
+      kind: 'task',
+      title: '整理资料',
+    })
+    expect(note.title).toBe('整理资料')
+    expect((await source.linkedNotes({ eventId: 'event-1' })).notes).toHaveLength(1)
+    await source.unlinkNote({ eventId: 'event-1', itemId: note.id })
+    expect((await source.linkedNotes({ eventId: 'event-1' })).notes).toHaveLength(0)
+    await expect(
+      source.createLinkedNote({ eventId: 'event-1', kind: 'task', title: '  ' }),
+    ).rejects.toThrow('任务标题不能为空')
+  })
+})
+
 describe('calendarMemoryDataSource：重复日程与候选兜底', () => {
   it('候选：浏览器内存实现没有事项表 → 空数组', async () => {
     const source = createMemoryCalendarDataSource()

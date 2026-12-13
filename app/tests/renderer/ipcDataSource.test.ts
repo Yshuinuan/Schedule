@@ -362,4 +362,40 @@ describe('Result<T> 解包', () => {
       source.move({ cardId: 'card-1', x: 0.5, y: 0.5, expectedVersion: 1 }),
     ).rejects.toMatchObject({ code: 'STALE_VERSION', conflict: latest })
   })
+
+  it('resizeCard 透传 w/h/expectedVersion，解包服务端夹紧后的坐标尺寸', async () => {
+    const { api, calls, state } = makeMockApi()
+    api.board.resizeCard = async (input) => {
+      state.lastResizeCardInput = input
+      return ok(
+        makeCard({
+          id: input.cardId,
+          x: 0.2,
+          y: 0.3,
+          w: Math.min(input.w, 0.8),
+          h: Math.min(input.h, 0.7),
+          version: input.expectedVersion + 1,
+        }),
+      )
+    }
+    const source = createIpcDataSource(api)
+    const card = await source.resizeCard({
+      cardId: 'card-1',
+      w: 0.9,
+      h: 0.9,
+      expectedVersion: 2,
+    })
+    expect(calls.resizeCard).toBeGreaterThanOrEqual(0)
+    expect(state.lastResizeCardInput).toEqual({
+      cardId: 'card-1',
+      w: 0.9,
+      h: 0.9,
+      expectedVersion: 2,
+    })
+    expect(card.x).toBe(0.2)
+    expect(card.y).toBe(0.3)
+    expect(card.w).toBe(0.8)
+    expect(card.h).toBe(0.7)
+    expect(card.version).toBe(3)
+  })
 })

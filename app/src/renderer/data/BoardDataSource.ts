@@ -56,6 +56,8 @@ export interface BoardDataSource {
   place(input: PlaceCardInput): Promise<BoardCardDto>
   /** 移动便签；版本不符时 reject。 */
   move(input: MoveCardInput): Promise<BoardCardDto>
+  /** 缩放卡片（只改 w/h 与 version；x/y 由服务端原样保留/夹紧）。 */
+  resizeCard(input: { cardId: string; w: number; h: number; expectedVersion: number }): Promise<BoardCardDto>
   /** 从该日板面收纳便签（事项本身保留，回到框末位）。 */
   remove(input: RemoveCardInput): Promise<void>
   /** 按发生日完成／取消／撤销任务；版本不符时 reject。 */

@@ -692,8 +692,26 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       return clone(card)
     },
 
-    async remove(input: RemoveCardInput): Promise<void> {
-      const day = assertDay(input.day)
+    async resizeCard(input: {
+      cardId: string
+      w: number
+      h: number
+      expectedVersion: number
+    }): Promise<BoardCardDto> {
+      const card = db.cards.find((candidate) => candidate.id === input.cardId)
+      if (!card) throw new Error('便签不在该日白板上，请刷新后重试')
+      if (card.version !== input.expectedVersion) {
+        throw new Error('便签已在别处更新，请刷新后重试')
+      }
+      // 只改宽高，坐标原样保留；超出板边时按当前坐标夹紧。
+      card.w = Math.min(Math.max(input.w, 0.08), Math.max(0.08, 1 - card.x))
+      card.h = Math.min(Math.max(input.h, 0.08), Math.max(0.08, 1 - card.y))
+      card.version += 1
+      persist()
+      return clone(card)
+    },
+
+    async remove(input: RemoveCardInput): Promise<void> {      const day = assertDay(input.day)
       const index = db.cards.findIndex(
         (card) => card.boardDay === day && card.itemId === input.itemId,
       )

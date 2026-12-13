@@ -3,8 +3,11 @@ import type {
   AppApi,
   CalendarRangeDto,
   CreateEventSeriesInput,
+  CreateLinkedNoteInput,
   Day,
   FixedEventDto,
+  ItemDto,
+  LinkedNotesDto,
   SaveBlockInput,
   SaveBlockResult,
   SaveEventInput,
@@ -39,6 +42,15 @@ export function createIpcCalendarDataSource(api: AppApi): CalendarDataSource {
     },
     async deleteBlock(input: { id: string; expectedVersion: number }): Promise<void> {
       return unwrapResult(await api.block.delete(input))
+    },
+    async linkedNotes(input: { eventId: string }): Promise<LinkedNotesDto> {
+      return unwrapResult(await api.event.linkedNotes(input))
+    },
+    async createLinkedNote(input: CreateLinkedNoteInput): Promise<ItemDto> {
+      return unwrapResult(await api.event.createLinkedNote(input))
+    },
+    async unlinkNote(input: { eventId: string; itemId: string }): Promise<void> {
+      return unwrapResult(await api.event.unlinkNote(input))
     },
   }
 }

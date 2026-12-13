@@ -23,6 +23,7 @@ import type {
   ConfirmBookDoneInput,
   CreateBookInput,
   CreateEventSeriesInput,
+  CreateLinkedNoteInput,
   CreateRepeatInput,
   CreateTaskInput,
   Day,
@@ -37,6 +38,7 @@ import type {
   ImportedResourceDto,
   ItemDetailDto,
   ItemDto,
+  LinkedNotesDto,
   LinkResourceInput,
   MemoryCandidateDto,
   MemoryDto,
@@ -1530,6 +1532,7 @@ export class FakeBoardSource implements BoardDataSource {
     record: 0,
     detail: 0,
     updateDeadline: 0,
+    resizeCard: 0,
     listArchived: 0,
     bookCreate: 0,
     bookAddChild: 0,
@@ -1554,6 +1557,10 @@ export class FakeBoardSource implements BoardDataSource {
   addBookChildImpl: ((input: AddChildInput) => Promise<ItemDto>) | null = null
   getBoardImpl: (() => Promise<BoardViewData>) | null = null
   moveImpl: ((input: MoveCardInput) => Promise<BoardCardDto>) | null = null
+  resizeCardImpl:
+    | ((input: { cardId: string; w: number; h: number; expectedVersion: number }) => Promise<BoardCardDto>)
+    | null = null
+  lastResizeCardInput: { cardId: string; w: number; h: number; expectedVersion: number } | null = null
   placeImpl: ((itemId: string) => Promise<BoardCardDto>) | null = null
   removeImpl: (() => Promise<void>) | null = null
   transitionImpl: ((input: TransitionInput) => Promise<TransitionResult>) | null = null
@@ -1634,6 +1641,26 @@ export class FakeBoardSource implements BoardDataSource {
     this.calls.move += 1
     if (this.moveImpl) return this.moveImpl(input)
     return makeCard({ x: input.x, y: input.y, version: input.expectedVersion + 1 })
+  }
+
+  async resizeCard(input: {
+    cardId: string
+    w: number
+    h: number
+    expectedVersion: number
+  }): Promise<BoardCardDto> {
+    this.calls.resizeCard += 1
+    this.lastResizeCardInput = input
+    if (this.resizeCardImpl) return this.resizeCardImpl(input)
+    const current =
+      this.board.cards.find((card) => card.id === input.cardId) ?? makeCard({ id: input.cardId })
+    const updated = makeCard({
+      ...current,
+      w: input.w,
+      h: input.h,
+      version: input.expectedVersion + 1,
+    })
+    return updated
   }
 
   async remove(): Promise<void> {
@@ -2000,6 +2027,9 @@ export class FakeCalendarSource implements CalendarDataSource {
     skipEventOccurrence: 0,
     saveBlock: 0,
     deleteBlock: 0,
+    linkedNotes: 0,
+    createLinkedNote: 0,
+    unlinkNote: 0,
   }
   rangeImpl: ((input: { startDay: Day; endDay: Day }) => Promise<CalendarRangeDto>) | null = null
   candidatesResult: SchedulableItemDto[] = []
@@ -2013,6 +2043,10 @@ export class FakeCalendarSource implements CalendarDataSource {
     | null = null
   saveBlockImpl: ((input: SaveBlockInput) => Promise<SaveBlockResult>) | null = null
   deleteBlockImpl: ((input: { id: string; expectedVersion: number }) => Promise<void>) | null = null
+  linkedNotesResult: ItemDto[] = []
+  lastLinkedNotesInput: { eventId: string } | null = null
+  lastCreateLinkedNoteInput: CreateLinkedNoteInput | null = null
+  lastUnlinkNoteInput: { eventId: string; itemId: string } | null = null
   lastRangeInput: { startDay: Day; endDay: Day } | null = null
   lastSaveEventInput: SaveEventInput | null = null
   lastDeleteEventInput: { id: string; expectedVersion: number } | null = null
@@ -2096,6 +2130,31 @@ export class FakeCalendarSource implements CalendarDataSource {
     this.calls.deleteBlock += 1
     this.lastDeleteBlockInput = input
     if (this.deleteBlockImpl) return this.deleteBlockImpl(input)
+  }
+
+  async linkedNotes(input: { eventId: string }): Promise<LinkedNotesDto> {
+    this.calls.linkedNotes += 1
+    this.lastLinkedNotesInput = input
+    return { eventId: input.eventId, notes: this.linkedNotesResult }
+  }
+
+  async createLinkedNote(input: CreateLinkedNoteInput): Promise<ItemDto> {
+    this.calls.createLinkedNote += 1
+    this.lastCreateLinkedNoteInput = input
+    const note = makeItem({
+      id: `linked-${input.kind}`,
+      kind: input.kind,
+      title: input.kind === 'task' ? (input.title ?? '') : '',
+      bodyMd: input.bodyMd ?? '',
+    })
+    this.linkedNotesResult = [...this.linkedNotesResult, note]
+    return note
+  }
+
+  async unlinkNote(input: { eventId: string; itemId: string }): Promise<void> {
+    this.calls.unlinkNote += 1
+    this.lastUnlinkNoteInput = input
+    this.linkedNotesResult = this.linkedNotesResult.filter((note) => note.id !== input.itemId)
   }
 }
 

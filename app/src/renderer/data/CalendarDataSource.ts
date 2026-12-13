@@ -2,8 +2,11 @@
 import type {
   CalendarRangeDto,
   CreateEventSeriesInput,
+  CreateLinkedNoteInput,
   Day,
   FixedEventDto,
+  ItemDto,
+  LinkedNotesDto,
   SaveBlockInput,
   SaveBlockResult,
   SaveEventInput,
@@ -28,4 +31,10 @@ export interface CalendarDataSource {
   saveBlock(input: SaveBlockInput): Promise<SaveBlockResult>
   /** 删除弹性块（只删块，不动任务）。 */
   deleteBlock(input: { id: string; expectedVersion: number }): Promise<void>
+  /** 某固定日程的联建便签（删除前核对数量/编辑表单列表）。 */
+  linkedNotes(input: { eventId: string }): Promise<LinkedNotesDto>
+  /** 新建联建便签（收入便签框，不上板）并关联到日程。 */
+  createLinkedNote(input: CreateLinkedNoteInput): Promise<ItemDto>
+  /** 解除联建（只解除关联，便签仍在便签框）。 */
+  unlinkNote(input: { eventId: string; itemId: string }): Promise<void>
 }

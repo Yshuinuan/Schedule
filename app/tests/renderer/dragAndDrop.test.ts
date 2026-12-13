@@ -51,6 +51,7 @@ function countingSource(source: BoardDataSource): { counts: CallCounts; source: 
       counts.move += 1
       return source.move(input)
     },
+    resizeCard: (input) => source.resizeCard(input),
     remove: (input) => {
       counts.remove += 1
       return source.remove(input)

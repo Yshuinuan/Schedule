@@ -5,7 +5,7 @@
  * 数据一律经 `data/index.ts` 注入的 `BoardDataSource`；本页不出现 IPC / `window.api`。
  * 板卡坐标是相对画布的比例，渲染时换算成百分比，因此窗口缩放不需要重算数据。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import type { BoardCardDto, Day, FixedEventDto, ItemDto, SaveEventInput, WorkLogInput } from '../../shared/api'
@@ -161,13 +161,107 @@ async function onScheduleBlock(payload: { startLocal: string; endLocal: string }
 }
 
 function cardStyle(card: BoardCardDto): Record<string, string> {
+  const preview = resizePreview.value
+  const w = preview !== null && preview.cardId === card.id ? preview.w : card.w
+  const h = preview !== null && preview.cardId === card.id ? preview.h : card.h
   return {
     left: `${card.x * 100}%`,
     top: `${card.y * 100}%`,
-    width: `${card.w * 100}%`,
-    height: `${card.h * 100}%`,
+    width: `${w * 100}%`,
+    height: `${h * 100}%`,
   }
 }
+
+/* ------------------------- 卡片缩放（只改 w/h，坐标不动） ------------------------- */
+interface ResizePreview {
+  cardId: string
+  w: number
+  h: number
+}
+
+const resizePreview = ref<ResizePreview | null>(null)
+let resizeState: {
+  card: BoardCardDto
+  startX: number
+  startY: number
+  startW: number
+  startH: number
+  boardWidth: number
+  boardHeight: number
+} | null = null
+
+function clampSize(value: number, card: BoardCardDto, axis: 'w' | 'h'): number {
+  const max = Math.max(0.08, 1 - (axis === 'w' ? card.x : card.y))
+  return Math.min(Math.max(value, 0.08), max)
+}
+
+function onResizePointerDown(card: BoardCardDto, event: PointerEvent): void {
+  event.preventDefault()
+  event.stopPropagation()
+  const canvas = document.querySelector<HTMLElement>('[data-board-canvas]')
+  if (!canvas) return
+  const rect = canvas.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return
+  resizeState = {
+    card,
+    startX: event.clientX,
+    startY: event.clientY,
+    startW: card.w,
+    startH: card.h,
+    boardWidth: rect.width,
+    boardHeight: rect.height,
+  }
+  resizePreview.value = { cardId: card.id, w: card.w, h: card.h }
+  window.addEventListener('pointermove', onResizeMove)
+  window.addEventListener('pointerup', onResizeUp, { once: true })
+  window.addEventListener('pointercancel', onResizeCancel, { once: true })
+}
+
+function onResizeMove(event: PointerEvent): void {
+  const state = resizeState
+  if (state === null) return
+  event.preventDefault()
+  resizePreview.value = {
+    cardId: state.card.id,
+    w: clampSize(
+      state.startW + (event.clientX - state.startX) / state.boardWidth,
+      state.card,
+      'w',
+    ),
+    h: clampSize(
+      state.startH + (event.clientY - state.startY) / state.boardHeight,
+      state.card,
+      'h',
+    ),
+  }
+}
+
+function finishResize(): void {
+  window.removeEventListener('pointermove', onResizeMove)
+  window.removeEventListener('pointerup', onResizeUp)
+  window.removeEventListener('pointercancel', onResizeCancel)
+}
+
+async function onResizeUp(): Promise<void> {
+  const state = resizeState
+  const preview = resizePreview.value
+  finishResize()
+  resizeState = null
+  resizePreview.value = null
+  if (state === null || preview === null) return
+  // 服务端会夹紧；前端只用返回的 w/h 渲染，坐标始终沿用服务端快照。
+  await store.resizeCard(state.card, { w: preview.w, h: preview.h })
+}
+
+function onResizeCancel(): void {
+  finishResize()
+  resizeState = null
+  resizePreview.value = null
+}
+
+onUnmounted(() => {
+  finishResize()
+})
 
 const ghostStyle = computed<Record<string, string>>(() => {
   const state = dragState.value
@@ -369,6 +463,15 @@ function onNext(): void {
             mode="board"
             @click="onDocumentCardClick(card.docId, $event)"
           />
+          <span
+            class="board__resize-handle"
+            data-resize-handle
+            :data-resize-card-id="card.id"
+            role="button"
+            aria-label="调整卡片大小"
+            @pointerdown="onResizePointerDown(card, $event)"
+            @click.stop
+          ></span>
         </div>
 
         <NoteTray
@@ -609,6 +712,27 @@ function onNext(): void {
 
 .board__card-slot.is-dragging-source {
   opacity: 0.25;
+}
+
+.board__resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 6;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--color-paper-white);
+  border-radius: 2px;
+  background: var(--color-accent);
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  touch-action: none;
+}
+
+.board__card-slot:hover .board__resize-handle,
+.board__resize-handle:focus-visible {
+  opacity: 0.78;
 }
 
 .board__feedback {

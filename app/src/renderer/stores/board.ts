@@ -602,6 +602,37 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
+  /** 松手缩放：只提交 w/h，坐标用服务端返回（夹紧可能改 x/y 也不由前端改）。 */
+  async function resizeCard(
+    card: BoardCardDto,
+    size: { w: number; h: number },
+  ): Promise<boolean> {
+    if (!dataSource) return false
+    saving.value = true
+    lastError.value = null
+    try {
+      const updated = await dataSource.resizeCard({
+        cardId: card.id,
+        w: size.w,
+        h: size.h,
+        expectedVersion: card.version,
+      })
+      cards.value = sortCards(
+        cards.value.map((existing) => (existing.id === updated.id ? updated : existing)),
+      )
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        await recoverFromStaleVersion(error)
+      } else {
+        lastError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
   /** 拖到左下便签框图标：仅移除该日摆放，内容保留并回到框末位。 */
   async function recycleCard(card: BoardCardDto): Promise<boolean> {
     if (!dataSource || currentDay.value === '') return false
@@ -820,6 +851,62 @@ export const useBoardStore = defineStore('board', () => {
       const card = await dataSource.placeDocument({
         day,
         docId: document.id,
+        x: Math.min(0.08 + (count % 3) * 0.26, 1 - DOCUMENT_CARD_W),
+        y: Math.min(0.12 + Math.floor(count / 3) * 0.32, 1 - DOCUMENT_CARD_H),
+        w: DOCUMENT_CARD_W,
+        h: DOCUMENT_CARD_H,
+      })
+      if (currentDay.value === day) {
+        cards.value = sortCards([...cards.value.filter((existing) => existing.id !== card.id), card])
+      }
+      return true
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /** 新建文档并落到指定日（跨页新建用；不强制切页）。 */
+  async function createDocumentOn(day: Day, title: string, bodyMd: string): Promise<boolean> {
+    if (!dataSource || !isValidDay(day)) return false
+    saving.value = true
+    lastError.value = null
+    try {
+      const document = await dataSource.documentCreate({ homeDay: day, title, bodyMd })
+      rememberDocuments([document])
+      const count = currentDay.value === day ? cards.value.length : 0
+      const card = await dataSource.placeDocument({
+        day,
+        docId: document.id,
+        x: Math.min(0.08 + (count % 3) * 0.26, 1 - DOCUMENT_CARD_W),
+        y: Math.min(0.12 + Math.floor(count / 3) * 0.32, 1 - DOCUMENT_CARD_H),
+        w: DOCUMENT_CARD_W,
+        h: DOCUMENT_CARD_H,
+      })
+      if (currentDay.value === day) {
+        cards.value = sortCards([...cards.value.filter((existing) => existing.id !== card.id), card])
+      }
+      return true
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /** 把既有文档引用到某日（已归档可跨日；未归档只能 homeDay，失败保留原因）。 */
+  async function placeDocumentOn(day: Day, docId: string): Promise<boolean> {
+    if (!dataSource || !isValidDay(day)) return false
+    saving.value = true
+    lastError.value = null
+    try {
+      const count = currentDay.value === day ? cards.value.length : 0
+      const card = await dataSource.placeDocument({
+        day,
+        docId,
         x: Math.min(0.08 + (count % 3) * 0.26, 1 - DOCUMENT_CARD_W),
         y: Math.min(0.12 + Math.floor(count / 3) * 0.32, 1 - DOCUMENT_CARD_H),
         w: DOCUMENT_CARD_W,
@@ -1444,6 +1531,7 @@ export const useBoardStore = defineStore('board', () => {
     createTask,
     placeCard,
     moveCard,
+    resizeCard,
     recycleCard,
     openDocument,
     closeDocument,
@@ -1453,6 +1541,8 @@ export const useBoardStore = defineStore('board', () => {
     discardDocumentChanges,
     archiveDocument,
     createDocument,
+    createDocumentOn,
+    placeDocumentOn,
     openDetail,
     closeDetail,
     refreshDetail,

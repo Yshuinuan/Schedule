@@ -12,6 +12,7 @@ import type {
   BlockOverlapDto,
   CalendarRangeDto,
   CreateEventSeriesInput,
+  CreateLinkedNoteInput,
   Day,
   DeadlineDto,
   FixedEventDto,
@@ -92,6 +93,12 @@ export const useCalendarStore = defineStore('calendar', () => {
   /** 点击块打开的小面板。 */
   const blockPanelOpen = ref(false)
   const panelBlock = ref<PlanBlockDto | null>(null)
+  /** 日程详情：联建便签（列表/新建/解除）。 */
+  const linkedNotes = ref<ItemDto[]>([])
+  const linkedNotesLoading = ref(false)
+  const linkedNotesSaving = ref(false)
+  const linkedNotesError = ref<string | null>(null)
+  const linkedNotesSavedToken = ref(0)
   /** 最近一次保存返回的冲突（只提示，不回滚；可收起）。 */
   const overlapNotice = ref<BlockOverlapDto[] | null>(null)
   /** 块标题 / 完成态依赖的事项快照（按需从 board 数据源加载）。 */
@@ -269,11 +276,69 @@ export const useCalendarStore = defineStore('calendar', () => {
     editingEvent.value = event
     editorOpen.value = true
     error.value = null
+    linkedNotes.value = []
+    linkedNotesError.value = null
   }
 
   function closeEditor(): void {
     editorOpen.value = false
     editingEvent.value = null
+    linkedNotes.value = []
+    linkedNotesError.value = null
+    linkedNotesLoading.value = false
+  }
+
+  /** 编辑日程时先查联建便签：列表 + 删除前数量核对都依赖它。 */
+  async function loadLinkedNotes(eventId: string): Promise<void> {
+    linkedNotesLoading.value = true
+    linkedNotesError.value = null
+    try {
+      const result = await dataSource.linkedNotes({ eventId })
+      if (editingEvent.value?.id === eventId) linkedNotes.value = result.notes
+    } catch (caught) {
+      linkedNotesError.value = mapCalendarError(caught)
+    } finally {
+      linkedNotesLoading.value = false
+    }
+  }
+
+  /** 新建联建便签（收入便签框、不上板）；成功后刷新列表并通知表单收起。 */
+  async function createLinkedNote(
+    input: Omit<CreateLinkedNoteInput, 'eventId'>,
+  ): Promise<boolean> {
+    if (editingEvent.value === null) return false
+    const eventId = editingEvent.value.id
+    linkedNotesSaving.value = true
+    linkedNotesError.value = null
+    try {
+      await dataSource.createLinkedNote({ ...input, eventId })
+      await loadLinkedNotes(eventId)
+      linkedNotesSavedToken.value += 1
+      return true
+    } catch (caught) {
+      linkedNotesError.value = mapCalendarError(caught)
+      return false
+    } finally {
+      linkedNotesSaving.value = false
+    }
+  }
+
+  /** 解除联建：只解除关联，便签仍在便签框/板上。 */
+  async function unlinkLinkedNote(itemId: string): Promise<boolean> {
+    if (editingEvent.value === null) return false
+    const eventId = editingEvent.value.id
+    linkedNotesSaving.value = true
+    linkedNotesError.value = null
+    try {
+      await dataSource.unlinkNote({ eventId, itemId })
+      await loadLinkedNotes(eventId)
+      return true
+    } catch (caught) {
+      linkedNotesError.value = mapCalendarError(caught)
+      return false
+    } finally {
+      linkedNotesSaving.value = false
+    }
   }
 
   /** 保存日程：新建无 id；改期/改时间带 id + expectedVersion。成功后重拉区间。 */
@@ -494,6 +559,11 @@ export const useCalendarStore = defineStore('calendar', () => {
     candidatesLoading,
     blockPanelOpen,
     panelBlock,
+    linkedNotes,
+    linkedNotesLoading,
+    linkedNotesSaving,
+    linkedNotesError,
+    linkedNotesSavedToken,
     overlapNotice,
     blockItems,
     blockStatusByDay,
@@ -515,6 +585,9 @@ export const useCalendarStore = defineStore('calendar', () => {
     closeCreate,
     openEditor,
     closeEditor,
+    loadLinkedNotes,
+    createLinkedNote,
+    unlinkLinkedNote,
     saveEvent,
     createEventSeries,
     skipEventOccurrence,

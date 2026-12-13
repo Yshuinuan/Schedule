@@ -6,7 +6,7 @@
  */
 import { computed, ref, watch } from 'vue'
 
-import type { FixedEventDto, SaveEventInput } from '../../shared/api'
+import type { CreateLinkedNoteInput, FixedEventDto, ItemDto, SaveEventInput } from '../../shared/api'
 import {
   eventFormFromDto,
   validateEventForm,
@@ -17,15 +17,30 @@ interface Props {
   event: FixedEventDto
   saving: boolean
   error: string | null
+  /** 联建便签（打开编辑时由页面先查；删除提示也用它）。 */
+  linkedNotes?: ItemDto[]
+  linkedNotesLoading?: boolean
+  linkedNotesSaving?: boolean
+  linkedNotesError?: string | null
+  /** 新建成功信号：父组件递增后收起新建表单并提示。 */
+  linkedNotesSavedToken?: number
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  linkedNotes: () => [],
+  linkedNotesLoading: false,
+  linkedNotesSaving: false,
+  linkedNotesError: null,
+  linkedNotesSavedToken: 0,
+})
 
 const emit = defineEmits<{
   cancel: []
   save: [input: SaveEventInput]
   delete: []
   skip: []
+  createLinkedNote: [input: Omit<CreateLinkedNoteInput, 'eventId'>]
+  unlinkNote: [itemId: string]
 }>()
 
 function initialValues(): EventFormValues {
@@ -36,14 +51,76 @@ const form = ref<EventFormValues>(initialValues())
 const deleteConfirmOpen = ref(false)
 const skipConfirmOpen = ref(false)
 
+/* 联建便签：新建表单（plain 无标题 / task 必填标题）。 */
+const noteFormOpen = ref(false)
+const noteKind = ref<'plain' | 'task'>('plain')
+const noteTitle = ref('')
+const noteBody = ref('')
+const noteError = ref<string | null>(null)
+const noteNotice = ref<string | null>(null)
+
+const canCreateNote = computed(() => {
+  if (props.linkedNotesSaving) return false
+  if (noteKind.value === 'task' && noteTitle.value.trim() === '') return false
+  return true
+})
+
+const deleteConfirmText = computed(() => {
+  const count = props.linkedNotes.length
+  if (count > 0) {
+    return `该日程关联 ${count} 个便签；删除日程不会删除这些便签。确认删除？`
+  }
+  return '删除这一次日程？此操作不可恢复。'
+})
+
 watch(
   () => props.event.id,
   () => {
     form.value = initialValues()
     deleteConfirmOpen.value = false
     skipConfirmOpen.value = false
+    noteFormOpen.value = false
+    noteError.value = null
+    noteNotice.value = null
   },
 )
+
+watch(
+  () => props.linkedNotesSavedToken,
+  () => {
+    if (props.linkedNotesSavedToken === 0) return
+    noteFormOpen.value = false
+    noteKind.value = 'plain'
+    noteTitle.value = ''
+    noteBody.value = ''
+    noteError.value = null
+    noteNotice.value = '已收入便签框'
+  },
+)
+
+function openNoteForm(): void {
+  noteFormOpen.value = true
+  noteError.value = null
+  noteNotice.value = null
+}
+
+function submitLinkedNote(): void {
+  if (!canCreateNote.value) {
+    noteError.value = noteKind.value === 'task' ? '任务标题不能为空' : null
+    return
+  }
+  noteError.value = null
+  emit('createLinkedNote', {
+    kind: noteKind.value,
+    ...(noteKind.value === 'task' ? { title: noteTitle.value.trim() } : {}),
+    bodyMd: noteBody.value,
+  })
+}
+
+function noteTitleOf(note: ItemDto): string {
+  if (note.title.trim() !== '') return note.title
+  return note.kind === 'task' ? '未命名任务' : '普通便签'
+}
 
 const validation = computed(() => {
   const event = props.event
@@ -164,6 +241,108 @@ function onKeydown(event: KeyboardEvent): void {
       <p v-if="event.seriesId !== null" class="event-dialog__hint" data-event-series-hint>
         这是重复日程的单次安排；可只跳过这一次，其它日期不受影响。
       </p>
+
+      <section class="event-dialog__linked" data-event-linked-notes>
+        <div class="event-dialog__linked-header">
+          <h3 class="event-dialog__linked-title">联建便签</h3>
+          <button
+            class="event-dialog__button"
+            data-linked-note-new
+            type="button"
+            @click="openNoteForm"
+          >
+            新建便签
+          </button>
+        </div>
+        <p v-if="linkedNotesLoading" class="event-dialog__hint" data-linked-notes-loading>
+          正在读取联建便签…
+        </p>
+        <p v-else-if="linkedNotesError !== null" class="event-dialog__error" data-linked-notes-error>
+          {{ linkedNotesError }}
+        </p>
+        <p v-else-if="linkedNotes.length === 0" class="event-dialog__hint" data-linked-notes-empty>
+          还没有联建便签；新建的便签会收入便签框，由你决定放到哪天。
+        </p>
+        <ul v-else class="event-dialog__linked-list" data-linked-note-list>
+          <li
+            v-for="note in linkedNotes"
+            :key="note.id"
+            class="event-dialog__linked-item"
+            data-linked-note
+            :data-linked-note-id="note.id"
+            :data-linked-note-kind="note.kind"
+          >
+            <span class="event-dialog__linked-name">{{ noteTitleOf(note) }}</span>
+            <span class="event-dialog__linked-kind">{{ note.kind === 'task' ? '任务' : '普通便签' }}</span>
+            <button
+              class="event-dialog__button"
+              data-linked-note-unlink
+              type="button"
+              :disabled="linkedNotesSaving"
+              @click="emit('unlinkNote', note.id)"
+            >
+              解除
+            </button>
+          </li>
+        </ul>
+        <p class="event-dialog__hint">解除只解除关联，便签仍在便签框。</p>
+
+        <div v-if="noteFormOpen" class="event-dialog__note-form" data-linked-note-form>
+          <div class="event-dialog__grid">
+            <label class="event-dialog__field">
+              <span class="event-dialog__label">类型</span>
+              <select v-model="noteKind" class="event-dialog__input" data-linked-note-kind-select>
+                <option value="plain">普通便签</option>
+                <option value="task">独立任务</option>
+              </select>
+            </label>
+            <label v-if="noteKind === 'task'" class="event-dialog__field">
+              <span class="event-dialog__label">任务标题</span>
+              <input
+                v-model="noteTitle"
+                class="event-dialog__input"
+                data-linked-note-title
+                type="text"
+                maxlength="200"
+              />
+            </label>
+          </div>
+          <label class="event-dialog__field">
+            <span class="event-dialog__label">正文（可空）</span>
+            <textarea
+              v-model="noteBody"
+              class="event-dialog__input event-dialog__textarea"
+              data-linked-note-body
+              rows="2"
+            ></textarea>
+          </label>
+          <p v-if="noteError !== null" class="event-dialog__error" data-linked-note-error>
+            {{ noteError }}
+          </p>
+          <div class="event-dialog__confirm-actions">
+            <button
+              class="event-dialog__button"
+              data-linked-note-cancel
+              type="button"
+              @click="noteFormOpen = false"
+            >
+              取消
+            </button>
+            <button
+              class="event-dialog__button event-dialog__button--primary"
+              data-linked-note-create
+              type="button"
+              :disabled="!canCreateNote"
+              @click="submitLinkedNote"
+            >
+              新建便签
+            </button>
+          </div>
+        </div>
+        <p v-if="noteNotice !== null" class="event-dialog__notice" data-linked-note-notice>
+          {{ noteNotice }}
+        </p>
+      </section>
       <p v-if="error !== null" class="event-dialog__error event-dialog__error--block" data-event-error="save">
         {{ error }}
       </p>
@@ -190,7 +369,7 @@ function onKeydown(event: KeyboardEvent): void {
 
       <div v-if="deleteConfirmOpen" class="event-dialog__confirm" data-event-delete-confirm>
         <p class="event-dialog__confirm-text" data-event-delete-confirm-text>
-          删除这一次日程？此操作不可恢复。
+          {{ deleteConfirmText }}
         </p>
         <div class="event-dialog__confirm-actions">
           <button class="event-dialog__button" data-event-delete-cancel type="button" @click="deleteConfirmOpen = false">
@@ -223,7 +402,7 @@ function onKeydown(event: KeyboardEvent): void {
           class="event-dialog__button event-dialog__button--danger"
           data-event-delete
           type="button"
-          :disabled="saving"
+          :disabled="saving || linkedNotesLoading"
           @click="deleteConfirmOpen = true"
         >
           删除
@@ -345,6 +524,85 @@ function onKeydown(event: KeyboardEvent): void {
   min-height: var(--hit-area-min);
   color: var(--color-ink);
   font-size: var(--text-body);
+}
+
+.event-dialog__linked {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 8px;
+  background: rgba(250, 249, 244, 0.7);
+}
+
+.event-dialog__linked-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.event-dialog__linked-title {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  font-weight: var(--font-weight-semibold);
+}
+
+.event-dialog__linked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event-dialog__linked-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 5px;
+  background: var(--color-paper-white);
+}
+
+.event-dialog__linked-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.event-dialog__linked-kind {
+  flex: none;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.event-dialog__note-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.event-dialog__textarea {
+  min-height: 54px;
+  resize: vertical;
+  font-family: var(--font-sans);
+}
+
+.event-dialog__notice {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--text-aux);
 }
 
 .event-dialog__hint {

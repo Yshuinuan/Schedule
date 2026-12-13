@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import EventFormDialog from '../../src/renderer/components/EventFormDialog.vue'
-import { makeFixedEvent } from './testDoubles'
+import { makeFixedEvent, makeItem } from './testDoubles'
 
 const EVENT = makeFixedEvent({
   id: 'event-1',
@@ -14,12 +14,27 @@ const EVENT = makeFixedEvent({
   version: 3,
 })
 
-function mountDialog(overrides: { saving?: boolean; error?: string | null } = {}) {
+function mountDialog(
+  overrides: {
+    saving?: boolean
+    error?: string | null
+    linkedNotes?: ReturnType<typeof makeItem>[]
+    linkedNotesLoading?: boolean
+    linkedNotesSaving?: boolean
+    linkedNotesError?: string | null
+    linkedNotesSavedToken?: number
+  } = {},
+) {
   return mount(EventFormDialog, {
     props: {
       event: EVENT,
       saving: overrides.saving ?? false,
       error: overrides.error ?? null,
+      linkedNotes: overrides.linkedNotes ?? [],
+      linkedNotesLoading: overrides.linkedNotesLoading ?? false,
+      linkedNotesSaving: overrides.linkedNotesSaving ?? false,
+      linkedNotesError: overrides.linkedNotesError ?? null,
+      linkedNotesSavedToken: overrides.linkedNotesSavedToken ?? 0,
     },
   })
 }
@@ -133,5 +148,81 @@ describe('EventFormDialog：编辑既有日程', () => {
     const normal = mountDialog()
     expect(normal.find('[data-event-skip]').exists()).toBe(false)
     normal.unmount()
+  })
+})
+
+describe('EventFormDialog：联建便签（R23）', () => {
+  it('列表显示标题+类型；解除发 itemId，提示只断关联', async () => {
+    const wrapper = mountDialog({
+      linkedNotes: [
+        makeItem({ id: 'n1', kind: 'plain', title: '', bodyMd: '买牛奶' }),
+        makeItem({ id: 'n2', kind: 'task', title: '写周报' }),
+      ],
+    })
+    const notes = wrapper.findAll('[data-linked-note]')
+    expect(notes).toHaveLength(2)
+    expect(notes[0]?.text()).toContain('普通便签')
+    expect(notes[1]?.text()).toContain('写周报')
+    expect(notes[1]?.text()).toContain('任务')
+    expect(wrapper.text()).toContain('只解除关联，便签仍在便签框')
+    await notes[0]?.find('[data-linked-note-unlink]').trigger('click')
+    expect(wrapper.emitted('unlinkNote')?.[0]?.[0]).toBe('n1')
+    wrapper.unmount()
+  })
+
+  it('新建普通便签无标题即可提交；独立任务必填标题', async () => {
+    const wrapper = mountDialog()
+    expect(wrapper.find('[data-linked-notes-empty]').exists()).toBe(true)
+    await wrapper.find('[data-linked-note-new]').trigger('click')
+    await wrapper.find('[data-linked-note-create]').trigger('click')
+    expect(wrapper.emitted('createLinkedNote')?.[0]?.[0]).toEqual({
+      kind: 'plain',
+      bodyMd: '',
+    })
+
+    await wrapper.find('[data-linked-note-kind-select]').setValue('task')
+    expect(wrapper.find('[data-linked-note-create]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-linked-note-title]').setValue('   ')
+    await wrapper.find('[data-linked-note-create]').trigger('click')
+    expect(wrapper.emitted('createLinkedNote')).toHaveLength(1)
+    await wrapper.find('[data-linked-note-title]').setValue('整理资料')
+    await wrapper.find('[data-linked-note-body]').setValue('正文')
+    await wrapper.find('[data-linked-note-create]').trigger('click')
+    expect(wrapper.emitted('createLinkedNote')?.[1]?.[0]).toEqual({
+      kind: 'task',
+      title: '整理资料',
+      bodyMd: '正文',
+    })
+    wrapper.unmount()
+  })
+
+  it('保存成功 token 收起表单并提示「已收入便签框」', async () => {
+    const wrapper = mountDialog()
+    await wrapper.find('[data-linked-note-new]').trigger('click')
+    expect(wrapper.find('[data-linked-note-form]').exists()).toBe(true)
+    await wrapper.setProps({ linkedNotesSavedToken: 1 })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-linked-note-form]').exists()).toBe(false)
+    expect(wrapper.find('[data-linked-note-notice]').text()).toBe('已收入便签框')
+    wrapper.unmount()
+  })
+
+  it('删除确认带关联数量且明确不会删除便签；读取中禁用删除', async () => {
+    const wrapper = mountDialog({
+      linkedNotes: [makeItem({ id: 'n1' }), makeItem({ id: 'n2' })],
+    })
+    await wrapper.find('[data-event-delete]').trigger('click')
+    expect(wrapper.find('[data-event-delete-confirm-text]').text()).toContain('关联 2 个便签')
+    expect(wrapper.find('[data-event-delete-confirm-text]').text()).toContain('不会删除')
+    wrapper.unmount()
+
+    const loading = mountDialog({ linkedNotesLoading: true })
+    expect(loading.find('[data-event-delete]').attributes('disabled')).toBeDefined()
+    loading.unmount()
+
+    const none = mountDialog()
+    await none.find('[data-event-delete]').trigger('click')
+    expect(none.find('[data-event-delete-confirm-text]').text()).not.toContain('不会删除')
+    none.unmount()
   })
 })

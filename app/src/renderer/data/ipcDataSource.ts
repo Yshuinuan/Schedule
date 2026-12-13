@@ -141,6 +141,15 @@ export function createIpcDataSource(
       return unwrapResult(await api.board.move(input))
     },
 
+    async resizeCard(input: {
+      cardId: string
+      w: number
+      h: number
+      expectedVersion: number
+    }): Promise<BoardCardDto> {
+      return unwrapResult(await api.board.resizeCard(input))
+    },
+
     async remove(input: RemoveCardInput): Promise<void> {
       await unwrapResult(await api.board.remove(input))
     },

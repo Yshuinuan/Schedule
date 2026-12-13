@@ -8,7 +8,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import type { Day, FixedEventDto, PlanBlockDto, SaveEventInput } from '../../shared/api'
+import type {
+  CreateLinkedNoteInput,
+  Day,
+  FixedEventDto,
+  PlanBlockDto,
+  SaveEventInput,
+} from '../../shared/api'
 import { todayOf } from '../../shared/date'
 import BlockOverlapNotice from '../components/BlockOverlapNotice.vue'
 import BlockPanel from '../components/BlockPanel.vue'
@@ -67,6 +73,11 @@ const {
   candidatesLoading,
   blockPanelOpen,
   panelBlock,
+  linkedNotes,
+  linkedNotesLoading,
+  linkedNotesSaving,
+  linkedNotesError,
+  linkedNotesSavedToken,
   overlapNotice,
 } = storeToRefs(calendar)
 
@@ -381,6 +392,7 @@ function jumpToDay(day: Day): void {
 
 function openEvent(event: FixedEventDto): void {
   calendar.openEditor(event)
+  void calendar.loadLinkedNotes(event.id)
 }
 
 function openMonthItem(item: MonthCellItem): void {
@@ -418,7 +430,23 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   }
   if (payload.kind === 'eventSeries') {
     await calendar.createEventSeries(payload.input)
+    return
   }
+  if (payload.kind === 'document') {
+    const ok = await board.createDocumentOn(createDay.value, payload.title, payload.bodyMd)
+    if (ok) calendar.closeCreate()
+  }
+}
+
+/** 编辑日程里的联建便签：新建收入便签框、解除只断关联。 */
+async function onCreateLinkedNote(
+  input: Omit<CreateLinkedNoteInput, 'eventId'>,
+): Promise<void> {
+  await calendar.createLinkedNote(input)
+}
+
+async function onUnlinkLinkedNote(itemId: string): Promise<void> {
+  await calendar.unlinkLinkedNote(itemId)
 }
 
 async function onEditorSave(input: SaveEventInput): Promise<void> {
@@ -675,7 +703,7 @@ async function onEditorSkip(): Promise<void> {
       v-if="createOpen"
       :saving="saving"
       :board-day="createDay"
-      :allowed-types="['event', 'eventSeries']"
+      :allowed-types="['event', 'eventSeries', 'document']"
       :error="error"
       @cancel="calendar.closeCreate()"
       @submit="onCreateSubmit"
@@ -686,10 +714,17 @@ async function onEditorSkip(): Promise<void> {
       :event="editingEvent"
       :saving="saving"
       :error="error"
+      :linked-notes="linkedNotes"
+      :linked-notes-loading="linkedNotesLoading"
+      :linked-notes-saving="linkedNotesSaving"
+      :linked-notes-error="linkedNotesError"
+      :linked-notes-saved-token="linkedNotesSavedToken"
       @cancel="calendar.closeEditor()"
       @save="onEditorSave"
       @delete="onEditorDelete"
       @skip="onEditorSkip"
+      @create-linked-note="onCreateLinkedNote"
+      @unlink-note="onUnlinkLinkedNote"
     />
 
     <BlockTaskPicker
