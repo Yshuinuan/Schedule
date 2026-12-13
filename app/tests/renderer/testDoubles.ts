@@ -28,6 +28,8 @@ import type {
   Day,
   DailyBriefDto,
   DeadlineDto,
+  DecorEntryDto,
+  DecorInput,
   DeleteInput,
   DocumentDetailDto,
   DocumentDto,
@@ -39,6 +41,7 @@ import type {
   MemoryCandidateDto,
   MemoryDto,
   MoveCardInput,
+  PickedImageDto,
   PlaceCardInput,
   PlanBlockDto,
   RecordResult,
@@ -375,6 +378,34 @@ export function makeZonePreset(overrides: Partial<ZonePresetDto> = {}): ZonePres
   }
 }
 
+/** 装饰替身：默认一张贴在左上角的图片（url 指向合法 storage_key 形态）。 */
+export function makeDecorEntry(overrides: Partial<DecorEntryDto> = {}): DecorEntryDto {
+  return {
+    decorId: 'decor-1',
+    assetId: 'asset-1',
+    url: `asset://${'a'.repeat(64)}.png`,
+    x: 0.02,
+    y: 0.02,
+    w: 0.2,
+    h: 0.2,
+    zOrder: 0,
+    ...overrides,
+  }
+}
+
+/** 选图结果替身：默认一张 800x600 的 png 副本。 */
+export function makePickedImage(overrides: Partial<PickedImageDto> = {}): PickedImageDto {
+  const storageKey = `${'a'.repeat(64)}.png`
+  return {
+    assetId: 'asset-1',
+    storageKey,
+    url: `asset://${storageKey}`,
+    width: 800,
+    height: 600,
+    ...overrides,
+  }
+}
+
 /** 番茄钟快照替身：默认「专注待开始」25/5 分钟、今日累计 0。 */
 export function makeTimerSnapshot(overrides: Partial<TimerSnapshotDto> = {}): TimerSnapshotDto {  return {
     phase: 'focus',
@@ -558,6 +589,9 @@ export interface MockApiCalls {
   presetApplyToDay: number
   settingsGet: number
   settingsSetDefaultPreset: number
+  decorList: number
+  decorPickImage: number
+  decorSaveToday: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -617,6 +651,8 @@ export interface MockApiState {
   lastPresetRemoveInput: { id: string } | null
   lastPresetApplyToDayInput: { presetId: string | null; day: Day } | null
   lastSetDefaultPresetInput: { presetId: string | null } | null
+  lastDecorListInput: { day: Day } | null
+  lastDecorSaveTodayInput: { entries: DecorInput[] } | null
 }
 
 /**
@@ -709,6 +745,9 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     presetApplyToDay: 0,
     settingsGet: 0,
     settingsSetDefaultPreset: 0,
+    decorList: 0,
+    decorPickImage: 0,
+    decorSaveToday: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -766,6 +805,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastPresetRemoveInput: null,
     lastPresetApplyToDayInput: null,
     lastSetDefaultPresetInput: null,
+    lastDecorListInput: null,
+    lastDecorSaveTodayInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -1430,6 +1471,30 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.settingsSetDefaultPreset += 1
         state.lastSetDefaultPresetInput = input
         return ok(undefined)
+      },
+    },
+    decor: {
+      list: async (input) => {
+        calls.decorList += 1
+        state.lastDecorListInput = input
+        // 占位：默认无装饰（合法空数组）；p2x 需要样本时覆盖此方法。
+        return ok([] as DecorEntryDto[])
+      },
+      pickImage: async () => {
+        calls.decorPickImage += 1
+        // 占位：返回一个合法 PickedImageDto；p2x 需要样本时覆盖。
+        return ok(makePickedImage())
+      },
+      saveToday: async (input) => {
+        calls.decorSaveToday += 1
+        state.lastDecorSaveTodayInput = input
+        return ok(
+          input.entries.map((entry) => ({
+            ...entry,
+            url: `asset://${'a'.repeat(64)}.png`,
+            zOrder: 0,
+          })),
+        )
       },
     },
   }

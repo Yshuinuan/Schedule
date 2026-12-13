@@ -78,6 +78,41 @@ export interface ZonePresetDto { id: string; name: string; zones: ZoneInput[]; c
 /** 应用设置（D1 仅默认预设一项）；`defaultPresetId = null` = 不指定默认（新板不套预设）。 */
 export interface AppSettingsDto { defaultPresetId: string | null }
 
+/* --------------------------------------------------------------------- *
+ * 装饰与图片协议（D2，验收修复 D 第二段）
+ *
+ * 三条边界（p1y2 实现、p2x 消费）：
+ * 1. **装饰跨日期共享**：`decor.list({day})` 读 `effective_day <= day` 的**最近一版**；
+ *    编辑只写「今天」的整版清单，所以历史板各自读到自己生效的旧版。
+ * 2. **删除装饰只移除该日版本中的条目**，不动 `asset`（同一图片可能被资源或其它日期版本引用）；
+ * 3. **`pickImage` 不创建 resource 行**：装饰图片只建/复用 `asset`，不进资源库列表。
+ *
+ * 图片显示唯一通道是主进程的 **`asset://` 协议**：`DecorEntryDto.url = 'asset://<storage_key>'`，
+ * 渲染器 `<img src>` 直接使用；**不允许 `file://`**（渲染器不能直接读盘，协议只放行
+ * `userData/assets/<storage_key>` 且 storage_key 必须是「sha256 + 图片扩展名」形态）。
+ * --------------------------------------------------------------------- */
+
+/** 一条装饰（图片贴纸）：`decorId` 跨版本稳定，用于识别「同一张图」。 */
+export interface DecorEntryDto {
+  decorId: string;                          // 稳定 id（跨版本保留，用于"同一张图"识别）
+  assetId: string;                          // 指向 asset 表
+  url: string;                              // 'asset://<storage_key>'，渲染器直接用于 <img src>
+  x: number; y: number; w: number; h: number; // 相对画布 [0,1]
+  zOrder: number;
+}
+
+/** `saveToday` 的装饰条目（无 url：服务端按 asset 生成）。 */
+export interface DecorInput { decorId: string; assetId: string; x: number; y: number; w: number; h: number }
+
+/** `pickImage` 的结果：已复制进 assets/ 的图片副本（**不建 resource 行**）。 */
+export interface PickedImageDto {
+  assetId: string;
+  storageKey: string;                       // assets/ 下的文件名（sha256 + 图片扩展名）
+  url: string;                              // 'asset://<storage_key>'
+  width: number | null;                     // 图片像素尺寸（读不到则为 null）
+  height: number | null;
+}
+
 export interface CreatePlainNoteInput { bodyMd: string }
 export interface CreateTaskInput { title: string; bodyMd?: string; dueDay?: Day | null; priority?: number; estimateMin?: number | null }
 export interface PlaceCardInput { day: Day; itemId: string; x: number; y: number; w: number; h: number }
@@ -965,6 +1000,26 @@ export interface AppApi {
      * 传入不存在的预设 id → `INVALID_INPUT`。
      */
     setDefaultPreset(input: { presetId: string | null }): Promise<Result<void>>;
+  };
+  decor: {
+    /**
+     * 该日生效的装饰清单：读 `effective_day <= day` 的**最近一版**（无版本 → 空数组）。
+     * 装饰**跨日期共享**；返回项的 `url` 为 `asset://<storage_key>`，渲染器直接给 `<img src>`。
+     */
+    list(input: { day: Day }): Promise<Result<DecorEntryDto[]>>;
+    /**
+     * 主进程弹图片选择器 → 复制进 `assets/`（流式复制 + sha256 去重，与资源导入同机制），
+     * **只建/复用 `asset`，不建 resource 行**（装饰图片不进资源库列表）。
+     * 返回 `PickedImageDto`（含 `asset://` url 与像素尺寸）。
+     */
+    pickImage(): Promise<Result<PickedImageDto>>;
+    /**
+     * 在**今天**写一版完整装饰清单（覆盖今天的版本；`entries` 为空 = 今天起无装饰）。
+     * - 只写「今天」这一版，历史板各自读旧版（边界 ①）；
+     * - 被移除的条目只从该日版本中消失，**不动 `asset`**（边界 ②）；
+     * - 条目里的 `decorId` 由调用方提供并跨版本稳定。
+     */
+    saveToday(input: { entries: DecorInput[] }): Promise<Result<DecorEntryDto[]>>;
   };
 }
 

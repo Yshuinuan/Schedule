@@ -119,6 +119,11 @@ export const CHANNELS = {
     get: 'settings.get',
     setDefaultPreset: 'settings.setDefaultPreset',
   },
+  decor: {
+    list: 'decor.list',
+    pickImage: 'decor.pickImage',
+    saveToday: 'decor.saveToday',
+  },
 } as const
 
 /**
@@ -133,7 +138,7 @@ type ChannelDomain = keyof typeof CHANNELS
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book / series / calendar / event / block / document / resource / timer / ai / zone / preset / settings。 */
+/** 通道归属域：app / item / board / book / series / calendar / event / block / document / resource / timer / ai / zone / preset / settings / decor。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -221,6 +226,9 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.preset.applyToDay,
   CHANNELS.settings.get,
   CHANNELS.settings.setDefaultPreset,
+  CHANNELS.decor.list,
+  CHANNELS.decor.pickImage,
+  CHANNELS.decor.saveToday,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)

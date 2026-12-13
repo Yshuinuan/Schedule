@@ -174,6 +174,23 @@ app/
     3. **应用预设只替换该日分区**：其它日期、便签位置、日程、卡片都不动；
     4. **默认预设只决定「尚未建立的白板」初始化**：不回溯修改历史板。
     由 P1y 实现、P2x 消费。
+- **装饰与图片协议（P0af 增补，验收修复 D2）**：
+  - 类型：`DecorEntryDto { decorId, assetId, url, x, y, w, h, zOrder }`（`url = 'asset://<storage_key>'`）、
+    `DecorInput { decorId, assetId, x, y, w, h }`、`PickedImageDto { assetId, storageKey, url, width, height }`。
+  - 命令（3 条）：`decor.list({ day })` 读 `effective_day <= day` 的**最近一版**（无版本 → 空数组）；
+    `decor.pickImage()` 主进程弹图片选择器 → 流式复制 + sha256 去重进 `assets/`，
+    **只建/复用 `asset`、不建 resource 行**（装饰图片不进资源库列表），返回 `PickedImageDto`；
+    `decor.saveToday({ entries })` 只在**今天**写一版完整清单（空数组 = 今天起无装饰，覆盖今天版本）。
+  - **三条边界**：① 装饰**跨日期共享**——编辑只写「今天」版本，历史板读各自生效的旧版；
+    ② 删除装饰只移除该日版本中的条目，**不动 `asset`**（可能被资源或其它版本引用）；
+    ③ `pickImage` 不创建 resource 行。
+  - **`asset://` 协议（主进程，渲染器显示库内图片副本的唯一通道）**：
+    在 app ready **之前**把 `asset` 注册为 privileged scheme（`standard: true, secure: true, supportFetchAPI: true`），
+    ready 后 `protocol.handle('asset', …)`。**只允许**读 `userData/assets/<storage_key>`，其中 storage_key 必须是
+    「64 位 sha256 + 图片扩展名（png/jpg/jpeg/webp/gif）」；拒绝 `..`、绝对路径/子路径、查询串/片段、凭据/端口、
+    非图片扩展名，并用 `realpath` 校验最终路径仍在 assets 内（防符号链接逃逸）；**不允许 `file://`**。
+    安全拒绝用例（已单测）：`asset://../db/app.db`、`asset:///etc/passwd`、`asset://x.exe` 均被拒（400/404，不返回内容）。
+    由 P1y2 实现数据层（`decor.*`）、P2x 消费；协议模块在本契约交付时已落地并接线。
 - **便签本契约（P0f 增补）**：新增 `book` 域五条命令——
   `book.create(CreateBookInput) → BookSummaryDto`（标题 trim 1–200，可选正文 / 截止 / 优先级，
   可带 `children: string[]` 快速列表，上限 50 项逐项 trim 非空）、`book.addChild({ bookId, title }) →
@@ -419,7 +436,7 @@ app/
    这组用例全部用确定性 `mockAdapter`，覆盖查询直执/写操作只出计划、版本锁
    `STALE_VERSION`、同 step 幂等重放、`clearSession` 不碰记忆与简报、Key 脱敏等。
 
-- **`src/shared/channels.ts`**：83 个通道名常量（`app.today`、`item.createPlainNote`、
+- **`src/shared/channels.ts`**：86 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`item.updateDeadline`、
   `board.get/place/move/remove/placeDocument/removeDocument/resizeCard`、
@@ -429,7 +446,7 @@ app/
   `resource.pickAndImport/addUrl/list/search/listLinks/listForItem/link/unlink/delete/open`、
   `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`、
   `ai.state/send/confirm/cancelStep/retryStep/clearSession/retryMessage/brief/setApiKey/keyStatus/clearApiKey/
-  memoryList/memoryAdd/memoryUpdate/memoryRemove/memoryClear/memoryConfirmCandidate/memorySkipCandidate`、`zone.list/replaceDay`、`preset.list/save/remove/applyToDay`、`settings.get/setDefaultPreset`）。
+  memoryList/memoryAdd/memoryUpdate/memoryRemove/memoryClear/memoryConfirmCandidate/memorySkipCandidate`、`zone.list/replaceDay`、`preset.list/save/remove/applyToDay`、`settings.get/setDefaultPreset`、`decor.list/pickImage/saveToday`）。
   另有单向事件通道 **`TIMER_CHANGED = 'timer.changed'`**（不在 invoke 白名单 `ALL_CHANNELS` 里）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。

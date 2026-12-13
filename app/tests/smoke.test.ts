@@ -32,8 +32,8 @@ describe('shared/date 纯函数', () => {
 })
 
 describe('IPC 通道', () => {
-  it('通道名唯一且与 AppApi 的 83 个方法一一对应、顺序一致', () => {
-    expect(ALL_CHANNELS).toHaveLength(83)
+  it('通道名唯一且与 AppApi 的 86 个方法一一对应、顺序一致', () => {
+    expect(ALL_CHANNELS).toHaveLength(86)
     expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
     expect(ALL_CHANNELS).toEqual([
       'app.today',
@@ -119,6 +119,9 @@ describe('IPC 通道', () => {
       'preset.applyToDay',
       'settings.get',
       'settings.setDefaultPreset',
+      'decor.list',
+      'decor.pickImage',
+      'decor.saveToday',
     ])
   })
 

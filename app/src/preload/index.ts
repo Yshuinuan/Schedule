@@ -15,6 +15,7 @@ import type {
   CalendarRangeDto,
   DailyBriefDto,
   Day,
+  DecorEntryDto,
   DocumentDetailDto,
   DocumentDto,
   FixedEventDto,
@@ -23,6 +24,7 @@ import type {
   ItemDto,
   LinkedNotesDto,
   MemoryDto,
+  PickedImageDto,
   RecordResult,
   ResourceDto,
   ResourceLinkDto,
@@ -204,6 +206,12 @@ const api: WindowApi = {
     get: () => invoke<AppSettingsDto>(CHANNELS.settings.get),
     setDefaultPreset: (input) =>
       invokeWithInput<void, typeof input>(CHANNELS.settings.setDefaultPreset, input),
+  },
+  decor: {
+    list: (input) => invokeWithInput<DecorEntryDto[], typeof input>(CHANNELS.decor.list, input),
+    pickImage: () => invoke<PickedImageDto>(CHANNELS.decor.pickImage),
+    saveToday: (input) =>
+      invokeWithInput<DecorEntryDto[], typeof input>(CHANNELS.decor.saveToday, input),
   },
 }
 

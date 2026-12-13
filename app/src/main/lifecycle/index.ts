@@ -1,10 +1,11 @@
-import { app, dialog } from 'electron'
+import { app, dialog, protocol } from 'electron'
 
 import type { AppError } from '../../shared/api'
 import { AppErrorException, appError, isAppError } from '../../shared/validation'
 import { databasePath } from '../db/paths'
 import { registerAllHandlers } from '../ipc/handlers'
 import { setTrustedWindow } from '../ipc/router'
+import { registerAssetProtocolHandler } from '../protocol/assetProtocol'
 import { runLifecycleSteps } from './steps'
 import { initializeTimerHost, disposeTimerHost, settleTimerOnQuit } from './timerHost'
 import { activateMainWindow, createMainWindow } from './window'
@@ -24,6 +25,8 @@ import { activateMainWindow, createMainWindow } from './window'
 async function startApplication(): Promise<void> {
   const userDataPath = app.getPath('userData')
   await runLifecycleSteps({ userDataPath })
+  // 数据目录就绪后再注册 asset://（只读 userData/assets/<storage_key>，渲染器显示图片的唯一通道）。
+  registerAssetProtocolHandler(protocol, userDataPath)
   const window = createMainWindow()
   setTrustedWindow(window)
   // 计时真源：先初始化计时服务再注册 IPC（handler 从单例取服务）。
