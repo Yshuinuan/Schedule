@@ -58,6 +58,7 @@ function countingSource(source: BoardDataSource): { counts: CallCounts; source: 
     transition: (input) => source.transition(input),
     record: (input) => source.record(input),
     detail: (itemId) => source.detail(itemId),
+    updateDeadline: (input) => source.updateDeadline(input),
     createBook: (input) => source.createBook(input),
     addBookChild: (input) => source.addBookChild(input),
     listBookTray: () => source.listBookTray(),

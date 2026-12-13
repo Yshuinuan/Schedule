@@ -1349,6 +1349,7 @@ export class FakeBoardSource implements BoardDataSource {
     transition: 0,
     record: 0,
     detail: 0,
+    updateDeadline: 0,
     listArchived: 0,
     bookCreate: 0,
     bookAddChild: 0,
@@ -1378,6 +1379,8 @@ export class FakeBoardSource implements BoardDataSource {
   transitionImpl: ((input: TransitionInput) => Promise<TransitionResult>) | null = null
   recordImpl: ((input: WorkLogInput) => Promise<RecordResult>) | null = null
   detailImpl: ((itemId: string) => Promise<ItemDetailDto>) | null = null
+  updateDeadlineImpl: ((input: UpdateDeadlineInput) => Promise<ItemDto>) | null = null
+  lastUpdateDeadlineInput: UpdateDeadlineInput | null = null
   listArchivedImpl: (() => Promise<ArchivedItemsDto>) | null = null
   restoreImpl: ((input: RestoreInput) => Promise<RestoreResult>) | null = null
   deleteImpl: ((input: DeleteInput) => Promise<void>) | null = null
@@ -1537,6 +1540,24 @@ export class FakeBoardSource implements BoardDataSource {
       ...this.detailResult,
       item: { ...this.detailResult.item, id: itemId },
     }
+  }
+
+  async updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto> {
+    this.calls.updateDeadline += 1
+    this.lastUpdateDeadlineInput = input
+    if (this.updateDeadlineImpl) return this.updateDeadlineImpl(input)
+    const current = this.board.itemsById[input.itemId] ?? this.detailResult.item
+    const updated: BoardItemDto = {
+      ...current,
+      dueDay: input.dueDay,
+      version: input.expectedVersion + 1,
+    }
+    this.board = {
+      ...this.board,
+      itemsById: { ...this.board.itemsById, [input.itemId]: updated },
+    }
+    this.detailResult = { ...this.detailResult, item: updated }
+    return { ...updated }
   }
 
   async listArchived(): Promise<ArchivedItemsDto> {

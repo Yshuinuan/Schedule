@@ -36,6 +36,7 @@ import type {
   SeriesDto,
   TransitionInput,
   TransitionResult,
+  UpdateDeadlineInput,
   WorkLogInput,
 } from '../../shared/api'
 import type { BoardViewData } from './types'
@@ -61,8 +62,10 @@ export interface BoardDataSource {
   transition(input: TransitionInput): Promise<TransitionResult>
   /** 记录一次实际投入与复盘内容，返回新记录与最新汇总。 */
   record(input: WorkLogInput): Promise<RecordResult>
-  /** 事项详情读模型：状态变更、复盘列表与实际投入汇总。 */
+  /** 事项详情读模型：状态变更、复盘列表、实际投入与已安排块。 */
   detail(itemId: string): Promise<ItemDetailDto>
+  /** 任务端改/清期限（只改 dueDay，不动状态/归档/排期）。 */
+  updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto>
   /** 新建便签本（可带快速列表子任务），返回本汇总。 */
   createBook(input: CreateBookInput): Promise<BookSummaryDto>
   /** 给本追加一个子任务。 */

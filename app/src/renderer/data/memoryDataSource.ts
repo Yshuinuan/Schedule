@@ -40,6 +40,7 @@ import type {
   TaskStatus,
   TransitionInput,
   TransitionResult,
+  UpdateDeadlineInput,
   WorkLogDto,
   WorkLogInput,
   WorkTotalsDto,
@@ -792,10 +793,23 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         changes: sortChanges(db.changes.filter((change) => change.itemId === itemId)),
         workLogs: sortWorkLogs(db.workLogs.filter((workLog) => workLog.itemId === itemId)),
         totals: totalsFor(itemId),
-        // 值 = 空数组；为什么暂不完整：内存数据源尚未按事项查 db.blocks；
-        // 谁替换：P2v 实现后改为按 startLocal 升序返回该事项的块，删除本占位（p0ac 兼容补丁）。
         plannedBlocks: [],
       })
+    },
+
+    async updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto> {
+      const item = db.items.find((candidate) => candidate.id === input.itemId)
+      if (!item) throw new Error('事项不存在，可能已被删除')
+      if (item.version !== input.expectedVersion) {
+        throw new Error('事项版本已变化，请刷新后重试')
+      }
+      if (input.dueDay !== null && !isValidDay(input.dueDay)) {
+        throw new Error('截止日期不合法')
+      }
+      item.dueDay = input.dueDay
+      item.version += 1
+      persist()
+      return clone(item)
     },
 
     async createBook(input: CreateBookInput): Promise<BookSummaryDto> {

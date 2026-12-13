@@ -8,9 +8,15 @@
  */
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
-import type { BoardItemDto, Day, ItemDetailDto, ResourceDto, WorkLogInput } from '../../shared/api'
+import type { BoardItemDto, Day, ItemDetailDto, PlanBlockDto, ResourceDto, WorkLogInput } from '../../shared/api'
 import { READONLY_BANNER, formatArchiveDeleteConfirm } from '../lib/archive'
 import { resourceKindLabel } from '../lib/resource'
+import {
+  blockCrossDay,
+  blockDurationMinutes,
+  formatBlockTimeLabel,
+  validateScheduleForm,
+} from '../lib/schedule'
 import { statusLabel } from '../lib/taskStatus'
 import type { TaskAction, TaskActionTarget } from '../lib/taskStatus'
 import { formatDueDay, formatEstimateMin, formatPriority } from '../lib/taskNote'
@@ -37,6 +43,10 @@ interface Props {
   resourcesError?: string | null
   /** 打开资源的就地提示（失败原因）。 */
   resourcesMessage?: string | null
+  /** 任务端排期保存中/失败原因/成功信号（成功后由父组件递增 token 关闭表单）。 */
+  scheduleSaving?: boolean
+  scheduleError?: string | null
+  scheduleSavedToken?: number
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -46,6 +56,9 @@ const props = withDefaults(defineProps<Props>(), {
   resourcesLoading: false,
   resourcesError: null,
   resourcesMessage: null,
+  scheduleSaving: false,
+  scheduleError: null,
+  scheduleSavedToken: 0,
 })
 
 const emit = defineEmits<{
@@ -57,6 +70,8 @@ const emit = defineEmits<{
   delete: []
   unlinkResource: [resourceId: string]
   openResource: [resourceId: string]
+  updateDeadline: [dueDay: Day | null]
+  scheduleBlock: [payload: { startLocal: string; endLocal: string }]
 }>()
 
 const skipConfirmOpen = ref(false)
@@ -105,7 +120,105 @@ const recordCheck = computed(() =>
 const canSubmitRecord = computed(() => recordCheck.value.canSubmit && !props.saving)
 
 const workLogs = computed(() => props.detail?.workLogs ?? [])
-const totals = computed(() => props.detail?.totals ?? { actualMin: 0, workLogCount: 0 })
+const totals = computed(
+  () => props.detail?.totals ?? { actualMin: 0, workLogCount: 0, plannedMin: 0 },
+)
+const plannedBlocks = computed<PlanBlockDto[]>(() => props.detail?.plannedBlocks ?? [])
+
+/* ------------------------- 期限编辑 ------------------------- */
+const deadlineEditOpen = ref(false)
+const deadlineDraft = ref('')
+const deadlineError = ref<string | null>(null)
+
+function beginEditDeadline(): void {
+  deadlineDraft.value = props.item?.dueDay ?? ''
+  deadlineError.value = null
+  deadlineEditOpen.value = true
+}
+
+function saveDeadline(): void {
+  if (props.saving) return
+  if (deadlineDraft.value.trim() === '') {
+    deadlineError.value = '请选择日期，或使用「清除期限」'
+    return
+  }
+  deadlineError.value = null
+  emit('updateDeadline', deadlineDraft.value)
+  deadlineEditOpen.value = false
+}
+
+function clearDeadline(): void {
+  if (props.saving) return
+  deadlineError.value = null
+  deadlineEditOpen.value = false
+  emit('updateDeadline', null)
+}
+
+/* ------------------------- 任务端排期 ------------------------- */
+const scheduleOpen = ref(false)
+const scheduleDay = ref(props.defaultDay)
+const scheduleStart = ref('09:00')
+const scheduleEnd = ref('10:00')
+const scheduleErrorLocal = ref<string | null>(null)
+
+const scheduleCheck = computed(() =>
+  validateScheduleForm(
+    {
+      day: scheduleDay.value,
+      startTime: scheduleStart.value,
+      endTime: scheduleEnd.value,
+    },
+    itemId.value,
+  ),
+)
+const canSubmitSchedule = computed(() => scheduleCheck.value.canSubmit && !props.scheduleSaving)
+const scheduleDisplayError = computed(
+  () => scheduleErrorLocal.value ?? props.scheduleError ?? (scheduleCheck.value.canSubmit ? null : scheduleCheck.value.error),
+)
+
+watch(
+  () => props.item?.id,
+  () => {
+    deadlineEditOpen.value = false
+    deadlineDraft.value = props.item?.dueDay ?? ''
+    deadlineError.value = null
+    scheduleOpen.value = false
+    scheduleDay.value = props.defaultDay
+    scheduleStart.value = '09:00'
+    scheduleEnd.value = '10:00'
+    scheduleErrorLocal.value = null
+  },
+)
+
+watch(
+  () => props.scheduleSavedToken,
+  () => {
+    if (scheduleOpen.value) {
+      scheduleOpen.value = false
+      scheduleErrorLocal.value = null
+    }
+  },
+)
+
+function toggleSchedule(): void {
+  scheduleOpen.value = !scheduleOpen.value
+  scheduleErrorLocal.value = null
+  if (scheduleOpen.value) {
+    scheduleDay.value = props.defaultDay
+    scheduleStart.value = '09:00'
+    scheduleEnd.value = '10:00'
+  }
+}
+
+function submitSchedule(): void {
+  const check = scheduleCheck.value
+  if (!check.canSubmit || check.input === null || props.scheduleSaving) {
+    scheduleErrorLocal.value = check.error
+    return
+  }
+  scheduleErrorLocal.value = null
+  emit('scheduleBlock', check.input)
+}
 
 function submitRecord(): void {
   const input = recordCheck.value.input
@@ -318,8 +431,156 @@ onUnmounted(() => {
 
         <section class="task-detail__section">
           <div class="task-detail__totals" data-detail-totals>
-            <span data-detail-total-min>实际投入 · {{ formatDuration(totals.actualMin) }}</span>
+            <span data-detail-total-estimate>预计 · {{ formatEstimateMin(item.estimateMin) }}</span>
+            <span data-detail-total-planned>已安排 · {{ formatDuration(totals.plannedMin) }}</span>
+            <span data-detail-total-min data-detail-total-actual>
+              实际投入 · {{ formatDuration(totals.actualMin) }}
+            </span>
             <span data-detail-total-count>投入次数 · {{ totals.workLogCount }}</span>
+          </div>
+        </section>
+
+        <section v-if="!readonly" class="task-detail__section" data-detail-deadline>
+          <h3 class="task-detail__section-title">期限</h3>
+          <p class="task-detail__deadline" data-detail-deadline-current>
+            当前：{{ formatDueDay(item.dueDay) }}
+          </p>
+          <div class="task-detail__deadline-actions">
+            <button
+              class="task-detail__button"
+              data-detail-deadline-edit
+              type="button"
+              :disabled="saving"
+              @click="beginEditDeadline"
+            >
+              {{ item.dueDay === null ? '设置日期' : '修改日期' }}
+            </button>
+            <button
+              v-if="item.dueDay !== null"
+              class="task-detail__button"
+              data-detail-deadline-clear
+              type="button"
+              :disabled="saving"
+              @click="clearDeadline"
+            >
+              清除期限
+            </button>
+          </div>
+          <div v-if="deadlineEditOpen" class="task-detail__deadline-form" data-detail-deadline-form>
+            <input
+              v-model="deadlineDraft"
+              class="task-detail__input"
+              data-detail-deadline-input
+              type="date"
+              aria-label="截止日期"
+            />
+            <button class="task-detail__button" data-detail-deadline-cancel type="button" @click="deadlineEditOpen = false">
+              取消
+            </button>
+            <button
+              class="task-detail__button task-detail__button--primary"
+              data-detail-deadline-save
+              type="button"
+              :disabled="saving"
+              @click="saveDeadline"
+            >
+              保存期限
+            </button>
+          </div>
+          <p v-if="deadlineError !== null" class="task-detail__error" data-detail-deadline-error>
+            {{ deadlineError }}
+          </p>
+        </section>
+
+        <section class="task-detail__section" data-detail-planned-blocks>
+          <h3 class="task-detail__section-title">已安排时间</h3>
+          <p v-if="plannedBlocks.length === 0" class="task-detail__empty" data-detail-blocks-empty>
+            尚未安排到日历
+          </p>
+          <ul v-else class="task-detail__blocks" data-detail-block-list>
+            <li
+              v-for="block in plannedBlocks"
+              :key="block.id"
+              class="task-detail__block"
+              data-detail-block
+              :data-block-id="block.id"
+              :data-block-cross-day="blockCrossDay(block)"
+            >
+              <span class="task-detail__block-time">{{ formatBlockTimeLabel(block) }}</span>
+              <span v-if="blockCrossDay(block)" class="task-detail__block-cross" data-detail-block-cross>
+                跨日
+              </span>
+              <span class="task-detail__block-duration">
+                {{ formatDuration(blockDurationMinutes(block)) }}
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <section v-if="!readonly" class="task-detail__section" data-detail-schedule>
+          <h3 class="task-detail__section-title">安排到日历</h3>
+          <button
+            class="task-detail__button"
+            data-detail-schedule-toggle
+            type="button"
+            @click="toggleSchedule"
+          >
+            {{ scheduleOpen ? '收起排期' : '安排到日历' }}
+          </button>
+          <div v-if="scheduleOpen" class="task-detail__schedule" data-detail-schedule-form>
+            <label class="task-detail__field">
+              <span class="task-detail__label">日期</span>
+              <input
+                v-model="scheduleDay"
+                class="task-detail__input"
+                data-detail-schedule-day
+                type="date"
+              />
+            </label>
+            <label class="task-detail__field">
+              <span class="task-detail__label">开始</span>
+              <input
+                v-model="scheduleStart"
+                class="task-detail__input"
+                data-detail-schedule-start
+                type="time"
+              />
+            </label>
+            <label class="task-detail__field">
+              <span class="task-detail__label">结束</span>
+              <input
+                v-model="scheduleEnd"
+                class="task-detail__input"
+                data-detail-schedule-end
+                type="time"
+              />
+            </label>
+            <p
+              v-if="scheduleDisplayError !== null"
+              class="task-detail__error"
+              data-detail-schedule-error
+            >
+              {{ scheduleDisplayError }}
+            </p>
+            <div class="task-detail__deadline-actions">
+              <button
+                class="task-detail__button"
+                data-detail-schedule-cancel
+                type="button"
+                @click="scheduleOpen = false"
+              >
+                取消
+              </button>
+              <button
+                class="task-detail__button task-detail__button--primary"
+                data-detail-schedule-save
+                type="button"
+                :disabled="!canSubmitSchedule"
+                @click="submitSchedule"
+              >
+                {{ scheduleSaving ? '保存中…' : '安排' }}
+              </button>
+            </div>
           </div>
         </section>
 
@@ -730,6 +991,105 @@ onUnmounted(() => {
   border-radius: 8px;
   background: rgba(250, 249, 244, 0.7);
   font-size: var(--text-body);
+}
+
+.task-detail__deadline {
+  margin: 0 0 6px;
+  color: var(--color-ink);
+  font-size: var(--text-aux);
+}
+
+.task-detail__deadline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.task-detail__deadline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.task-detail__deadline-form .task-detail__input {
+  width: auto;
+  flex: 1;
+  min-width: 130px;
+}
+
+.task-detail__deadline-form .task-detail__button--primary {
+  width: auto;
+  margin-top: 0;
+}
+
+.task-detail__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-detail__block {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 6px;
+  background: rgba(250, 249, 244, 0.6);
+  font-size: var(--text-aux);
+}
+
+.task-detail__block-time {
+  color: var(--color-ink);
+  font-family: 'Cascadia Mono', 'Consolas', monospace;
+  font-size: 11px;
+}
+
+.task-detail__block-cross {
+  padding: 0 4px;
+  border: 1px solid var(--color-line);
+  border-radius: 3px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.task-detail__block-duration {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.task-detail__schedule {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.task-detail__schedule .task-detail__field {
+  margin-bottom: 0;
+}
+
+.task-detail__schedule .task-detail__error,
+.task-detail__schedule .task-detail__deadline-actions {
+  grid-column: 1 / -1;
+}
+
+.task-detail__schedule .task-detail__button--primary {
+  width: auto;
+  margin-top: 0;
+}
+
+@media (max-width: 1100px) {
+  .task-detail__schedule {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .task-detail__empty {

@@ -156,6 +156,19 @@ describe('Result<T> 解包', () => {
     expect(detail.workLogs).toHaveLength(1)
     expect(detail.totals.actualMin).toBe(45)
 
+    const updatedDeadline = await source.updateDeadline({
+      itemId: 'item-1',
+      dueDay: '2027-01-02',
+      expectedVersion: 3,
+    })
+    expect(state.lastUpdateDeadlineInput).toEqual({
+      itemId: 'item-1',
+      dueDay: '2027-01-02',
+      expectedVersion: 3,
+    })
+    expect(updatedDeadline.dueDay).toBe('2027-01-02')
+    expect(updatedDeadline.version).toBe(4)
+
     // book 域五个方法：入参透传、返回值解包。
     const createdBook = await source.createBook({
       title: '数学复习',
@@ -239,6 +252,7 @@ describe('Result<T> 解包', () => {
       transition: 1,
       record: 1,
       detail: 1,
+      updateDeadline: 1,
       getBoard: 1,
       place: 1,
       move: 1,
@@ -284,6 +298,7 @@ describe('Result<T> 解包', () => {
     api.item.transition = async () => fail('IO_FAILED', '写失败')
     api.item.record = async () => fail('IO_FAILED', '写失败')
     api.item.detail = async () => fail('IO_FAILED', '读失败')
+    api.item.updateDeadline = async () => fail('STALE_VERSION', '事项版本已变化')
     api.board.get = async () => fail('IO_FAILED', '读失败')
     api.board.place = async () => fail('IO_FAILED', '写失败')
     api.board.move = async () => fail('IO_FAILED', '写失败')
@@ -312,6 +327,7 @@ describe('Result<T> 解包', () => {
       source.transition({ itemId: 'item-1', target: 'done', effectiveDay: TEST_DAY, expectedVersion: 1 }),
       source.record({ itemId: 'item-1', workDay: TEST_DAY, minutes: 10 }),
       source.detail('item-1'),
+      source.updateDeadline({ itemId: 'item-1', dueDay: null, expectedVersion: 1 }),
       source.createBook({ title: '数学复习' }),
       source.addBookChild({ bookId: 'book-1', title: '第一章' }),
       source.listBookTray(),

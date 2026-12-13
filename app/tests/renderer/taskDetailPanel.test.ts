@@ -5,7 +5,7 @@ import type { ComponentPublicInstance } from 'vue'
 import TaskDetailPanel from '../../src/renderer/components/TaskDetailPanel.vue'
 import { actionsForStatus, statusHint } from '../../src/renderer/lib/taskStatus'
 import type { BoardItemDto, TaskStatus, WorkLogDto } from '../../src/shared/api'
-import { makeBoardItem, makeDetail, makeResource, makeWorkLog } from './testDoubles'
+import { makeBoardItem, makeDetail, makePlanBlock, makeResource, makeWorkLog } from './testDoubles'
 
 const TODAY = '2026-12-12'
 
@@ -37,15 +37,26 @@ function mountPanel(options: {
   resources?: ReturnType<typeof makeResource>[]
   resourcesLoading?: boolean
   resourcesError?: string | null
+  resourcesMessage?: string | null
+  plannedMin?: number
+  plannedBlocks?: ReturnType<typeof makePlanBlock>[]
+  scheduleSaving?: boolean
+  scheduleError?: string | null
+  scheduleSavedToken?: number
 }): PanelWrapper {
   const item = options.item ?? baseItem({ statusOnDay: options.status ?? 'pending' })
+  const detail = makeDetail(item, options.workLogs ?? [])
   return mount(TaskDetailPanel, {
     props: {
       loading: options.loading ?? false,
       saving: options.saving ?? false,
       error: options.error ?? null,
       item,
-      detail: makeDetail(item, options.workLogs ?? []),
+      detail: {
+        ...detail,
+        totals: { ...detail.totals, plannedMin: options.plannedMin ?? 0 },
+        plannedBlocks: options.plannedBlocks ?? [],
+      },
       defaultDay: TODAY,
       today: TODAY,
       actions: actionsForStatus(options.status ?? item.statusOnDay),
@@ -55,6 +66,10 @@ function mountPanel(options: {
       resources: options.resources ?? [],
       resourcesLoading: options.resourcesLoading ?? false,
       resourcesError: options.resourcesError ?? null,
+      resourcesMessage: options.resourcesMessage ?? null,
+      scheduleSaving: options.scheduleSaving ?? false,
+      scheduleError: options.scheduleError ?? null,
+      scheduleSavedToken: options.scheduleSavedToken ?? 0,
     },
   }) as unknown as PanelWrapper
 }
@@ -410,6 +425,103 @@ describe('TaskDetailPanel：归档只读', () => {
     })
     expect(wrapper.find('[data-restore-button]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-delete-button]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+})
+
+describe('TaskDetailPanel：期限、三项时长与任务端排期', () => {
+  it('设置/清除期限分别发 updateDeadline；空输入就地提示', async () => {
+    const wrapper = mountPanel({
+      item: baseItem({ dueDay: '2026-12-20' }),
+    })
+    expect(wrapper.find('[data-detail-deadline-current]').text()).toContain('12 月 20 日')
+    await wrapper.find('[data-detail-deadline-clear]').trigger('click')
+    expect(wrapper.emitted('updateDeadline')?.[0]?.[0]).toBeNull()
+    wrapper.unmount()
+
+    const noDue = mountPanel({ item: baseItem({ dueDay: null }) })
+    await noDue.find('[data-detail-deadline-edit]').trigger('click')
+    await noDue.find('[data-detail-deadline-input]').setValue('2026-12-25')
+    await noDue.find('[data-detail-deadline-save]').trigger('click')
+    expect(noDue.emitted('updateDeadline')?.[0]?.[0]).toBe('2026-12-25')
+    noDue.unmount()
+
+    const empty = mountPanel({ item: baseItem({ dueDay: null }) })
+    await empty.find('[data-detail-deadline-edit]').trigger('click')
+    await empty.find('[data-detail-deadline-input]').setValue('')
+    await empty.find('[data-detail-deadline-save]').trigger('click')
+    expect(empty.emitted('updateDeadline')).toBeUndefined()
+    expect(empty.find('[data-detail-deadline-error]').text()).toContain('请选择日期')
+    empty.unmount()
+  })
+
+  it('预计/已安排/实际分开显示；plannedBlocks 列出时段并标跨日', () => {
+    const wrapper = mountPanel({
+      item: baseItem({ estimateMin: 120 }),
+      workLogs: [makeWorkLog({ id: 'w1', minutes: 105 })],
+      plannedMin: 60,
+      plannedBlocks: [
+        makePlanBlock({ id: 'b1', startLocal: '2026-12-12T09:00', endLocal: '2026-12-12T10:00' }),
+        makePlanBlock({ id: 'b2', startLocal: '2026-12-12T22:00', endLocal: '2026-12-13T01:00' }),
+      ],
+    })
+    expect(wrapper.find('[data-detail-total-estimate]').text()).toContain('预计 · 2 小时')
+    expect(wrapper.find('[data-detail-total-planned]').text()).toContain('已安排 · 1 小时')
+    expect(wrapper.find('[data-detail-total-actual]').text()).toContain('实际投入 · 1 小时 45 分钟')
+    const blocks = wrapper.findAll('[data-detail-block]')
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0]?.find('.task-detail__block-time').text()).toBe('12-12 09:00 – 10:00')
+    expect(blocks[1]?.find('[data-detail-block-cross]').text()).toBe('跨日')
+    expect(blocks[1]?.text()).toContain('12-12 22:00 – 12-13 01:00')
+    wrapper.unmount()
+  })
+
+  it('安排表单：校验精确到分钟，合法提交 payload，saved token 关闭', async () => {
+    const wrapper = mountPanel({
+      item: baseItem(),
+      scheduleSaving: false,
+    })
+    await wrapper.find('[data-detail-schedule-toggle]').trigger('click')
+    await wrapper.find('[data-detail-schedule-day]').setValue('2026-12-13')
+    await wrapper.find('[data-detail-schedule-start]').setValue('08:30')
+    await wrapper.find('[data-detail-schedule-end]').setValue('10:05')
+    await wrapper.find('[data-detail-schedule-save]').trigger('click')
+    expect(wrapper.emitted('scheduleBlock')?.[0]?.[0]).toEqual({
+      startLocal: '2026-12-13T08:30',
+      endLocal: '2026-12-13T10:05',
+    })
+
+    await wrapper.find('[data-detail-schedule-end]').setValue('08:30')
+    await wrapper.find('[data-detail-schedule-save]').trigger('click')
+    expect(wrapper.emitted('scheduleBlock')).toHaveLength(1)
+    expect(wrapper.find('[data-detail-schedule-error]').text()).toContain('结束时间必须晚于开始时间')
+
+    await wrapper.setProps({ scheduleSavedToken: 1 })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-detail-schedule-form]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('排期失败显示父级原因且表单不关闭；保存中禁用', async () => {
+    const wrapper = mountPanel({
+      item: baseItem(),
+      scheduleSaving: false,
+    })
+    await wrapper.find('[data-detail-schedule-toggle]').trigger('click')
+    await wrapper.find('[data-detail-schedule-day]').setValue('2026-12-13')
+    await wrapper.find('[data-detail-schedule-start]').setValue('09:00')
+    await wrapper.find('[data-detail-schedule-end]').setValue('10:00')
+    await wrapper.find('[data-detail-schedule-save]').trigger('click')
+    expect(wrapper.emitted('scheduleBlock')).toHaveLength(1)
+
+    await wrapper.setProps({ scheduleError: '时间块与已有安排冲突' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-detail-schedule-form]').exists()).toBe(true)
+    expect(wrapper.find('[data-detail-schedule-error]').text()).toBe('时间块与已有安排冲突')
+
+    await wrapper.setProps({ scheduleSaving: true })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-detail-schedule-save]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })

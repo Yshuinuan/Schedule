@@ -5,10 +5,10 @@
  * 数据一律经 `data/index.ts` 注入的 `BoardDataSource`；本页不出现 IPC / `window.api`。
  * 板卡坐标是相对画布的比例，渲染时换算成百分比，因此窗口缩放不需要重算数据。
  */
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import type { BoardCardDto, FixedEventDto, ItemDto, SaveEventInput, WorkLogInput } from '../../shared/api'
+import type { BoardCardDto, Day, FixedEventDto, ItemDto, SaveEventInput, WorkLogInput } from '../../shared/api'
 import BoardSchedule from '../components/BoardSchedule.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import DateNavigator from '../components/DateNavigator.vue'
@@ -126,6 +126,38 @@ async function onEditorSkip(): Promise<void> {
   if (editingEvent.value === null) return
   await calendar.skipEventOccurrence(editingEvent.value)
   await refreshBoardSchedule()
+}
+
+/* ------------------------- 详情：期限与任务端排期 ------------------------- */
+const scheduleSaving = ref(false)
+const scheduleError = ref<string | null>(null)
+const scheduleSavedToken = ref(0)
+
+async function onUpdateDeadline(dueDay: Day | null): Promise<void> {
+  const ok = await store.updateDeadline(dueDay)
+  if (!ok) return
+  await refreshBoardSchedule()
+  await calendar.load()
+}
+
+async function onScheduleBlock(payload: { startLocal: string; endLocal: string }): Promise<void> {
+  const item = store.detailItem
+  if (item === null) return
+  scheduleSaving.value = true
+  scheduleError.value = null
+  try {
+    const ok = await calendar.createBlock(item.id, payload.startLocal, payload.endLocal)
+    if (ok) {
+      scheduleSavedToken.value += 1
+      await store.refreshDetail()
+      await refreshBoardSchedule()
+      await calendar.load()
+    } else {
+      scheduleError.value = calendar.error ?? '安排失败，请重试'
+    }
+  } finally {
+    scheduleSaving.value = false
+  }
 }
 
 function cardStyle(card: BoardCardDto): Record<string, string> {
@@ -384,6 +416,9 @@ function onNext(): void {
           :resources-loading="store.detailResourcesLoading"
           :resources-error="store.detailResourcesError"
           :resources-message="store.detailResourceMessage"
+          :schedule-saving="scheduleSaving"
+          :schedule-error="scheduleError"
+          :schedule-saved-token="scheduleSavedToken"
           @close="store.closeDetail()"
           @transition="onTransitionTask"
           @record="onRecordWork"
@@ -392,6 +427,8 @@ function onNext(): void {
           @delete="onDeleteArchivedItem"
           @unlink-resource="store.unlinkDetailResource"
           @open-resource="store.openDetailResource"
+          @update-deadline="onUpdateDeadline"
+          @schedule-block="onScheduleBlock"
         />
       </div>
 

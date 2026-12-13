@@ -39,6 +39,7 @@ import type {
   SeriesDto,
   TransitionInput,
   TransitionResult,
+  UpdateDeadlineInput,
   WorkLogInput,
 } from '../../shared/api'
 import type { BoardDataSource } from './BoardDataSource'
@@ -154,6 +155,10 @@ export function createIpcDataSource(
 
     async detail(itemId: string): Promise<ItemDetailDto> {
       return unwrapResult(await api.item.detail(itemId))
+    },
+
+    async updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto> {
+      return unwrapResult(await api.item.updateDeadline(input))
     },
 
     async createBook(input: CreateBookInput): Promise<BookSummaryDto> {

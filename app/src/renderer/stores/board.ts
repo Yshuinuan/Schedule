@@ -896,6 +896,40 @@ export const useBoardStore = defineStore('board', () => {
     await loadDay(currentDay.value)
   }
 
+  /** 任务端改/清期限：只改 dueDay；STALE 提示并重拉，不覆盖本地。 */
+  async function updateDeadline(dueDay: Day | null): Promise<boolean> {
+    if (!dataSource || detailItem.value === null) return false
+    const itemId = detailItem.value.id
+    const expectedVersion = detailItem.value.version
+    detailSaving.value = true
+    detailError.value = null
+    try {
+      const updated = await dataSource.updateDeadline({ itemId, dueDay, expectedVersion })
+      const boardItem = itemsById.value[itemId]
+      if (boardItem !== undefined) {
+        itemsById.value = {
+          ...itemsById.value,
+          [itemId]: { ...boardItem, dueDay: updated.dueDay, version: updated.version },
+        }
+      }
+      await refreshDetail()
+      await refreshBoardSnapshot()
+      return true
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        await refreshDetail()
+        await refreshBoardSnapshot()
+        // refreshDetail 成功会清空 detailError：STALE 提示必须放在重拉之后。
+        detailError.value = STALE_VERSION_MESSAGE
+      } else {
+        detailError.value = mapDataError(error)
+      }
+      return false
+    } finally {
+      detailSaving.value = false
+    }
+  }
+
   /** 完成／取消／撤销（按发生日 = 当前板日）；成功后重新拉快照并刷新面板。 */
   async function transitionTask(target: TaskActionTarget): Promise<boolean> {
     if (!dataSource || detailItemId.value === '' || detailItem.value === null) return false
@@ -1422,6 +1456,7 @@ export const useBoardStore = defineStore('board', () => {
     openDetail,
     closeDetail,
     refreshDetail,
+    updateDeadline,
     transitionTask,
     recordWork,
     createBook,
