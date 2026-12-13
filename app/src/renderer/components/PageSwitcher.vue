@@ -54,6 +54,27 @@ function go(target: AppPage): void {
       </svg>
       <span class="page-switcher__label">{{ item.label }}</span>
     </button>
+    <button
+      class="page-switcher__button"
+      :class="{ 'is-active': currentPage === 'settings' }"
+      data-settings-open
+      type="button"
+      aria-label="设置"
+      :aria-current="currentPage === 'settings' ? 'page' : undefined"
+      @click="page.openSettings()"
+    >
+      <svg class="page-switcher__icon" viewBox="0 0 20 20" aria-hidden="true">
+        <circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4" />
+        <path
+          d="M10 2.6l.8 2.1 2.1-.7 1.1 1.9 2.1.8-.7 2.1.7 2.1-2.1.8-1.1 1.9-2.1-.7-.8 2.1-.8-2.1-2.1.7-1.1-1.9-2.1-.8.7-2.1-.7-2.1 2.1-.8 1.1-1.9 2.1.7z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span class="page-switcher__label">设置</span>
+    </button>
   </nav>
 </template>
 

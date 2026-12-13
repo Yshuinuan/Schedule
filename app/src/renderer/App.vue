@@ -7,6 +7,7 @@ import TimerDock from './components/TimerDock.vue'
 import CalendarView from './views/CalendarView.vue'
 import BoardView from './views/BoardView.vue'
 import ResourcesView from './views/ResourcesView.vue'
+import SettingsView from './views/SettingsView.vue'
 import { usePageStore } from './stores/page'
 
 const page = usePageStore()
@@ -18,6 +19,7 @@ const { currentPage } = storeToRefs(page)
     <BoardView v-show="currentPage === 'board'" :active="currentPage === 'board'" />
     <CalendarView v-show="currentPage === 'calendar'" :active="currentPage === 'calendar'" />
     <ResourcesView v-show="currentPage === 'resources'" :active="currentPage === 'resources'" />
+    <SettingsView v-if="currentPage === 'settings'" />
     <PageSwitcher />
     <TimerDock />
     <AiPanel />

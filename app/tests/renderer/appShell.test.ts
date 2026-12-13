@@ -13,6 +13,7 @@ function mountApp() {
         BoardView: { template: '<div data-stub="board" />' },
         CalendarView: { template: '<div data-stub="calendar" />' },
         ResourcesView: { template: '<div data-stub="resources" />' },
+        SettingsView: { template: '<div data-stub="settings" />' },
       },
     },
   })
@@ -43,6 +44,25 @@ describe('App：三页 v-show 保留各自状态', () => {
     // 三个子页面没有被卸载（v-show 而非 v-if），日期/滚动等 DOM 状态得以保留。
     expect(board.exists()).toBe(true)
     expect(calendar.exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('设置页独立挂载：进入时创建、返回后卸载并恢复原页', async () => {
+    const wrapper = mountApp()
+    const page = usePageStore()
+    await wrapper.find('[data-page-switch="calendar"]').trigger('click')
+    expect(wrapper.find('[data-stub="settings"]').exists()).toBe(false)
+    page.openSettings()
+    await wrapper.vm.$nextTick()
+    expect(page.currentPage).toBe('settings')
+    expect(wrapper.find('[data-stub="settings"]').exists()).toBe(true)
+    page.closeSettings()
+    await wrapper.vm.$nextTick()
+    expect(page.currentPage).toBe('calendar')
+    expect(wrapper.find('[data-stub="settings"]').exists()).toBe(false)
+    expect(wrapper.find('[data-stub="calendar"]').attributes('style') ?? '').not.toContain(
+      'display: none',
+    )
     wrapper.unmount()
   })
 })

@@ -15,4 +15,26 @@ describe('page store：三个主页面切换', () => {
     page.goBoard()
     expect(page.currentPage).toBe('board')
   })
+
+  it('设置页独立：打开记录原页面，返回恢复原页与视图状态', () => {
+    setActivePinia(createPinia())
+    const page = usePageStore()
+    page.goCalendar()
+    page.openSettings()
+    expect(page.currentPage).toBe('settings')
+    expect(page.previousPage).toBe('calendar')
+    page.closeSettings()
+    expect(page.currentPage).toBe('calendar')
+
+    page.goResources()
+    page.openSettings()
+    expect(page.previousPage).toBe('resources')
+    page.closeSettings()
+    expect(page.currentPage).toBe('resources')
+
+    page.goBoard()
+    page.openSettings()
+    page.goBoard()
+    expect(page.currentPage).toBe('board')
+  })
 })
