@@ -60,10 +60,12 @@ import {
 } from './ai/tools'
 import { normalizeApiKey, type SecretStore } from './ai/secretStore'
 import { findItemById } from '../db/repositories/itemRepository'
+import { findFixedEventById } from '../db/repositories/eventRepository'
 import { findPlanBlockById } from '../db/repositories/planBlockRepository'
 import type { BoardService } from './boardService'
 import type { CalendarService } from './calendarService'
 import type { DocumentService } from './documentService'
+import type { EventNoteService } from './eventNoteService'
 import type { ItemService } from './itemService'
 import type { ResourceService } from './resourceService'
 import type { SchedulingService } from './schedulingService'
@@ -98,6 +100,7 @@ export interface AiServiceDeps {
     readonly blocks: SchedulingService
     readonly documents: DocumentService
     readonly resources: ResourceService
+    readonly eventNotes: EventNoteService
   }
   readonly secretStore: SecretStore
   /** 每次请求时决定适配器（生产按 Key 有/无返回 deepseek 或 fail-fast）。 */
@@ -314,6 +317,12 @@ export function createAiService({
         const block = findPlanBlockById(db, preview.blockId)
         if (block === null || block.version !== preview.expectedVersion) {
           throwAppError('STALE_VERSION', '时间块在预览后已被修改，请重新生成计划', false, block ?? undefined)
+        }
+      } else if (preview.targetEventId !== null) {
+        // calendar.saveEvent（改期）/ calendar.deleteEvent：按预览锁定的日程版本校验。
+        const event = findFixedEventById(db, preview.targetEventId)
+        if (event === null || event.version !== preview.expectedVersion) {
+          throwAppError('STALE_VERSION', '日程在预览后已被修改，请重新生成计划', false, event ?? undefined)
         }
       } else if (preview.targetItemId !== null) {
         const item = findItemById(db, preview.targetItemId)

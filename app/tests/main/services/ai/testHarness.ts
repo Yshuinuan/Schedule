@@ -7,6 +7,7 @@ import { createAiService, type AiService } from '../../../../src/main/services/a
 import { createBoardService, type BoardService } from '../../../../src/main/services/boardService'
 import { createCalendarService, type CalendarService } from '../../../../src/main/services/calendarService'
 import { createDocumentService, type DocumentService } from '../../../../src/main/services/documentService'
+import { createEventNoteService, type EventNoteService } from '../../../../src/main/services/eventNoteService'
 import { createItemService, type ItemService } from '../../../../src/main/services/itemService'
 import { createResourceService, type ResourceService } from '../../../../src/main/services/resourceService'
 import { createSchedulingService, type SchedulingService } from '../../../../src/main/services/schedulingService'
@@ -35,6 +36,7 @@ export interface AiHarness {
   readonly blocks: SchedulingService
   readonly documents: DocumentService
   readonly resources: ResourceService
+  readonly eventNotes: EventNoteService
   readonly secrets: SecretStore
   readonly service: AiService
   readonly adapterInputs: AiAdapterInput[]
@@ -61,6 +63,7 @@ export async function createAiHarness(options: {
     pickFiles: async () => [],
   })
   const secrets = createMemorySecretStore(options.initialKey ?? null)
+  const eventNotes = createEventNoteService({ db: temp.db, clock: temp.clock })
   const queue: Queued[] = []
   const adapterInputs: AiAdapterInput[] = []
   const adapter = createMockAdapter((input) => {
@@ -73,7 +76,7 @@ export async function createAiHarness(options: {
   const service = createAiService({
     db: temp.db,
     clock: temp.clock,
-    services: { items, activity, boards, calendar, blocks, documents, resources },
+    services: { items, activity, boards, calendar, blocks, documents, resources, eventNotes },
     secretStore: secrets,
     getAdapter: () => adapter,
     model: 'deepseek-chat',
@@ -90,6 +93,7 @@ export async function createAiHarness(options: {
     blocks,
     documents,
     resources,
+    eventNotes,
     secrets,
     service,
     adapterInputs,

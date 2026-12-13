@@ -125,6 +125,7 @@ describe('ai.clearSession 边界', () => {
         blocks: h.blocks,
         documents: h.documents,
         resources: h.resources,
+        eventNotes: h.eventNotes,
       },
       secretStore: createMemorySecretStore(),
       getAdapter: () =>

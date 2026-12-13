@@ -41,8 +41,12 @@ export interface WritePreview {
   readonly targetItemId: string | null
   readonly docId: string | null
   readonly blockId: string | null
+  /** 目标固定日程（calendar.saveEvent 改期 / calendar.deleteEvent / event.createLinkedNote 用）。 */
+  readonly targetEventId: string | null
   /** 目标当前版本（存在目标时必填；创建类为 null）。 */
   readonly expectedVersion: number | null
   readonly before: Record<string, unknown> | null
   readonly after: Record<string, unknown>
+  /** `calendar.deleteEvent` 专用：删除前该日程的联建便签数（R23 影响面提示）。 */
+  readonly linkedNoteCount?: number
 }

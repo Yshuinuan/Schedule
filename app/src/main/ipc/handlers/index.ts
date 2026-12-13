@@ -80,7 +80,8 @@ export const registerAllHandlers = (): void => {
   registerBookHandlers(bookService)
   registerSeriesHandlers(seriesService)
   registerCalendarHandlers(calendarService)
-  registerEventHandlers(createEventNoteService({ db, clock }))
+  const eventNoteService = createEventNoteService({ db, clock })
+  registerEventHandlers(eventNoteService)
   registerZoneHandlers(createZoneService({ db, clock }))
   registerPresetHandlers(createPresetService({ db, clock }))
   registerSettingsHandlers(createSettingsService({ db }))
@@ -120,6 +121,7 @@ export const registerAllHandlers = (): void => {
       blocks: schedulingService,
       documents: documentService,
       resources: resourceService,
+      eventNotes: eventNoteService,
     },
     secretStore,
     getAdapter: () =>

@@ -6,16 +6,22 @@ import { z } from 'zod'
 import type {
   AiToolName,
   Day,
+  FixedEventDto,
   ItemDto,
+  ResourceDto,
   SaveBlockInput,
   SaveDocumentInput,
+  SaveEventInput,
 } from '../../../shared/api'
 import { throwAppError } from '../../../shared/validation'
+import { findFixedEventById } from '../../db/repositories/eventRepository'
 import { findItemById } from '../../db/repositories/itemRepository'
 import { findPlanBlockById } from '../../db/repositories/planBlockRepository'
+import { findResourceById } from '../../db/repositories/resourceRepository'
 import type { BoardService } from '../boardService'
 import type { CalendarService } from '../calendarService'
 import type { DocumentService } from '../documentService'
+import type { EventNoteService } from '../eventNoteService'
 import type { ItemService } from '../itemService'
 import type { ResourceService } from '../resourceService'
 import type { SchedulingService } from '../schedulingService'
@@ -23,11 +29,14 @@ import type { ItemActivityService } from '../transitionService'
 import type { AiToolCall, AiToolDefinition, WritePreview } from './types'
 
 /**
- * AI 工具注册（**只注册契约里的 10 个工具**）：
+ * AI 工具注册（**共契约里的 15 个工具**）：
  * - 查询类（board.get / calendar.range / item.listTray / resource.search）可直接执行；
  * - 写类（item.createPlainNote / item.createTask / item.transition / item.record / block.save /
- *   document.create）只生成 `pending` 步骤，preview 里必须带目标当前 `expectedVersion`，
- *   confirm 时按该版本校验后再调用**既有业务服务**（不新写 SQL）。
+ *   document.create / calendar.saveEvent / calendar.deleteEvent / event.createLinkedNote /
+ *   resource.link / resource.unlink）只生成 `pending` 步骤，preview 里必须带目标当前
+ *   `expectedVersion`（新建类为 null），confirm 时按该版本校验后再调用**既有业务服务**（不新写 SQL）。
+ * - `calendar.deleteEvent` 的 preview 额外带真实 `linkedNoteCount`（R23 影响面），且删除不级联删便签。
+ * - **不提供 `resource.delete`**（破坏性，未进契约）。
  */
 
 export interface AiToolContext {
@@ -41,6 +50,7 @@ export interface AiToolContext {
     readonly blocks: SchedulingService
     readonly documents: DocumentService
     readonly resources: ResourceService
+    readonly eventNotes: EventNoteService
   }
 }
 
@@ -88,6 +98,30 @@ const documentCreateArgs = z.object({
   title: z.string().optional(),
   bodyMd: z.string().optional(),
 })
+const calendarSaveEventArgs = z.object({
+  id: z.string().min(1).optional(),
+  eventDay: daySchema,
+  title: z.string().min(1),
+  description: z.string().optional(),
+  allDay: z.boolean(),
+  startLocal: z.string().min(1).nullable().optional(),
+  endLocal: z.string().min(1).nullable().optional(),
+  expectedVersion: z.number().int().min(1).optional(),
+})
+const calendarDeleteEventArgs = z.object({
+  id: z.string().min(1),
+  expectedVersion: z.number().int().min(1).optional(),
+})
+const eventCreateLinkedNoteArgs = z.object({
+  eventId: z.string().min(1),
+  kind: z.enum(['plain', 'task']),
+  title: z.string().optional(),
+  bodyMd: z.string().optional(),
+})
+const resourceLinkArgs = z.object({
+  resourceId: z.string().min(1),
+  itemId: z.string().min(1),
+})
 
 export const QUERY_TOOL_NAMES: ReadonlySet<AiToolName> = new Set([
   'board.get',
@@ -103,6 +137,11 @@ export const WRITE_TOOL_NAMES: ReadonlySet<AiToolName> = new Set([
   'item.record',
   'block.save',
   'document.create',
+  'calendar.saveEvent',
+  'calendar.deleteEvent',
+  'event.createLinkedNote',
+  'resource.link',
+  'resource.unlink',
 ])
 
 /** 传给模型的工具定义（JSON Schema，手写精简版；真正校验用下方 Zod）。 */
@@ -206,6 +245,65 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
       properties: { homeDay: { type: 'string' }, title: { type: 'string' }, bodyMd: { type: 'string' } },
     },
   },
+  {
+    name: 'calendar.saveEvent',
+    description: '新建固定日程或修改/改期已有日程（需确认）。',
+    parameters: {
+      type: 'object',
+      required: ['eventDay', 'title', 'allDay'],
+      properties: {
+        id: { type: 'string' },
+        eventDay: { type: 'string' },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        allDay: { type: 'boolean' },
+        startLocal: { type: 'string' },
+        endLocal: { type: 'string' },
+        expectedVersion: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'calendar.deleteEvent',
+    description: '删除单个固定日程（需确认；不删除联建便签）。',
+    parameters: {
+      type: 'object',
+      required: ['id'],
+      properties: { id: { type: 'string' }, expectedVersion: { type: 'number' } },
+    },
+  },
+  {
+    name: 'event.createLinkedNote',
+    description: '给固定日程联建便签（plain/task，需确认；收入便签框不上板）。',
+    parameters: {
+      type: 'object',
+      required: ['eventId', 'kind'],
+      properties: {
+        eventId: { type: 'string' },
+        kind: { type: 'string' },
+        title: { type: 'string' },
+        bodyMd: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'resource.link',
+    description: '把资源关联到事项（需确认）。',
+    parameters: {
+      type: 'object',
+      required: ['resourceId', 'itemId'],
+      properties: { resourceId: { type: 'string' }, itemId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'resource.unlink',
+    description: '解除资源与事项的关联（需确认；不删除资源）。',
+    parameters: {
+      type: 'object',
+      required: ['resourceId', 'itemId'],
+      properties: { resourceId: { type: 'string' }, itemId: { type: 'string' } },
+    },
+  },
 ]
 
 function argsSchemaOf(name: AiToolName): z.ZodTypeAny {
@@ -230,6 +328,15 @@ function argsSchemaOf(name: AiToolName): z.ZodTypeAny {
       return blockSaveArgs
     case 'document.create':
       return documentCreateArgs
+    case 'calendar.saveEvent':
+      return calendarSaveEventArgs
+    case 'calendar.deleteEvent':
+      return calendarDeleteEventArgs
+    case 'event.createLinkedNote':
+      return eventCreateLinkedNoteArgs
+    case 'resource.link':
+    case 'resource.unlink':
+      return resourceLinkArgs
     default:
       throwAppError('INVALID_INPUT', `不支持的 AI 工具：${String(name)}`, false)
   }
@@ -271,6 +378,22 @@ function requireItem(ctx: AiToolContext, itemId: string): ItemDto {
   return item
 }
 
+function requireEvent(ctx: AiToolContext, eventId: string): FixedEventDto {
+  const event = findFixedEventById(ctx.db, eventId)
+  if (event === null) {
+    throwAppError('INVALID_INPUT', '工具涉及的日程不存在，可能已被删除，请重新生成计划', false)
+  }
+  return event
+}
+
+function requireResource(ctx: AiToolContext, resourceId: string): ResourceDto {
+  const resource = findResourceById(ctx.db, resourceId)
+  if (resource === null) {
+    throwAppError('INVALID_INPUT', '工具涉及的资源不存在，可能已被删除，请重新生成计划', false)
+  }
+  return resource
+}
+
 function summarizeText(text: string): string {
   const single = text.replace(/\s+/g, ' ').trim()
   return single.length > 40 ? `${single.slice(0, 40)}…` : single
@@ -292,6 +415,7 @@ export function buildWritePreview(
           targetItemId: null,
           docId: null,
           blockId: null,
+          targetEventId: null,
           expectedVersion: null,
           before: null,
           after: { bodyMd },
@@ -307,6 +431,7 @@ export function buildWritePreview(
           targetItemId: null,
           docId: null,
           blockId: null,
+          targetEventId: null,
           expectedVersion: null,
           before: null,
           after: { ...args },
@@ -323,6 +448,7 @@ export function buildWritePreview(
           targetItemId: item.id,
           docId: null,
           blockId: null,
+          targetEventId: null,
           expectedVersion: item.version,
           before: { status: item.status, archived: item.archived, version: item.version },
           after: { target: args.target, effectiveDay, reason: args.reason ?? null },
@@ -339,6 +465,7 @@ export function buildWritePreview(
           targetItemId: item.id,
           docId: null,
           blockId: null,
+          targetEventId: null,
           expectedVersion: item.version,
           before: { version: item.version },
           after: { ...args, workDay },
@@ -356,6 +483,7 @@ export function buildWritePreview(
           targetItemId: item.id,
           docId: null,
           blockId,
+          targetEventId: null,
           expectedVersion: existingBlock?.version ?? item.version,
           before: existingBlock === null ? null : { ...existingBlock },
           after: { ...args },
@@ -371,9 +499,115 @@ export function buildWritePreview(
           targetItemId: null,
           docId: null,
           blockId: null,
+          targetEventId: null,
           expectedVersion: null,
           before: null,
           after: { ...args, homeDay },
+        },
+      }
+    }
+    case 'calendar.saveEvent': {
+      const eventId = typeof args.id === 'string' ? args.id : null
+      const existing = eventId === null ? null : requireEvent(ctx, eventId)
+      return {
+        argsPreview:
+          existing === null
+            ? `新建日程「${String(args.title)}」（${String(args.eventDay)}）`
+            : `修改日程「${existing.title}」→「${String(args.title)}」（${String(args.eventDay)}）`,
+        preview: {
+          tool: name,
+          targetItemId: null,
+          docId: null,
+          blockId: null,
+          targetEventId: eventId,
+          expectedVersion: existing?.version ?? null,
+          before:
+            existing === null
+              ? null
+              : {
+                  id: existing.id,
+                  title: existing.title,
+                  eventDay: existing.eventDay,
+                  allDay: existing.allDay,
+                  startLocal: existing.startLocal,
+                  endLocal: existing.endLocal,
+                  version: existing.version,
+                },
+          after: {
+            id: eventId,
+            eventDay: args.eventDay,
+            title: args.title,
+            description: args.description ?? '',
+            allDay: args.allDay,
+            startLocal: args.startLocal ?? null,
+            endLocal: args.endLocal ?? null,
+          },
+        },
+      }
+    }
+    case 'calendar.deleteEvent': {
+      const event = requireEvent(ctx, String(args.id))
+      // R23：删除前先给出真实联建便签数（复用既有读模型 event.linkedNotes，不新写 SQL）。
+      const linkedNoteCount = ctx.services.eventNotes.linkedNotes({ eventId: event.id }).notes.length
+      return {
+        argsPreview: `删除日程「${event.title}」（${event.eventDay}；关联便签 ${String(linkedNoteCount)} 张）`,
+        preview: {
+          tool: name,
+          targetItemId: null,
+          docId: null,
+          blockId: null,
+          targetEventId: event.id,
+          expectedVersion: event.version,
+          before: {
+            id: event.id,
+            title: event.title,
+            eventDay: event.eventDay,
+            allDay: event.allDay,
+            version: event.version,
+            linkedNoteCount,
+          },
+          after: { deleted: true, id: event.id },
+          linkedNoteCount,
+        },
+      }
+    }
+    case 'event.createLinkedNote': {
+      const event = requireEvent(ctx, String(args.eventId))
+      return {
+        argsPreview: `给日程「${event.title}」联建${String(args.kind) === 'task' ? '任务' : '便签'}`,
+        preview: {
+          tool: name,
+          targetItemId: null,
+          docId: null,
+          blockId: null,
+          targetEventId: event.id,
+          expectedVersion: null, // 新建事项，无既有版本可锁
+          before: null,
+          after: { ...args },
+        },
+      }
+    }
+    case 'resource.link':
+    case 'resource.unlink': {
+      const resource = requireResource(ctx, String(args.resourceId))
+      const item = requireItem(ctx, String(args.itemId))
+      const linked = ctx.services.resources
+        .listForItem({ itemId: item.id })
+        .some((row) => row.id === resource.id)
+      return {
+        argsPreview:
+          name === 'resource.link'
+            ? `把资源「${resource.name}」关联到「${item.title}」`
+            : `解除资源「${resource.name}」与「${item.title}」的关联`,
+        preview: {
+          tool: name,
+          targetItemId: item.id,
+          docId: null,
+          blockId: null,
+          targetEventId: null,
+          expectedVersion: item.version,
+          before: { resourceId: resource.id, itemId: item.id, linked },
+          after: { resourceId: resource.id, itemId: item.id, linked: name === 'resource.link' },
         },
       }
     }
@@ -462,6 +696,43 @@ export function executeWriteTool(
       }
       return ctx.services.documents.create(input)
     }
+    case 'calendar.saveEvent': {
+      const input: SaveEventInput = {
+        id: preview.targetEventId ?? undefined,
+        eventDay: preview.after.eventDay as Day,
+        title: String(preview.after.title),
+        description: (preview.after.description as string | undefined) ?? undefined,
+        allDay: preview.after.allDay as boolean,
+        startLocal: (preview.after.startLocal as string | null | undefined) ?? null,
+        endLocal: (preview.after.endLocal as string | null | undefined) ?? null,
+        expectedVersion:
+          preview.targetEventId === null ? undefined : (preview.expectedVersion as number),
+      }
+      return ctx.services.calendar.saveEvent(input)
+    }
+    case 'calendar.deleteEvent':
+      // R23：只删日程自身（event_note 关联行由迁移层级联清理），**不删联建便签**。
+      return ctx.services.calendar.deleteEvent({
+        id: String(preview.targetEventId),
+        expectedVersion: preview.expectedVersion as number,
+      })
+    case 'event.createLinkedNote':
+      return ctx.services.eventNotes.createLinkedNote({
+        eventId: String(preview.targetEventId),
+        kind: preview.after.kind as 'plain' | 'task',
+        title: preview.after.title as string | undefined,
+        bodyMd: preview.after.bodyMd as string | undefined,
+      })
+    case 'resource.link':
+      return ctx.services.resources.link({
+        resourceId: String(preview.after.resourceId),
+        itemId: String(preview.after.itemId),
+      })
+    case 'resource.unlink':
+      return ctx.services.resources.unlink({
+        resourceId: String(preview.after.resourceId),
+        itemId: String(preview.after.itemId),
+      })
     default:
       throwAppError('INVALID_INPUT', `工具 ${name} 不是写操作`, false)
   }
