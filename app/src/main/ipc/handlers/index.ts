@@ -1,4 +1,4 @@
-import { app, shell } from 'electron'
+import { app, nativeImage, shell } from 'electron'
 
 import { getCurrentDatabase } from '../../db/connection'
 import { createAiService } from '../../services/aiService'
@@ -8,6 +8,7 @@ import { createArchiveService } from '../../services/archiveService'
 import { createBoardService } from '../../services/boardService'
 import { createBookService } from '../../services/bookService'
 import { createCalendarService } from '../../services/calendarService'
+import { createDecorService } from '../../services/decorService'
 import { createDocumentService } from '../../services/documentService'
 import { createEventNoteService } from '../../services/eventNoteService'
 import { createItemService } from '../../services/itemService'
@@ -20,12 +21,14 @@ import { createSystemClock } from '../../services/clock'
 import { createItemActivityService } from '../../services/transitionService'
 import { createZoneService } from '../../services/zoneService'
 import { pickResourceFiles } from '../resourcePicker'
+import { pickDecorImageFiles } from '../decorImagePicker'
 import { registerAppHandlers } from './appHandlers'
 import { registerAiHandlers } from './aiHandlers'
 import { registerBlockHandlers } from './blockHandlers'
 import { registerBoardHandlers } from './boardHandlers'
 import { registerBookHandlers } from './bookHandlers'
 import { registerCalendarHandlers } from './calendarHandlers'
+import { registerDecorHandlers } from './decorHandlers'
 import { registerDocumentHandlers } from './documentHandlers'
 import { registerEventHandlers } from './eventHandlers'
 import { registerItemHandlers } from './itemHandlers'
@@ -81,6 +84,24 @@ export const registerAllHandlers = (): void => {
   registerZoneHandlers(createZoneService({ db, clock }))
   registerPresetHandlers(createPresetService({ db, clock }))
   registerSettingsHandlers(createSettingsService({ db }))
+  registerDecorHandlers(
+    createDecorService({
+      db,
+      clock,
+      userDataPath: app.getPath('userData'),
+      pickImageFiles: pickDecorImageFiles,
+      readImageSize: (absolutePath) => {
+        try {
+          const image = nativeImage.createFromPath(absolutePath)
+          if (image.isEmpty()) return null
+          const size = image.getSize()
+          return size.width > 0 && size.height > 0 ? size : null
+        } catch {
+          return null
+        }
+      },
+    }),
+  )
   registerBlockHandlers(schedulingService)
   registerDocumentHandlers(documentService)
   registerResourceHandlers(resourceService)

@@ -15,6 +15,8 @@ import {
   createEventSeriesSchema,
   createLinkedNoteSchema,
   createPlainNoteSchema,
+  decorListSchema,
+  decorSaveTodaySchema,
   createRepeatSchema,
   createTaskSchema,
   deleteBlockSchema,
@@ -793,6 +795,24 @@ describe('zone.* / preset.* / settings.* 入参 schema（D1）', () => {
     expect(settingsSetDefaultPresetSchema.safeParse({ presetId: null }).success).toBe(true)
     expect(settingsSetDefaultPresetSchema.safeParse({ presetId: 'p-1' }).success).toBe(true)
     expect(settingsSetDefaultPresetSchema.safeParse({}).success).toBe(false)
+  })
+})
+
+describe('decor.* 入参 schema（D2）', () => {
+  const item = { decorId: 'd-1', assetId: 'a-1', x: 0.1, y: 0.1, w: 0.2, h: 0.2 }
+
+  it('decor.list 需要合法 day；saveToday 接受空数组与多条，拒绝非法条目', () => {
+    expect(decorListSchema.safeParse({ day: '2026-12-10' }).success).toBe(true)
+    expect(decorListSchema.safeParse({ day: 'bad' }).success).toBe(false)
+    expect(decorSaveTodaySchema.safeParse({ entries: [] }).success).toBe(true)
+    expect(decorSaveTodaySchema.safeParse({ entries: [item, { ...item, decorId: 'd-2' }] }).success).toBe(
+      true,
+    )
+    expect(decorSaveTodaySchema.safeParse({ entries: [{ ...item, decorId: '' }] }).success).toBe(false)
+    expect(decorSaveTodaySchema.safeParse({ entries: [{ ...item, assetId: '' }] }).success).toBe(false)
+    expect(decorSaveTodaySchema.safeParse({ entries: [{ ...item, w: 0 }] }).success).toBe(false)
+    expect(decorSaveTodaySchema.safeParse({ entries: [{ ...item, h: -0.1 }] }).success).toBe(false)
+    expect(decorSaveTodaySchema.safeParse({}).success).toBe(false)
   })
 })
 

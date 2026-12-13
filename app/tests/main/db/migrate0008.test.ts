@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase, TEST_DAY } from '../helpers/database'
 
 /**
- * 迁移 0008（asset / resource / item_resource）：十三级迁移成功 + 三张表 CHECK/外键/唯一约束。
+ * 迁移 0008（asset / resource / item_resource）：十四级迁移成功 + 三张表 CHECK/外键/唯一约束。
  * 不改 0001–0007 表结构。
  */
 
@@ -20,7 +20,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0008：资源库三张表', () => {
-  it('十三级迁移成功：schema_migration 十三行、asset/resource/item_resource 与两个索引就位', async () => {
+  it('十四级迁移成功：schema_migration 十四行、asset/resource/item_resource 与两个索引就位', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -38,6 +38,7 @@ describe('迁移 0008：资源库三张表', () => {
         { version: 11 },
         { version: 12 },
         { version: 13 },
+        { version: 14 },
     ])
 
     const columnNames = (table: string) =>

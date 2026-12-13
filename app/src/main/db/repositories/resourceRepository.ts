@@ -58,6 +58,14 @@ export function findAssetForResource(db: SqliteDatabase, resourceId: string): As
   return row === undefined ? null : mapAssetRow(row)
 }
 
+/** 按 id 取副本登记（装饰图只引用 asset、不建 resource；校验存在性用）。 */
+export function findAssetById(db: SqliteDatabase, assetId: string): AssetRecord | null {
+  const row = db
+    .prepare('SELECT id, sha256, storage_key, size_bytes, media_type, created_at FROM asset WHERE id = ?')
+    .get(assetId) as AssetRow | undefined
+  return row === undefined ? null : mapAssetRow(row)
+}
+
 export interface InsertAssetParams {
   readonly id: string
   readonly sha256: string

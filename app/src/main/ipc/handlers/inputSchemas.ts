@@ -471,6 +471,24 @@ export const settingsSetDefaultPresetSchema = z.object({
   presetId: idSchema.nullable(),
 })
 
+/** `decor.list` 入参。 */
+export const decorListSchema = z.object({ day: daySchema })
+
+/** `decor.saveToday` 的条目（无 url，服务端按 asset 生成；坐标由服务层夹紧）。 */
+export const decorEntryInputSchema = z.object({
+  decorId: z.string().min(1, '装饰 id 不能为空').max(200, '装饰 id 过长'),
+  assetId: idSchema,
+  x: z.number(),
+  y: z.number(),
+  w: z.number().positive('装饰宽度必须大于 0'),
+  h: z.number().positive('装饰高度必须大于 0'),
+})
+
+/** `decor.saveToday` 入参：今天整版清单（空数组 = 今天起无装饰，必须落一版空清单）。 */
+export const decorSaveTodaySchema = z.object({
+  entries: z.array(decorEntryInputSchema).max(200, '一版最多 200 个装饰'),
+})
+
 /** `resource.delete` 入参（expectedVersion 为契约预留字段，0008 的 resource 无版本列）。 */
 export const resourceDeleteSchema = z.object({
   resourceId: idSchema,

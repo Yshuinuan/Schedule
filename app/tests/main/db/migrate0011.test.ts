@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase } from '../helpers/database'
 
 /**
- * 迁移 0011（AI 会话/计划/步骤/操作记录/记忆/简报）：十三级迁移、表与约束就位。
+ * 迁移 0011（AI 会话/计划/步骤/操作记录/记忆/简报）：十四级迁移、表与约束就位。
  */
 
 const cleanupTasks: Array<() => void> = []
@@ -19,7 +19,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0011：AI 助手与记忆', () => {
-  it('十三级迁移成功，AI 七张表就位', async () => {
+  it('十四级迁移成功，AI 七张表就位', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -37,6 +37,7 @@ describe('迁移 0011：AI 助手与记忆', () => {
       { version: 11 },
         { version: 12 },
         { version: 13 },
+        { version: 14 },
     ])
 
     const tables = (
