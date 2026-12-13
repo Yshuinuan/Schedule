@@ -428,11 +428,18 @@ export function upsertDailyBrief(
 
 /**
  * 清空会话：操作记录 → 步骤 → 计划 → 消息。
- * **不碰** memory / memory_candidate / daily_brief，也不碰任何业务表（R10 语义）。
+ * **不碰** memory / memory_candidate / daily_brief；且**保留被 `daily_brief.message_id`
+ * 引用的那条消息**（当日简报正文）——否则"简报标记还在、内容没了"，`brief()` 会返回
+ * `message=null`（P1t 修）。
  */
 export function clearAiSession(db: SqliteDatabase): void {
   db.prepare('DELETE FROM ai_step_op').run()
   db.prepare('DELETE FROM ai_step').run()
   db.prepare('DELETE FROM ai_plan').run()
-  db.prepare('DELETE FROM ai_message').run()
+  db.prepare(
+    `DELETE FROM ai_message
+      WHERE NOT EXISTS (
+        SELECT 1 FROM daily_brief WHERE daily_brief.message_id = ai_message.id
+      )`,
+  ).run()
 }

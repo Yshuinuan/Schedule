@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppError } from '../../../../src/shared/api'
 import { AppErrorException } from '../../../../src/shared/validation'
 import { findItemById } from '../../../../src/main/db/repositories/itemRepository'
+import { createAiService } from '../../../../src/main/services/aiService'
+import { createMockAdapter } from '../../../../src/main/services/ai/mockAdapter'
+import { createMemorySecretStore } from '../../../../src/main/services/ai/secretStore'
 import { TEST_DAY } from '../../helpers/database'
 import { createAiHarness, type AiHarness } from './testHarness'
 
@@ -54,9 +57,11 @@ describe('ai.clearSession 边界', () => {
     h.service.clearSession()
 
     const state = h.service.state()
-    expect(state.messages).toEqual([])
+    // P1t：会话消息被清，但当日简报正文那条消息被保留（否则 brief() 会 message=null）。
+    expect(state.messages).toHaveLength(1)
+    expect(state.messages[0]).toMatchObject({ id: brief.message?.id, body: '今天的简报：完成了一项任务。' })
     expect(state.plan).toBeNull()
-    expect(count('ai_message')).toBe(0)
+    expect(count('ai_message')).toBe(1)
     expect(count('ai_plan')).toBe(0)
     expect(count('ai_step')).toBe(0)
     expect(count('ai_step_op')).toBe(0)
@@ -64,13 +69,75 @@ describe('ai.clearSession 边界', () => {
     // 业务结果仍在：事项已 done、状态变更记录仍在。
     expect(findItemById(h.db, itemId)?.status).toBe('done')
     expect(count('task_change')).toBe(1)
-    // 记忆与简报标记仍在（简报消息本身属于会话已被清，但标记不删）。
+    // 记忆与简报标记仍在（简报正文消息也保留，brief() 仍可用）。
     expect(h.service.memoryList()).toEqual([expect.objectContaining({ id: memory.id, text: '我习惯晚上复习' })])
     expect(count('memory')).toBe(1)
     const briefRow = h.db
       .prepare('SELECT day, state FROM daily_brief WHERE day = ?')
       .get(TEST_DAY) as { day: string; state: string } | undefined
     expect(briefRow).toEqual({ day: TEST_DAY, state: 'done' })
+    const again = await h.service.brief()
+    expect(again.message?.id).toBe(brief.message?.id)
+  })
+
+  it('清空会话保留当日简报：普通消息清空、brief() 非空，模拟重启后仍非空', async () => {
+    // 普通会话（user + assistant），再生成当日简报（assistant）。
+    h.pushReply('普通回复。')
+    await h.service.send({ text: '普通问题' })
+    h.pushReply('当日简报正文。')
+    const generated = await h.service.brief()
+    expect(generated.state).toBe('done')
+    expect(generated.message).not.toBeNull()
+    const briefId = generated.message?.id
+
+    const before = count('ai_message')
+    expect(before).toBe(3)
+
+    h.service.clearSession()
+
+    // 普通会话消息确实被清：只剩简报那一条，且内容对得上。
+    const after = count('ai_message')
+    expect(after).toBe(1)
+    expect(after).toBeLessThan(before)
+    expect(h.db.prepare('SELECT id, body FROM ai_message ORDER BY seq').all()).toEqual([
+      { id: briefId, body: '当日简报正文。' },
+    ])
+    expect(
+      h.db.prepare("SELECT COUNT(*) AS count FROM ai_message WHERE body = '普通回复。'").get(),
+    ).toEqual({ count: 0 })
+    expect(h.service.state().messages.map((message) => message.body)).not.toContain('普通回复。')
+
+    // 清空后当天仍能取到同一条简报，不重新调模型。
+    const again = await h.service.brief()
+    expect(again).toMatchObject({ day: TEST_DAY, state: 'done' })
+    expect(again.message?.id).toBe(briefId)
+    expect(again.message?.body).toBe('当日简报正文。')
+
+    // 模拟重启：同一数据库上新建 service 实例（adapter/store 也是新实例）。
+    const restarted = createAiService({
+      db: h.db,
+      clock: h.clock,
+      services: {
+        items: h.items,
+        activity: h.activity,
+        boards: h.boards,
+        calendar: h.calendar,
+        blocks: h.blocks,
+        documents: h.documents,
+        resources: h.resources,
+      },
+      secretStore: createMemorySecretStore(),
+      getAdapter: () =>
+        createMockAdapter(() => {
+          throw new Error('简报已生成，重启后不应调用模型')
+        }),
+      requireApiKey: false,
+    })
+    const afterRestart = await restarted.brief()
+    expect(afterRestart).toMatchObject({ day: TEST_DAY, state: 'done' })
+    expect(afterRestart.message?.id).toBe(briefId)
+    expect(afterRestart.message?.body).toBe('当日简报正文。')
+    expect(restarted.state().messages.map((message) => message.body)).not.toContain('普通回复。')
   })
 })
 
