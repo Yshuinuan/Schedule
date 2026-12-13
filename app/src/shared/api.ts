@@ -754,6 +754,17 @@ export interface AppApi {
      * - `expectedVersion` 可选：传入则校验，不符 → `STALE_VERSION`。
      */
     delete(input: { resourceId: string; expectedVersion?: number }): Promise<Result<void>>;
+    /**
+     * 打开资源（交给系统默认程序 / 系统浏览器；应用内不做预览）。
+     * - `kind='file'` → 打开**库内副本**（`assets/<storage_key>`），**绝不使用用户原始路径**
+     *   （用户移动/删除源文件不影响打开）；**副本缺失 → `IO_FAILED`**，message 要给可读原因
+     *   （如「副本已丢失，请重新导入」）。
+     * - `kind='url'` → 用系统浏览器打开 `canonicalUrl`；**只允许 `http`/`https`**
+     *   （导入时已校验，这里**再校验一次**；其它协议 → `INVALID_INPUT`）。
+     * - `kind='markdown'` → 本轮返回 `INVALID_INPUT`（文档走全文窗，不打开系统程序）。
+     * - 其它打开失败（文件关联缺失、系统调用失败等）→ `IO_FAILED`（可读 message）。
+     */
+    open(input: { resourceId: string }): Promise<Result<void>>;
   };
   timer: TimerApi;
   ai: {

@@ -477,6 +477,7 @@ export interface MockApiCalls {
   resourceUnlink: number
   resourceDelete: number
   resourceListForItem: number
+  resourceOpen: number
   timerGet: number
   timerStart: number
   timerPause: number
@@ -537,6 +538,7 @@ export interface MockApiState {
   lastUnlinkInput: LinkResourceInput | null
   lastDeleteResourceInput: { resourceId: string; expectedVersion?: number } | null
   lastResourceListForItemInput: { itemId: string } | null
+  lastResourceOpenInput: { resourceId: string } | null
   lastTimerDurationsInput: TimerDurationsInput | null
   lastTimerTogglesInput: TimerTogglesInput | null
   lastAiSendInput: { text: string } | null
@@ -602,6 +604,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     resourceUnlink: 0,
     resourceDelete: 0,
   resourceListForItem: 0,
+  resourceOpen: 0,
     timerGet: 0,
     timerStart: 0,
     timerPause: 0,
@@ -660,6 +663,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastUnlinkInput: null,
     lastDeleteResourceInput: null,
     lastResourceListForItemInput: null,
+    lastResourceOpenInput: null,
     lastTimerDurationsInput: null,
     lastTimerTogglesInput: null,
     lastAiSendInput: null,
@@ -1102,6 +1106,12 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         state.lastResourceListForItemInput = input
         // 占位：默认无关联资源（合法空数组）；p2u 需要样本时覆盖此方法。
         return ok([] as ResourceDto[])
+      },
+      open: async (input) => {
+        calls.resourceOpen += 1
+        state.lastResourceOpenInput = input
+        // 占位：默认打开成功；需要 IO_FAILED/INVALID_INPUT 样本时覆盖此方法。
+        return ok(undefined)
       },
     },
     timer: {
@@ -1820,12 +1830,14 @@ export class FakeResourceSource implements ResourceDataSource {
   searchResult: ResourceSearchHitDto[] = []
   importResult: ImportedResourceDto[] = []
   listLinksResult: ResourceLinkDto[] = []
+  listForItemResult: ResourceDto[] = []
   readonly calls = {
     pickAndImport: 0,
     addUrl: 0,
     list: 0,
     search: 0,
     listLinks: 0,
+    listForItem: 0,
     link: 0,
     unlink: 0,
     delete: 0,
@@ -1833,6 +1845,7 @@ export class FakeResourceSource implements ResourceDataSource {
   lastListInput: { filter?: ResourceFilter; query?: string } | null = null
   lastSearchInput: { query: string; filter?: ResourceFilter } | null = null
   lastListLinksInput: { resourceId: string } | null = null
+  lastListForItemInput: { itemId: string } | null = null
   lastAddUrlInput: { name: string; url: string } | null = null
   lastLinkInput: LinkResourceInput | null = null
   lastUnlinkInput: LinkResourceInput | null = null
@@ -1878,6 +1891,12 @@ export class FakeResourceSource implements ResourceDataSource {
     this.calls.listLinks += 1
     this.lastListLinksInput = input
     return this.listLinksResult
+  }
+
+  async listForItem(input: { itemId: string }): Promise<ResourceDto[]> {
+    this.calls.listForItem += 1
+    this.lastListForItemInput = input
+    return this.listForItemResult
   }
 
   async link(input: LinkResourceInput): Promise<void> {

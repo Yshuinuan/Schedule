@@ -66,6 +66,7 @@ export const CHANNELS = {
     link: 'resource.link',
     unlink: 'resource.unlink',
     delete: 'resource.delete',
+    open: 'resource.open',
   },
   timer: {
     get: 'timer.get',
@@ -159,6 +160,7 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.resource.link,
   CHANNELS.resource.unlink,
   CHANNELS.resource.delete,
+  CHANNELS.resource.open,
   CHANNELS.timer.get,
   CHANNELS.timer.start,
   CHANNELS.timer.pause,

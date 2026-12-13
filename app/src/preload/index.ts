@@ -120,6 +120,7 @@ const api: WindowApi = {
     link: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.link, input),
     unlink: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.unlink, input),
     delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.delete, input),
+    open: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.open, input),
   },
   timer: {
     get: () => invoke<TimerSnapshotDto>(CHANNELS.timer.get),

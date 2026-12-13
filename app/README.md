@@ -293,6 +293,10 @@ app/
     conflict:{ links:[{ itemId:'i1', title:'复习', kind:'task', parentTitle:null, archived:true,
     cardDays:['2026-12-01'] }], docCardDays:['2026-12-03'], assetShared:false } } }`。
     由 P1o 实现、P2p 消费。
+  - `resource.open({ resourceId })`（P0aa 验收补丁）→ `void`：交给系统默认程序/浏览器打开，应用内不预览。
+    `file` 打开**库内副本**（`assets/<storage_key>`，**绝不用用户原始路径**），副本缺失 → `IO_FAILED`（「副本已丢失，请重新导入」）；
+    `url` 用系统浏览器打开 `canonicalUrl`（**再校验一次只允许 http/https**，其它 → `INVALID_INPUT`）；
+    `markdown` 本轮 → `INVALID_INPUT`（文档走全文窗）。
 - **番茄钟与设置契约（P0w 增补，阶段 5）**：
   - **计时只在主进程**（唯一真源）；渲染器只读快照/订阅事件，用 `TimerSnapshotDto.serverNowMs`
     做本地插值刷新字幕，避免每 250ms 一次 IPC。主进程通过单向通道 **`timer.changed`** 推送快照
@@ -378,13 +382,13 @@ app/
    这组用例全部用确定性 `mockAdapter`，覆盖查询直执/写操作只出计划、版本锁
    `STALE_VERSION`、同 step 幂等重放、`clearSession` 不碰记忆与简报、Key 脱敏等。
 
-- **`src/shared/channels.ts`**：69 个通道名常量（`app.today`、`item.createPlainNote`、
+- **`src/shared/channels.ts`**：70 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
   `document.create/save/detail/archive`、
-  `resource.pickAndImport/addUrl/list/search/listLinks/listForItem/link/unlink/delete`、
+  `resource.pickAndImport/addUrl/list/search/listLinks/listForItem/link/unlink/delete/open`、
   `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`、
   `ai.state/send/confirm/cancelStep/retryStep/clearSession/retryMessage/brief/setApiKey/keyStatus/clearApiKey/
   memoryList/memoryAdd/memoryUpdate/memoryRemove/memoryClear/memoryConfirmCandidate/memorySkipCandidate`）。
