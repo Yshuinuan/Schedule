@@ -311,7 +311,10 @@ app/
 - **AI 助手契约（P0x 增补，阶段 6，R10/R19）**：
   - **三条铁律**：
     1. **API Key 只在主进程用 safeStorage 加密存 userData**；契约只有 `setApiKey` / `keyStatus` / `clearApiKey`，
-       **Key 明文不进任何 DTO、不进日志、不进仓库**（`keyStatus` 只回 `configured` 与 `model`）。
+       **Key 明文不进任何 DTO、不进日志、不进仓库**（`keyStatus` 只回 `configured` 与 `model`）。P1s 修正：使用**同步** `safeStorage`
+      （`isEncryptionAvailable/encryptString/decryptString`）——Electron 45 的异步变体在 Windows 存在
+      「写入后下次启动解密失败」差异；同步版跨重启可解密（已两次独立进程启动实测）。同步 API 在
+      Electron 45 已标记 deprecated、46 移除，升级 Electron 前需重新验证。
     2. **写操作必须先预览、用户确认后才执行**；查询与页面导航可直接执行。
     3. `confirm` 必须按**预览锁定的版本**执行——目标被改过 → `STALE_VERSION` 并要求重新预览；
        **同一操作 ID（stepId）重放返回同一结果（幂等）**，不同载荷复用同一 ID → `INVALID_INPUT`。
