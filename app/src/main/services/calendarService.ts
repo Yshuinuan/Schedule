@@ -36,7 +36,9 @@ import { foldStatusOnDay, groupChangesByItem } from './statusFold'
 /**
  * 日历域服务（阶段 3 波 1）：
  * - `range`：区间**两端都含**（内部按 `[startDay, endDay + 1 天)` 查询）的固定日程 +
- *   `item.due_day` 截止投影；`cancelled=1` 不返回；跨午夜日程按 `event_day` 归属（分段是 UI 的事）。
+ *   `item.due_day` 截止投影。截止投影**包含已完成（独立任务完成即自动归档）与已取消事项**：
+ *   它们仍要占原日期，由 `statusOnDay` 供 UI 显示勾号/标题划线（P1w 修正；
+ *   排除 archived 会让完成标记永远看不到）。跨午夜日程按 `event_day` 归属（分段是 UI 的事）。
  *   两条读模型各自批量查询，不逐项 N+1。
  * - `saveEvent`：新建 / 改期共用；改期保留 id 并做 `expectedVersion` 乐观并发。
  * - `deleteEvent`：带版本校验永久删除（单次日程无级联）。

@@ -160,31 +160,90 @@ describe('calendar.range：deadlines 投影', () => {
     expect(range.deadlines.map((deadline) => deadline.itemId)).not.toContain(plain.id)
   })
 
-  it('排除 archived=1（归档项不占日历）；未归档对照仍在', () => {
+  it('已完成（自动归档）任务的截止仍投影，statusOnDay=done；未归档对照仍在', () => {
     const activeTask = items.createTask({ title: '未归档任务', dueDay: '2026-12-10' })
-    const archivedTask = items.createTask({ title: '已完成归档任务', dueDay: '2026-12-10' })
+    const doneTask = items.createTask({ title: '已完成任务', dueDay: '2026-12-10' })
     activity.transition({
-      itemId: archivedTask.id,
+      itemId: doneTask.id,
       target: 'done',
       effectiveDay: TEST_DAY,
-      expectedVersion: archivedTask.version,
+      expectedVersion: doneTask.version,
     })
+    // 独立任务完成即自动归档（R08）——这正是本补丁要覆盖的场景。
+    expect(temp.db.prepare('SELECT archived FROM item WHERE id = ?').get(doneTask.id)).toEqual({
+      archived: 1,
+    })
+
+    const deadlines = calendar.range({ startDay: '2026-12-10', endDay: '2026-12-10' }).deadlines
+    const ids = deadlines.map((deadline) => deadline.itemId)
+    expect(ids).toContain(activeTask.id)
+    expect(ids).toContain(doneTask.id)
+    expect(deadlines.find((deadline) => deadline.itemId === doneTask.id)).toMatchObject({
+      itemId: doneTask.id,
+      kind: 'task',
+      dueDay: '2026-12-10',
+      statusOnDay: 'done',
+    })
+  })
+
+  it('撤销完成后回到 pending：投影仍保留，statusOnDay 按日折叠回到 pending', () => {
+    const task = items.createTask({ title: '撤销完成的任务', dueDay: '2026-12-10' })
+    const done = activity.transition({
+      itemId: task.id,
+      target: 'done',
+      effectiveDay: TEST_DAY,
+      expectedVersion: task.version,
+    })
+    expect(done.item.archived).toBe(true)
+
+    const undone = activity.transition({
+      itemId: task.id,
+      target: 'pending',
+      effectiveDay: TEST_DAY,
+      expectedVersion: done.item.version,
+      reason: '撤销完成',
+    })
+    expect(undone.item.archived).toBe(false)
+
+    const deadline = calendar
+      .range({ startDay: '2026-12-10', endDay: '2026-12-10' })
+      .deadlines.find((row) => row.itemId === task.id)
+    expect(deadline).toMatchObject({ dueDay: '2026-12-10', statusOnDay: 'pending' })
+  })
+
+  it('已取消的任务仍投影且 statusOnDay=cancelled（取消不归档）', () => {
+    const task = items.createTask({ title: '取消的任务', dueDay: '2026-12-10' })
+    activity.transition({
+      itemId: task.id,
+      target: 'cancelled',
+      effectiveDay: TEST_DAY,
+      expectedVersion: task.version,
+    })
+    expect(temp.db.prepare('SELECT archived FROM item WHERE id = ?').get(task.id)).toEqual({
+      archived: 0,
+    })
+
+    const deadline = calendar
+      .range({ startDay: '2026-12-10', endDay: '2026-12-10' })
+      .deadlines.find((row) => row.itemId === task.id)
+    expect(deadline).toMatchObject({ itemId: task.id, kind: 'task', statusOnDay: 'cancelled' })
+  })
+
+  it('归档本（confirmDone）的截止也投影：完成即归档，不按 archived 过滤', () => {
     const archivedBook = books.create({ title: '归档本', dueDay: '2026-12-10' })
     books.confirmDone({
       bookId: archivedBook.id,
       expectedVersion: archivedBook.version,
       confirmedRemaining: 0,
     })
-
-    const deadlines = calendar.range({ startDay: '2026-12-10', endDay: '2026-12-10' }).deadlines
-    const ids = deadlines.map((deadline) => deadline.itemId)
-    expect(ids).toContain(activeTask.id)
-    expect(ids).not.toContain(archivedTask.id)
-    expect(ids).not.toContain(archivedBook.id)
-    // 归档标记确已落库（不是“没创建”导致）。
     expect(
-      temp.db.prepare('SELECT archived FROM item WHERE id = ?').get(archivedTask.id),
+      temp.db.prepare('SELECT archived FROM item WHERE id = ?').get(archivedBook.id),
     ).toEqual({ archived: 1 })
+
+    const deadline = calendar
+      .range({ startDay: '2026-12-10', endDay: '2026-12-10' })
+      .deadlines.find((row) => row.itemId === archivedBook.id)
+    expect(deadline).toMatchObject({ itemId: archivedBook.id, kind: 'book', dueDay: '2026-12-10' })
   })
 
   it('statusOnDay 与 board.get 一致；同本多子任务不重复投影', () => {

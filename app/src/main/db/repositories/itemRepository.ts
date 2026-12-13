@@ -424,8 +424,12 @@ export interface DeadlineItemRow {
 
 /**
  * 区间内截止投影：`kind IN ('task','book','repeat')` 且 `due_day` 在
- * `[startDay, endDayExclusive)`、**排除 archived=1**（归档项不占日历）。
- * 一次批量查询；`statusOnDay` 由服务层用 task_change 批量折叠补齐。
+ * `[startDay, endDayExclusive)`。
+ *
+ * **必须包含归档事项（不加 `archived = 0`）**：独立任务「完成即自动归档」（R08），
+ * 若排除归档，就会把已完成的截止旗标整条隐藏，R22/视觉 07 要求的「保留原日期 +
+ * 勾号/标题划线」也无从显示（P1w 修正 P1i 的错误规则）。
+ * 一次批量查询；`statusOnDay` 由服务层用 task_change 批量折叠补齐（含 done/cancelled）。
  */
 export function listDeadlineItemsInRange(
   db: SqliteDatabase,
@@ -436,7 +440,6 @@ export function listDeadlineItemsInRange(
     .prepare(
       `SELECT id, kind, title, due_day, status FROM item
        WHERE kind IN ('task', 'book', 'repeat')
-         AND archived = 0
          AND due_day IS NOT NULL
          AND due_day >= @startDay
          AND due_day < @endDayExclusive
