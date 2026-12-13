@@ -393,3 +393,23 @@ export const resourceDeleteSchema = z.object({
   resourceId: idSchema,
   expectedVersion: z.number().int().min(1, '版本号必须为正整数').optional(),
 })
+
+/** `timer.setDurations` 入参（服务层再校验一次范围）。 */
+export const timerDurationsSchema = z.object({
+  focusMin: z
+    .number()
+    .int('专注时长必须是整数分钟')
+    .min(1, '专注时长不能小于 1 分钟')
+    .max(180, '专注时长不能超过 180 分钟'),
+  restMin: z
+    .number()
+    .int('休息时长必须是整数分钟')
+    .min(1, '休息时长不能小于 1 分钟')
+    .max(60, '休息时长不能超过 60 分钟'),
+})
+
+/** `timer.setToggles` 入参：两个开关都可选，只改传入的项。 */
+export const timerTogglesSchema = z.object({
+  soundEnabled: z.boolean().optional(),
+  animationEnabled: z.boolean().optional(),
+})

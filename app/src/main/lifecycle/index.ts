@@ -6,6 +6,7 @@ import { databasePath } from '../db/paths'
 import { registerAllHandlers } from '../ipc/handlers'
 import { setTrustedWindow } from '../ipc/router'
 import { runLifecycleSteps } from './steps'
+import { initializeTimerHost, disposeTimerHost, settleTimerOnQuit } from './timerHost'
 import { activateMainWindow, createMainWindow } from './window'
 
 /**
@@ -25,6 +26,8 @@ async function startApplication(): Promise<void> {
   await runLifecycleSteps({ userDataPath })
   const window = createMainWindow()
   setTrustedWindow(window)
+  // 计时真源：先初始化计时服务再注册 IPC（handler 从单例取服务）。
+  initializeTimerHost(window)
   registerAllHandlers()
   console.log(`[lifecycle] 宿主就绪，userData=${userDataPath}`)
 }
@@ -81,7 +84,13 @@ export function bootstrap(): void {
   })
 
   app.on('before-quit', () => {
-    // 退出前置钩子：阶段 5 在此结算番茄钟并落盘，本轮不实现。
+    // 阶段 5：退出前沿用与 session-end 相同的结算函数（停表 + 结算 + 落库）。
+    settleTimerOnQuit()
+  })
+
+  app.on('will-quit', () => {
+    // 清掉 tick 定时器与监听，避免退出过程中重复推进。
+    disposeTimerHost()
   })
 
   app.on('activate', () => {

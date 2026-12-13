@@ -32,6 +32,8 @@ import {
   saveDocumentSchema,
   saveEventSchema,
   seriesSkipSchema,
+  timerDurationsSchema,
+  timerTogglesSchema,
   transitionSchema,
 } from '../../../src/main/ipc/handlers/inputSchemas'
 
@@ -657,5 +659,27 @@ describe('resource.* 入参 schema', () => {
     expect(resourceDeleteSchema.safeParse({ resourceId: 'r-1', expectedVersion: 0 }).success).toBe(
       false,
     )
+  })
+})
+
+describe('timer.* 入参 schema', () => {
+  it('setDurations 校验 1–180 / 1–60 的整数分钟', () => {
+    expect(timerDurationsSchema.safeParse({ focusMin: 25, restMin: 5 }).success).toBe(true)
+    expect(timerDurationsSchema.safeParse({ focusMin: 1, restMin: 1 }).success).toBe(true)
+    expect(timerDurationsSchema.safeParse({ focusMin: 180, restMin: 60 }).success).toBe(true)
+    expect(timerDurationsSchema.safeParse({ focusMin: 0, restMin: 5 }).success).toBe(false)
+    expect(timerDurationsSchema.safeParse({ focusMin: 181, restMin: 5 }).success).toBe(false)
+    expect(timerDurationsSchema.safeParse({ focusMin: 25.5, restMin: 5 }).success).toBe(false)
+    expect(timerDurationsSchema.safeParse({ focusMin: 25, restMin: 61 }).success).toBe(false)
+    expect(timerDurationsSchema.safeParse({ focusMin: 25 }).success).toBe(false)
+  })
+
+  it('setToggles 两个开关均可选、必须是布尔', () => {
+    expect(timerTogglesSchema.safeParse({}).success).toBe(true)
+    expect(timerTogglesSchema.safeParse({ soundEnabled: false }).success).toBe(true)
+    expect(
+      timerTogglesSchema.safeParse({ soundEnabled: true, animationEnabled: false }).success,
+    ).toBe(true)
+    expect(timerTogglesSchema.safeParse({ soundEnabled: 'yes' }).success).toBe(false)
   })
 })

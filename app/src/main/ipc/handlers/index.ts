@@ -22,6 +22,7 @@ import { registerDocumentHandlers } from './documentHandlers'
 import { registerItemHandlers } from './itemHandlers'
 import { registerResourceHandlers } from './resourceHandlers'
 import { registerSeriesHandlers } from './seriesHandlers'
+import { registerTimerHandlers } from './timerHandlers'
 
 /**
  * IPC handler 登记点（阶段 1 由 P1 接管）。
@@ -62,4 +63,5 @@ export const registerAllHandlers = (): void => {
   registerBlockHandlers(schedulingService)
   registerDocumentHandlers(documentService)
   registerResourceHandlers(resourceService)
+  registerTimerHandlers()
 }
