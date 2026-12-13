@@ -5,21 +5,29 @@
  * 不存在（单测、浏览器预览）→ 内存实现。页面/store 只依赖 `BoardDataSource`
  * 接口，不再区分实现。
  */
-import type { AppApi } from '../../shared/api'
+import type { AppApi, WindowApi } from '../../shared/api'
 import type { BoardDataSource } from './BoardDataSource'
 import type { CalendarDataSource } from './CalendarDataSource'
 import type { ResourceDataSource } from './ResourceDataSource'
+import type { TimerDataSource } from './TimerDataSource'
 import { createIpcCalendarDataSource } from './calendarIpcDataSource'
 import { createMemoryCalendarDataSource } from './calendarMemoryDataSource'
 import { createIpcDataSource } from './ipcDataSource'
 import { createMemoryDataSource } from './memoryDataSource'
 import { createIpcResourceDataSource } from './resourceIpcDataSource'
 import { createMemoryResourceDataSource } from './resourceMemoryDataSource'
+import { createIpcTimerDataSource } from './timerIpcDataSource'
+import { createMemoryTimerDataSource } from './timerMemoryDataSource'
 
 /** 读取 preload 注入的 `window.api`；没有（单测/浏览器预览）返回 undefined。 */
 export function readInjectedApi(): AppApi | undefined {
+  const api = readInjectedWindowApi()
+  return api
+}
+
+function readInjectedWindowApi(): WindowApi | undefined {
   if (typeof window === 'undefined') return undefined
-  const api = window.api as AppApi | undefined
+  const api = window.api as WindowApi | undefined
   return api !== null && typeof api === 'object' ? api : undefined
 }
 
@@ -50,3 +58,13 @@ export function createResourceDataSource(
 
 /** 资源库页与 store 实际使用的单例。 */
 export const resourceDataSource: ResourceDataSource = createResourceDataSource()
+
+/** 番茄钟数据源工厂：有 window.api 走 IPC，否则内存兜底（浏览器预览/单测注入 fake）。 */
+export function createTimerDataSource(
+  api: WindowApi | undefined = readInjectedWindowApi(),
+): TimerDataSource {
+  return api ? createIpcTimerDataSource(api) : createMemoryTimerDataSource()
+}
+
+/** 计时字幕组件实际使用的单例。 */
+export const timerDataSource: TimerDataSource = createTimerDataSource()

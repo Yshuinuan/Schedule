@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 
 import PageSwitcher from './components/PageSwitcher.vue'
+import TimerDock from './components/TimerDock.vue'
 import CalendarView from './views/CalendarView.vue'
 import BoardView from './views/BoardView.vue'
 import ResourcesView from './views/ResourcesView.vue'
@@ -17,6 +18,7 @@ const { currentPage } = storeToRefs(page)
     <CalendarView v-show="currentPage === 'calendar'" :active="currentPage === 'calendar'" />
     <ResourcesView v-show="currentPage === 'resources'" :active="currentPage === 'resources'" />
     <PageSwitcher />
+    <TimerDock />
   </div>
 </template>
 
