@@ -329,6 +329,49 @@ app/
   - **`clearSession` 语义**：只移除消息/计划/未确认操作，**不删业务结果、不删长期记忆、不删当日简报标记**。
   - 错误码沿用既有六种 + `API_FAILED`（模型调用失败时保留用户消息）。
     由 P1r 实现、P2s 消费；真实 API 验收由用户填 Key 后单独跑。
+
+### 填了 DeepSeek Key 之后如何自检（P1r 交付说明）
+
+主进程把 Key 用 Electron `safeStorage` 加密后存到
+`%APPDATA%\<应用名>\secrets\deepseek.bin`（dev 下为临时 `--user-data-dir` 内），
+**Key 明文不落库、不进 DTO/日志、不写进仓库**；`ai.keyStatus` 只回 `{configured, model}`。
+
+1. 启动应用（PowerShell，避免 Electron 被当成 Node 运行）：
+   ```powershell
+   cd app
+   Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+   npm run dev
+   ```
+2. 在 AI 面板填 Key（或临时用 devtools 调 `window.api.ai.setApiKey({ key: 'sk-...' })`），
+   然后确认状态（**不要在终端里回显 Key 本身**）：
+   ```js
+   await window.api.ai.keyStatus()      // => { configured: true, model: 'deepseek-chat' }
+   await window.api.ai.state()          // 消息/计划/记忆
+   await window.api.ai.memoryAdd({ text: '我在晚上效率更高', topic: '习惯' })
+   ```
+3. 发一条只读消息验证连通与工具调用（不会写业务数据）：
+   ```js
+   await window.api.ai.send({ text: '今天板上有什么？' })
+   // replies[0].body 应包含当天白板摘要；plan === null
+   ```
+4. 发一条写命令验证「预览 → 确认」链路（confirm 前不会写库）：
+   ```js
+   const r = await window.api.ai.send({ text: '新建一个任务：整理第三章错题' })
+   // r.plan.steps[0].preview.expectedVersion / after 为拟议变更
+   await window.api.ai.confirm({ planId: r.plan.id })   // 确认后才真正创建
+   ```
+5. 验证 Key 清除与失败提示：
+   ```js
+   await window.api.ai.clearApiKey()
+   await window.api.ai.send({ text: '你好' })  // => API_FAILED：尚未配置 DeepSeek API Key（不含 Key 明文）
+   ```
+6. 自动化的离线回归（**不联网、不需要 Key**）：
+   ```powershell
+   cd app; npx vitest run tests/main/services/ai
+   ```
+   这组用例全部用确定性 `mockAdapter`，覆盖查询直执/写操作只出计划、版本锁
+   `STALE_VERSION`、同 step 幂等重放、`clearSession` 不碰记忆与简报、Key 脱敏等。
+
 - **`src/shared/channels.ts`**：68 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、

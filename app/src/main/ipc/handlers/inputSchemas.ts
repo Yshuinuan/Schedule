@@ -413,3 +413,44 @@ export const timerTogglesSchema = z.object({
   soundEnabled: z.boolean().optional(),
   animationEnabled: z.boolean().optional(),
 })
+
+/** `ai.send` 入参（Key 不在其中；消息长度限制与服务层一致）。 */
+export const aiSendSchema = z.object({
+  text: z.string().min(1, '消息内容不能为空').max(4000, '消息不能超过 4000 个字符'),
+})
+
+/** `ai.confirm` 入参：省略 stepIds = 全部 pending。 */
+export const aiConfirmSchema = z.object({
+  planId: idSchema,
+  stepIds: z.array(idSchema).max(100).optional(),
+})
+
+/** `ai.cancelStep` / `ai.retryStep` 入参。 */
+export const aiStepSchema = z.object({
+  stepId: idSchema,
+})
+
+/** `ai.retryMessage` 入参。 */
+export const aiRetryMessageSchema = z.object({
+  messageId: idSchema,
+})
+
+/** `ai.setApiKey` 入参（明文仅出现在本命令；主进程 safeStorage 加密后落盘）。 */
+export const aiSetApiKeySchema = z.object({
+  key: z.string().trim().min(1, 'API Key 不能为空').max(500, 'API Key 过长'),
+})
+
+/** `ai.memoryAdd` 入参。 */
+export const memoryAddSchema = z.object({
+  text: z.string().min(1, '记忆内容不能为空').max(2000, '记忆内容不能超过 2000 个字符'),
+  topic: z.string().max(200, '记忆主题不能超过 200 个字符'),
+})
+
+/** `ai.memoryUpdate` 入参。 */
+export const memoryUpdateSchema = z.object({
+  id: idSchema,
+  text: z.string().min(1, '记忆内容不能为空').max(2000, '记忆内容不能超过 2000 个字符'),
+})
+
+/** `ai.memoryRemove` / 候选确认/跳过 共用入参。 */
+export const memoryIdSchema = z.object({ id: idSchema })

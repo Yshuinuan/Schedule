@@ -1,6 +1,9 @@
 import { app } from 'electron'
 
 import { getCurrentDatabase } from '../../db/connection'
+import { createAiService } from '../../services/aiService'
+import { createDeepSeekAdapter } from '../../services/ai/deepseekAdapter'
+import { createSafeStorageSecretStore } from '../../services/ai/safeStorageSecretStore'
 import { createArchiveService } from '../../services/archiveService'
 import { createBoardService } from '../../services/boardService'
 import { createBookService } from '../../services/bookService'
@@ -14,6 +17,7 @@ import { createSystemClock } from '../../services/clock'
 import { createItemActivityService } from '../../services/transitionService'
 import { pickResourceFiles } from '../resourcePicker'
 import { registerAppHandlers } from './appHandlers'
+import { registerAiHandlers } from './aiHandlers'
 import { registerBlockHandlers } from './blockHandlers'
 import { registerBoardHandlers } from './boardHandlers'
 import { registerBookHandlers } from './bookHandlers'
@@ -64,4 +68,29 @@ export const registerAllHandlers = (): void => {
   registerDocumentHandlers(documentService)
   registerResourceHandlers(resourceService)
   registerTimerHandlers()
+
+  // 阶段 6：AI 助手（Key 只经 safeStorage；适配器按 Key 是否存在选择真实 DeepSeek）。
+  const secretStore = createSafeStorageSecretStore(app.getPath('userData'))
+  const aiService = createAiService({
+    db,
+    clock,
+    services: {
+      items: itemService,
+      activity: activityService,
+      boards: boardService,
+      calendar: calendarService,
+      blocks: schedulingService,
+      documents: documentService,
+      resources: resourceService,
+    },
+    secretStore,
+    getAdapter: () =>
+      createDeepSeekAdapter({
+        getApiKey: () => secretStore.loadApiKey(),
+        model: 'deepseek-chat',
+      }),
+    model: 'deepseek-chat',
+    requireApiKey: true,
+  })
+  registerAiHandlers(aiService)
 }

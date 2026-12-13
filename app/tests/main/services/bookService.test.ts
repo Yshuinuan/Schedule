@@ -75,6 +75,7 @@ describe('迁移结论：本/子任务结构无需额外迁移（0001 已有索�
       { version: 8 },
       { version: 9 },
       { version: 10 },
+        { version: 11 },
     ])
   })
 })

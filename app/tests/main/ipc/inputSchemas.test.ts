@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import {
   addChildSchema,
+  aiConfirmSchema,
+  aiSendSchema,
+  aiSetApiKeySchema,
+  aiStepSchema,
   archiveDocumentSchema,
   archiveItemCommandSchema,
   bookIdSchema,
@@ -16,6 +20,8 @@ import {
   deleteEventSchema,
   itemIdSchema,
   MAX_BODY_MD_LENGTH,
+  memoryAddSchema,
+  memoryUpdateSchema,
   moveCardSchema,
   placeCardSchema,
   placeDocumentSchema,
@@ -681,5 +687,29 @@ describe('timer.* 入参 schema', () => {
       timerTogglesSchema.safeParse({ soundEnabled: true, animationEnabled: false }).success,
     ).toBe(true)
     expect(timerTogglesSchema.safeParse({ soundEnabled: 'yes' }).success).toBe(false)
+  })
+})
+
+describe('ai.* 入参 schema', () => {
+  it('send 非空且不超过 4000 字；confirm 的 stepIds 可选', () => {
+    expect(aiSendSchema.safeParse({ text: '你好' }).success).toBe(true)
+    expect(aiSendSchema.safeParse({ text: '' }).success).toBe(false)
+    expect(aiSendSchema.safeParse({ text: 'x'.repeat(4001) }).success).toBe(false)
+    expect(aiConfirmSchema.safeParse({ planId: 'p-1' }).success).toBe(true)
+    expect(aiConfirmSchema.safeParse({ planId: 'p-1', stepIds: ['s-1', 's-2'] }).success).toBe(true)
+    expect(aiConfirmSchema.safeParse({ planId: '' }).success).toBe(false)
+  })
+
+  it('setApiKey 非空且不过长；step/memory 入参校验 id', () => {
+    expect(aiSetApiKeySchema.safeParse({ key: 'sk-x' }).success).toBe(true)
+    expect(aiSetApiKeySchema.safeParse({ key: '   ' }).success).toBe(false)
+    expect(aiSetApiKeySchema.safeParse({ key: 'x'.repeat(501) }).success).toBe(false)
+    expect(aiStepSchema.safeParse({ stepId: 's-1' }).success).toBe(true)
+    expect(aiStepSchema.safeParse({ stepId: '' }).success).toBe(false)
+    expect(memoryAddSchema.safeParse({ text: '习惯', topic: '' }).success).toBe(true)
+    expect(memoryAddSchema.safeParse({ text: '习惯' }).success).toBe(false)
+    expect(memoryAddSchema.safeParse({ text: '', topic: '' }).success).toBe(false)
+    expect(memoryUpdateSchema.safeParse({ id: 'm-1', text: '内容' }).success).toBe(true)
+    expect(memoryUpdateSchema.safeParse({ id: 'm-1', text: '' }).success).toBe(false)
   })
 })

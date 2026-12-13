@@ -55,7 +55,7 @@ function columnNames(handle: DatabaseHandle, table: string): string[] {
 }
 
 describe('迁移 0003：series_skip', () => {
-  it('十级迁移成功（schema_migration 10 行）、重复执行幂等、series_skip 就位', async () => {
+  it('十一级迁移成功（schema_migration 11 行）、重复执行幂等、series_skip 就位', async () => {
     const workspace = createWorkspace('schedule-p1-migrate0003-')
     const handle = trackHandle(workspace)
 
@@ -63,8 +63,8 @@ describe('迁移 0003：series_skip', () => {
       migrations: loadBundledMigrations(),
       backupDir: workspace.backupDir,
     })
-    expect(first.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-    expect(first.currentVersion).toBe(10)
+    expect(first.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    expect(first.currentVersion).toBe(11)
     expect(handle.db.prepare('SELECT version FROM schema_migration ORDER BY version').all()).toEqual(
       [
         { version: 1 },
@@ -77,6 +77,7 @@ describe('迁移 0003：series_skip', () => {
         { version: 8 },
         { version: 9 },
         { version: 10 },
+        { version: 11 },
       ],
     )
 
@@ -98,8 +99,8 @@ describe('迁移 0003：series_skip', () => {
       backupDir: workspace.backupDir,
     })
     expect(second.appliedVersions).toEqual([])
-    expect(second.currentVersion).toBe(10)
-    expect(currentSchemaVersion(handle.db)).toBe(10)
+    expect(second.currentVersion).toBe(11)
+    expect(currentSchemaVersion(handle.db)).toBe(11)
     expect(
       existsSync(workspace.backupDir)
         ? readdirSync(workspace.backupDir).filter((name) => name.endsWith('.db'))
