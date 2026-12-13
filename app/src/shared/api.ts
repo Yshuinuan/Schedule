@@ -398,6 +398,114 @@ export interface TimerApi {
   setToggles(input: TimerTogglesInput): Promise<Result<TimerSnapshotDto>>;
 }
 
+/* --------------------------------------------------------------------- *
+ * AI 助手（阶段 6，R10/R19）
+ *
+ * 三条铁律（p1r 实现、p2s 消费）：
+ * 1. **API Key 只在主进程使用 safeStorage 加密存到 userData**；契约里只有 `setApiKey` / `keyStatus` /
+ *    `clearApiKey` 三条命令，**Key 明文不进任何 DTO、不进日志、不进仓库**（`keyStatus` 只回
+ *    `configured` 与 `model`，绝不回 Key）。
+ * 2. **写操作必须先预览、用户确认后才执行**；查询与页面导航可直接执行（R10）。
+ * 3. `confirm` 必须按**预览锁定的版本**执行——目标被改过就返回 `STALE_VERSION` 并要求重新预览；
+ *    **同一操作 ID（stepId）重放返回同一结果（幂等）**，不同载荷复用同一 ID 要拒绝。
+ * --------------------------------------------------------------------- */
+
+export type ChatRole = 'user' | 'assistant';
+
+export interface ChatMessageDto {
+  id: string;
+  seq: number;                       // 会话内自增顺序（升序展示）
+  role: ChatRole;
+  body: string;                      // Markdown 文本
+  requestState: 'done' | 'failed' | 'pending';  // pending = 模型请求进行中（本轮同步调用，UI 可显示占位）
+  createdAt: string;
+  planId: string | null;             // 该条回复产生的计划；无计划为 null
+}
+
+/**
+ * AI 可调用的工具名（**只有这 10 个**：覆盖已有能力，不包含删除资源/批量操作等未稳定语义的工具）。
+ * 写操作：`item.createPlainNote` / `item.createTask` / `item.transition` / `item.record` / `block.save` /
+ * `document.create` → **必须预览 + 用户确认**后执行；
+ * 查询：`board.get` / `calendar.range` / `item.listTray` / `resource.search` → 可直接执行。
+ */
+export type AiToolName =
+  | 'board.get'
+  | 'calendar.range'
+  | 'item.listTray'
+  | 'item.createPlainNote'
+  | 'item.createTask'
+  | 'item.transition'
+  | 'item.record'
+  | 'block.save'
+  | 'resource.search'
+  | 'document.create';
+
+/**
+ * 计划中的一步（一个工具调用）。
+ * - `id` 是**稳定的操作 ID**：`confirm`/`cancelStep`/`retryStep` 都按它定位；**重放同一 ID 返回同一结果**
+ *   （幂等，p1r 用操作表记录已执行结果）；不同载荷复用同一 ID → `INVALID_INPUT`。
+ * - `argsPreview` 是人类可读的一行摘要；`preview` 是拟议变更（前后值 + 用于版本锁定的 `expectedVersion` 等）。
+ * - `state='pending'` 表示等待用户确认；查询类步骤可直接 `running→done`。
+ */
+export interface AiStepDto {
+  id: string;
+  planId: string;
+  ordinal: number;
+  tool: AiToolName;
+  argsPreview: string;               // 人类可读的一行摘要（如「把『复习』标记完成于 12-13」）
+  preview: Record<string, unknown>;  // 拟议变更（前后值；confirm 按这里锁定的版本执行）
+  state: 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
+  errorMessage: string | null;
+}
+
+export interface AiPlanDto {
+  id: string;
+  messageId: string;                 // 产生该计划的 assistant 消息
+  state: 'pending' | 'done' | 'partial' | 'cancelled';
+  steps: AiStepDto[];
+}
+
+export interface MemoryDto {
+  id: string;
+  text: string;
+  topic: string;
+  updatedAt: string;
+}
+
+export interface MemoryCandidateDto {
+  id: string;
+  summary: string;
+  topic: string;
+  observationCount: number;
+  lastOfferedAt: string | null;
+}
+
+export interface DailyBriefDto {
+  day: Day;
+  state: 'pending' | 'done' | 'failed';
+  message: ChatMessageDto | null;    // 当天简报（未生成/失败时 null）
+}
+
+export interface AiStateDto {
+  messages: ChatMessageDto[];        // 按 seq 升序
+  plan: AiPlanDto | null;            // 当前会话里的计划（无则 null）
+  memories: MemoryDto[];
+  candidates: MemoryCandidateDto[];
+}
+
+/** `ai.send` 的结果：用户消息 + 助手回复（可能多条）+ 产生的计划。 */
+export interface AiSendResult {
+  userMessage: ChatMessageDto;
+  replies: ChatMessageDto[];
+  plan: AiPlanDto | null;
+}
+
+/** `ai.retryMessage` 的结果：重新生成得到的助手回复。 */
+export interface AiRetryMessageResult { replies: ChatMessageDto[] }
+
+/** `ai.keyStatus`：**绝不含 Key 明文**，只回是否已配置与当前模型名。 */
+export interface AiKeyStatusDto { configured: boolean; model: string | null }
+
 /**
  * 创建/修改固定日程（新建与修改共用；改期也走这里，单次改期保留 id）。
  * - `id` 省略 = 新建；id 存在时必须带 `expectedVersion`（版本不符 → `STALE_VERSION`）。
@@ -641,6 +749,60 @@ export interface AppApi {
     delete(input: { resourceId: string; expectedVersion?: number }): Promise<Result<void>>;
   };
   timer: TimerApi;
+  ai: {
+    /** 拉取 AI 会话状态：消息（按 seq 升序）、当前计划、长期记忆、记忆候选。 */
+    state(): Promise<Result<AiStateDto>>;
+    /**
+     * 发送一条用户消息并**同步**调模型。
+     * - 失败 → `API_FAILED`（用户消息保留，`requestState='failed'`），UI 可重试；
+     * - 写操作只生成 `plan`（步骤 `pending`）等用户确认；查询/导航类步骤可直接执行并回填结果；
+     * - 返回 `userMessage` 与本次 `replies`（assistant 回复可能多条）。
+     */
+    send(input: { text: string }): Promise<Result<AiSendResult>>;
+    /**
+     * 确认执行计划中的步骤（写操作必须经过这里）。
+     * - 省略 `stepIds` = 确认全部 `pending` 步骤；传了则只处理其中仍为 `pending` 的项；
+     * - **按每个步骤 `preview` 里锁定的版本执行**：目标（事项/块/文档等）在预览后被改过 →
+     *   `STALE_VERSION`（`conflict` 带最新对象），并要求用户**重新预览**，不得强写；
+     * - **幂等**：同一 `stepId` 重放返回同一结果（不重复执行）；不同载荷复用同一 `stepId` → `INVALID_INPUT`；
+     * - 返回最新 `AiPlanDto`（步骤状态 + 各步骤错误）。
+     */
+    confirm(input: { planId: string; stepIds?: string[] }): Promise<Result<AiPlanDto>>;
+    /** 取消一个仍为 `pending` 的步骤（`state='cancelled'`）；已执行步骤不可取消。返回最新计划。 */
+    cancelStep(input: { stepId: string }): Promise<Result<AiPlanDto>>;
+    /** 重试一个 `failed` 步骤（重新按原 `preview` 执行；仍走版本校验与幂等）。返回最新计划。 */
+    retryStep(input: { stepId: string }): Promise<Result<AiPlanDto>>;
+    /**
+     * 清空当前会话：移除消息、计划、未确认操作。
+     * **不删除业务结果**（已确认执行的写操作产物保留）、**不删长期记忆**、**不删当日简报标记**。
+     */
+    clearSession(): Promise<Result<void>>;
+    /** 重试一条失败的 assistant 请求（按原用户消息重新生成）；返回新回复。 */
+    retryMessage(input: { messageId: string }): Promise<Result<AiRetryMessageResult>>;
+    /** 取当日简报：当天已有则返回，无则生成（生成失败 `state='failed'` + 可重试）。 */
+    brief(): Promise<Result<DailyBriefDto>>;
+    /**
+     * 设置 API Key（覆盖已有）。
+     * **主进程只用 safeStorage 加密存到 userData**；`key` 明文仅出现在本命令入参，
+     * **不进任何 DTO、不进日志、不进仓库**。返回 `{ configured: true }`（不回 Key）。
+     */
+    setApiKey(input: { key: string }): Promise<Result<{ configured: boolean }>>;
+    /** Key 是否已配置 + 当前模型名（**绝不返回 Key 明文**）。 */
+    keyStatus(): Promise<Result<AiKeyStatusDto>>;
+    /** 清除本地保存的 Key（safeStorage 密文一并删除）。 */
+    clearApiKey(): Promise<Result<void>>;
+    memoryList(): Promise<Result<MemoryDto[]>>;
+    /** 新增一条长期记忆（trim 后非空；topic 可空字符串）。 */
+    memoryAdd(input: { text: string; topic: string }): Promise<Result<MemoryDto>>;
+    memoryUpdate(input: { id: string; text: string }): Promise<Result<MemoryDto>>;
+    memoryRemove(input: { id: string }): Promise<Result<void>>;
+    /** 清空全部长期记忆（不可撤销）。 */
+    memoryClear(): Promise<Result<void>>;
+    /** 确认一条候选记忆：转正为 MemoryDto（候选移除）。 */
+    memoryConfirmCandidate(input: { id: string }): Promise<Result<MemoryDto>>;
+    /** 跳过一条候选记忆（候选移除；不转正）。 */
+    memorySkipCandidate(input: { id: string }): Promise<Result<void>>;
+  };
 }
 
 /**

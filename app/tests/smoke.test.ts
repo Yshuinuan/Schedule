@@ -32,8 +32,8 @@ describe('shared/date 纯函数', () => {
 })
 
 describe('IPC 通道', () => {
-  it('通道名唯一且与 AppApi 的 50 个方法一一对应、顺序一致', () => {
-    expect(ALL_CHANNELS).toHaveLength(50)
+  it('通道名唯一且与 AppApi 的 68 个方法一一对应、顺序一致', () => {
+    expect(ALL_CHANNELS).toHaveLength(68)
     expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
     expect(ALL_CHANNELS).toEqual([
       'app.today',
@@ -86,6 +86,24 @@ describe('IPC 通道', () => {
       'timer.skip',
       'timer.setDurations',
       'timer.setToggles',
+      'ai.state',
+      'ai.send',
+      'ai.confirm',
+      'ai.cancelStep',
+      'ai.retryStep',
+      'ai.clearSession',
+      'ai.retryMessage',
+      'ai.brief',
+      'ai.setApiKey',
+      'ai.keyStatus',
+      'ai.clearApiKey',
+      'ai.memoryList',
+      'ai.memoryAdd',
+      'ai.memoryUpdate',
+      'ai.memoryRemove',
+      'ai.memoryClear',
+      'ai.memoryConfirmCandidate',
+      'ai.memorySkipCandidate',
     ])
   })
 

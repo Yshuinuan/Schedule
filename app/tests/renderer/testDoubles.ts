@@ -4,6 +4,11 @@
  */
 import type {
   AddChildInput,
+  AiKeyStatusDto,
+  AiPlanDto,
+  AiSendResult,
+  AiStateDto,
+  AiStepDto,
   AppApi,
   AppError,
   ArchivedItemsDto,
@@ -14,12 +19,14 @@ import type {
   BookDetailDto,
   BookSummaryDto,
   CalendarRangeDto,
+  ChatMessageDto,
   ConfirmBookDoneInput,
   CreateBookInput,
   CreateEventSeriesInput,
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  DailyBriefDto,
   DeadlineDto,
   DeleteInput,
   DocumentDetailDto,
@@ -29,6 +36,8 @@ import type {
   ItemDetailDto,
   ItemDto,
   LinkResourceInput,
+  MemoryCandidateDto,
+  MemoryDto,
   MoveCardInput,
   PlaceCardInput,
   PlanBlockDto,
@@ -340,6 +349,79 @@ export function makeTimerSnapshot(overrides: Partial<TimerSnapshotDto> = {}): Ti
   }
 }
 
+/** AI 消息替身：默认一条 assistant 回复。 */
+export function makeChatMessage(overrides: Partial<ChatMessageDto> = {}): ChatMessageDto {
+  return {
+    id: 'msg-1',
+    seq: 1,
+    role: 'assistant',
+    body: '好的。',
+    requestState: 'done',
+    createdAt: '2026-12-13T00:00:00.000Z',
+    planId: null,
+    ...overrides,
+  }
+}
+
+/** AI 计划步骤替身：默认一个待确认的建任务步骤。 */
+export function makeAiStep(overrides: Partial<AiStepDto> = {}): AiStepDto {
+  return {
+    id: 'step-1',
+    planId: 'plan-1',
+    ordinal: 1,
+    tool: 'item.createTask',
+    argsPreview: '创建任务「复习」',
+    preview: { title: '复习' },
+    state: 'pending',
+    errorMessage: null,
+    ...overrides,
+  }
+}
+
+/** AI 计划替身：默认一个 pending 步骤。 */
+export function makeAiPlan(overrides: Partial<AiPlanDto> = {}): AiPlanDto {
+  return {
+    id: 'plan-1',
+    messageId: 'msg-assistant-1',
+    state: 'pending',
+    steps: [makeAiStep()],
+    ...overrides,
+  }
+}
+
+/** AI 会话状态替身：默认空会话。 */
+export function makeAiState(overrides: Partial<AiStateDto> = {}): AiStateDto {
+  return { messages: [], plan: null, memories: [], candidates: [], ...overrides }
+}
+
+/** 长期记忆替身。 */
+export function makeMemory(overrides: Partial<MemoryDto> = {}): MemoryDto {
+  return {
+    id: 'mem-1',
+    text: '习惯用短句记录',
+    topic: '写作',
+    updatedAt: '2026-12-13T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+/** 记忆候选替身。 */
+export function makeMemoryCandidate(overrides: Partial<MemoryCandidateDto> = {}): MemoryCandidateDto {
+  return {
+    id: 'cand-1',
+    summary: '近 3 次提到「先做难事」',
+    topic: '习惯',
+    observationCount: 3,
+    lastOfferedAt: null,
+    ...overrides,
+  }
+}
+
+/** 当日简报替身。 */
+export function makeDailyBrief(overrides: Partial<DailyBriefDto> = {}): DailyBriefDto {
+  return { day: TEST_DAY, state: 'done', message: null, ...overrides }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -401,6 +483,24 @@ export interface MockApiCalls {
   timerSkip: number
   timerSetDurations: number
   timerSetToggles: number
+  aiState: number
+  aiSend: number
+  aiConfirm: number
+  aiCancelStep: number
+  aiRetryStep: number
+  aiClearSession: number
+  aiRetryMessage: number
+  aiBrief: number
+  aiSetApiKey: number
+  aiKeyStatus: number
+  aiClearApiKey: number
+  aiMemoryList: number
+  aiMemoryAdd: number
+  aiMemoryUpdate: number
+  aiMemoryRemove: number
+  aiMemoryClear: number
+  aiMemoryConfirmCandidate: number
+  aiMemorySkipCandidate: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -436,6 +536,17 @@ export interface MockApiState {
   lastDeleteResourceInput: { resourceId: string; expectedVersion?: number } | null
   lastTimerDurationsInput: TimerDurationsInput | null
   lastTimerTogglesInput: TimerTogglesInput | null
+  lastAiSendInput: { text: string } | null
+  lastAiConfirmInput: { planId: string; stepIds?: string[] } | null
+  lastAiCancelStepInput: { stepId: string } | null
+  lastAiRetryStepInput: { stepId: string } | null
+  lastAiRetryMessageInput: { messageId: string } | null
+  lastAiSetApiKeyInput: { key: string } | null
+  lastMemoryAddInput: { text: string; topic: string } | null
+  lastMemoryUpdateInput: { id: string; text: string } | null
+  lastMemoryRemoveInput: { id: string } | null
+  lastMemoryConfirmCandidateInput: { id: string } | null
+  lastMemorySkipCandidateInput: { id: string } | null
 }
 
 /**
@@ -495,6 +606,24 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     timerSkip: 0,
     timerSetDurations: 0,
     timerSetToggles: 0,
+    aiState: 0,
+    aiSend: 0,
+    aiConfirm: 0,
+    aiCancelStep: 0,
+    aiRetryStep: 0,
+    aiClearSession: 0,
+    aiRetryMessage: 0,
+    aiBrief: 0,
+    aiSetApiKey: 0,
+    aiKeyStatus: 0,
+    aiClearApiKey: 0,
+    aiMemoryList: 0,
+    aiMemoryAdd: 0,
+    aiMemoryUpdate: 0,
+    aiMemoryRemove: 0,
+    aiMemoryClear: 0,
+    aiMemoryConfirmCandidate: 0,
+    aiMemorySkipCandidate: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -528,6 +657,17 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastDeleteResourceInput: null,
     lastTimerDurationsInput: null,
     lastTimerTogglesInput: null,
+    lastAiSendInput: null,
+    lastAiConfirmInput: null,
+    lastAiCancelStepInput: null,
+    lastAiRetryStepInput: null,
+    lastAiRetryMessageInput: null,
+    lastAiSetApiKeyInput: null,
+    lastMemoryAddInput: null,
+    lastMemoryUpdateInput: null,
+    lastMemoryRemoveInput: null,
+    lastMemoryConfirmCandidateInput: null,
+    lastMemorySkipCandidateInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -992,6 +1132,97 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
             ...(input.animationEnabled === undefined ? {} : { animationEnabled: input.animationEnabled }),
           }),
         )
+      },
+    },
+    ai: {
+      state: async () => {
+        calls.aiState += 1
+        return ok(makeAiState())
+      },
+      send: async (input) => {
+        calls.aiSend += 1
+        state.lastAiSendInput = input
+        // 占位：默认回一条 assistant 消息、无计划；p2s 需要计划/失败样本时覆盖此方法。
+        return ok({
+          userMessage: makeChatMessage({ role: 'user', body: input.text }),
+          replies: [makeChatMessage({ role: 'assistant', body: '收到。' })],
+          plan: null,
+        } satisfies AiSendResult)
+      },
+      confirm: async (input) => {
+        calls.aiConfirm += 1
+        state.lastAiConfirmInput = input
+        return ok(makeAiPlan())
+      },
+      cancelStep: async (input) => {
+        calls.aiCancelStep += 1
+        state.lastAiCancelStepInput = input
+        return ok(makeAiPlan())
+      },
+      retryStep: async (input) => {
+        calls.aiRetryStep += 1
+        state.lastAiRetryStepInput = input
+        return ok(makeAiPlan())
+      },
+      clearSession: async () => {
+        calls.aiClearSession += 1
+        return ok(undefined)
+      },
+      retryMessage: async (input) => {
+        calls.aiRetryMessage += 1
+        state.lastAiRetryMessageInput = input
+        return ok({ replies: [makeChatMessage({ role: 'assistant', body: '重试成功。' })] })
+      },
+      brief: async () => {
+        calls.aiBrief += 1
+        return ok(makeDailyBrief())
+      },
+      setApiKey: async (input) => {
+        calls.aiSetApiKey += 1
+        state.lastAiSetApiKeyInput = input
+        // 注意：替身不存 Key 明文，只记录入参并返回 configured（Key 不进 DTO/日志的原则同主进程）。
+        return ok({ configured: true })
+      },
+      keyStatus: async () => {
+        calls.aiKeyStatus += 1
+        return ok({ configured: false, model: null } satisfies AiKeyStatusDto)
+      },
+      clearApiKey: async () => {
+        calls.aiClearApiKey += 1
+        return ok(undefined)
+      },
+      memoryList: async () => {
+        calls.aiMemoryList += 1
+        return ok([makeMemory()])
+      },
+      memoryAdd: async (input) => {
+        calls.aiMemoryAdd += 1
+        state.lastMemoryAddInput = input
+        return ok(makeMemory({ text: input.text, topic: input.topic }))
+      },
+      memoryUpdate: async (input) => {
+        calls.aiMemoryUpdate += 1
+        state.lastMemoryUpdateInput = input
+        return ok(makeMemory({ id: input.id, text: input.text }))
+      },
+      memoryRemove: async (input) => {
+        calls.aiMemoryRemove += 1
+        state.lastMemoryRemoveInput = input
+        return ok(undefined)
+      },
+      memoryClear: async () => {
+        calls.aiMemoryClear += 1
+        return ok(undefined)
+      },
+      memoryConfirmCandidate: async (input) => {
+        calls.aiMemoryConfirmCandidate += 1
+        state.lastMemoryConfirmCandidateInput = input
+        return ok(makeMemory({ id: input.id }))
+      },
+      memorySkipCandidate: async (input) => {
+        calls.aiMemorySkipCandidate += 1
+        state.lastMemorySkipCandidateInput = input
+        return ok(undefined)
       },
     },
   }

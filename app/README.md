@@ -308,14 +308,37 @@ app/
     5. **睡眠/退出不累计**，重开回「专注待开始」（不按墙上时钟补算；当天已落库的累计保留）。
   - 设置页本轮**不做**（依赖分区与 AI 记忆，等阶段 6 之后一起）；本轮只有 `setDurations`/`setToggles` 两条命令。
     由 P1q 实现、P2r 消费。
-- **`src/shared/channels.ts`**：50 个通道名常量（`app.today`、`item.createPlainNote`、
+- **AI 助手契约（P0x 增补，阶段 6，R10/R19）**：
+  - **三条铁律**：
+    1. **API Key 只在主进程用 safeStorage 加密存 userData**；契约只有 `setApiKey` / `keyStatus` / `clearApiKey`，
+       **Key 明文不进任何 DTO、不进日志、不进仓库**（`keyStatus` 只回 `configured` 与 `model`）。
+    2. **写操作必须先预览、用户确认后才执行**；查询与页面导航可直接执行。
+    3. `confirm` 必须按**预览锁定的版本**执行——目标被改过 → `STALE_VERSION` 并要求重新预览；
+       **同一操作 ID（stepId）重放返回同一结果（幂等）**，不同载荷复用同一 ID → `INVALID_INPUT`。
+  - `AiToolName` 只有 10 个（覆盖已有能力，不含删除资源/批量操作）：`board.get`、`calendar.range`、
+    `item.listTray`、`item.createPlainNote`、`item.createTask`、`item.transition`、`item.record`、
+    `block.save`、`resource.search`、`document.create`。
+    前四个查询可直执行；其余写操作生成 `AiPlanDto` 待 `ai.confirm`（省略 `stepIds` = 全部 pending）。
+  - 类型：`ChatMessageDto`（seq 升序、`requestState: 'done'|'failed'|'pending'`、`planId`）、
+    `AiPlanDto { id, messageId, state: 'pending'|'done'|'partial'|'cancelled', steps }`、
+    `AiStepDto { id, planId, ordinal, tool, argsPreview, preview, state, errorMessage }`、
+    `MemoryDto` / `MemoryCandidateDto` / `DailyBriefDto` / `AiStateDto`。
+  - 命令（18 条）：`state` / `send` / `confirm` / `cancelStep` / `retryStep` / `clearSession` /
+    `retryMessage` / `brief` / `setApiKey` / `keyStatus` / `clearApiKey` / `memoryList` / `memoryAdd` /
+    `memoryUpdate` / `memoryRemove` / `memoryClear` / `memoryConfirmCandidate` / `memorySkipCandidate`。
+  - **`clearSession` 语义**：只移除消息/计划/未确认操作，**不删业务结果、不删长期记忆、不删当日简报标记**。
+  - 错误码沿用既有六种 + `API_FAILED`（模型调用失败时保留用户消息）。
+    由 P1r 实现、P2s 消费；真实 API 验收由用户填 Key 后单独跑。
+- **`src/shared/channels.ts`**：68 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
   `document.create/save/detail/archive`、
   `resource.pickAndImport/addUrl/list/search/listLinks/link/unlink/delete`、
-  `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`）。
+  `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`、
+  `ai.state/send/confirm/cancelStep/retryStep/clearSession/retryMessage/brief/setApiKey/keyStatus/clearApiKey/
+  memoryList/memoryAdd/memoryUpdate/memoryRemove/memoryClear/memoryConfirmCandidate/memorySkipCandidate`）。
   另有单向事件通道 **`TIMER_CHANGED = 'timer.changed'`**（不在 invoke 白名单 `ALL_CHANNELS` 里）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
@@ -324,7 +347,7 @@ app/
   「只允许已注册通道 + 只信任主窗口主 frame + Zod 校验 + 任何 throw 变成 `{ ok:false, error }`」。
 - **`src/main/ipc/handlers/index.ts`**：`registerAllHandlers()` 登记点；
   **阶段 0 空实现**，P1 在此登记 `app.today` / `item.*` / `board.*` 的真实 handler。
-- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block, document, resource, timer }`，只桥接上述通道，
+- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block, document, resource, timer, ai }`，只桥接上述通道，
   不做业务逻辑；`timer` 额外含单向事件订阅 `timer.onChange(listener): () => void`（`WindowApi` 类型）。
   渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
 

@@ -1,12 +1,18 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 import type {
+  AiKeyStatusDto,
+  AiPlanDto,
+  AiRetryMessageResult,
+  AiSendResult,
+  AiStateDto,
   ArchivedItemsDto,
   BoardCardDto,
   BoardSnapshotDto,
   BookDetailDto,
   BookSummaryDto,
   CalendarRangeDto,
+  DailyBriefDto,
   Day,
   DocumentDetailDto,
   DocumentDto,
@@ -14,6 +20,7 @@ import type {
   ImportedResourceDto,
   ItemDetailDto,
   ItemDto,
+  MemoryDto,
   RecordResult,
   ResourceDto,
   ResourceLinkDto,
@@ -136,6 +143,31 @@ const api: WindowApi = {
         ipcRenderer.removeListener(TIMER_CHANGED, handler)
       }
     },
+  },
+  ai: {
+    state: () => invoke<AiStateDto>(CHANNELS.ai.state),
+    send: (input) => invokeWithInput<AiSendResult, typeof input>(CHANNELS.ai.send, input),
+    confirm: (input) => invokeWithInput<AiPlanDto, typeof input>(CHANNELS.ai.confirm, input),
+    cancelStep: (input) => invokeWithInput<AiPlanDto, typeof input>(CHANNELS.ai.cancelStep, input),
+    retryStep: (input) => invokeWithInput<AiPlanDto, typeof input>(CHANNELS.ai.retryStep, input),
+    clearSession: () => invoke<void>(CHANNELS.ai.clearSession),
+    retryMessage: (input) =>
+      invokeWithInput<AiRetryMessageResult, typeof input>(CHANNELS.ai.retryMessage, input),
+    brief: () => invoke<DailyBriefDto>(CHANNELS.ai.brief),
+    setApiKey: (input) =>
+      invokeWithInput<{ configured: boolean }, typeof input>(CHANNELS.ai.setApiKey, input),
+    keyStatus: () => invoke<AiKeyStatusDto>(CHANNELS.ai.keyStatus),
+    clearApiKey: () => invoke<void>(CHANNELS.ai.clearApiKey),
+    memoryList: () => invoke<MemoryDto[]>(CHANNELS.ai.memoryList),
+    memoryAdd: (input) => invokeWithInput<MemoryDto, typeof input>(CHANNELS.ai.memoryAdd, input),
+    memoryUpdate: (input) =>
+      invokeWithInput<MemoryDto, typeof input>(CHANNELS.ai.memoryUpdate, input),
+    memoryRemove: (input) => invokeWithInput<void, typeof input>(CHANNELS.ai.memoryRemove, input),
+    memoryClear: () => invoke<void>(CHANNELS.ai.memoryClear),
+    memoryConfirmCandidate: (input) =>
+      invokeWithInput<MemoryDto, typeof input>(CHANNELS.ai.memoryConfirmCandidate, input),
+    memorySkipCandidate: (input) =>
+      invokeWithInput<void, typeof input>(CHANNELS.ai.memorySkipCandidate, input),
   },
 }
 

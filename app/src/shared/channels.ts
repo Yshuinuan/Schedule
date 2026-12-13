@@ -76,6 +76,26 @@ export const CHANNELS = {
     setDurations: 'timer.setDurations',
     setToggles: 'timer.setToggles',
   },
+  ai: {
+    state: 'ai.state',
+    send: 'ai.send',
+    confirm: 'ai.confirm',
+    cancelStep: 'ai.cancelStep',
+    retryStep: 'ai.retryStep',
+    clearSession: 'ai.clearSession',
+    retryMessage: 'ai.retryMessage',
+    brief: 'ai.brief',
+    setApiKey: 'ai.setApiKey',
+    keyStatus: 'ai.keyStatus',
+    clearApiKey: 'ai.clearApiKey',
+    memoryList: 'ai.memoryList',
+    memoryAdd: 'ai.memoryAdd',
+    memoryUpdate: 'ai.memoryUpdate',
+    memoryRemove: 'ai.memoryRemove',
+    memoryClear: 'ai.memoryClear',
+    memoryConfirmCandidate: 'ai.memoryConfirmCandidate',
+    memorySkipCandidate: 'ai.memorySkipCandidate',
+  },
 } as const
 
 /**
@@ -90,7 +110,7 @@ type ChannelDomain = keyof typeof CHANNELS
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book / series / calendar / block / document / resource / timer。 */
+/** 通道归属域：app / item / board / book / series / calendar / block / document / resource / timer / ai。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -145,6 +165,24 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.timer.skip,
   CHANNELS.timer.setDurations,
   CHANNELS.timer.setToggles,
+  CHANNELS.ai.state,
+  CHANNELS.ai.send,
+  CHANNELS.ai.confirm,
+  CHANNELS.ai.cancelStep,
+  CHANNELS.ai.retryStep,
+  CHANNELS.ai.clearSession,
+  CHANNELS.ai.retryMessage,
+  CHANNELS.ai.brief,
+  CHANNELS.ai.setApiKey,
+  CHANNELS.ai.keyStatus,
+  CHANNELS.ai.clearApiKey,
+  CHANNELS.ai.memoryList,
+  CHANNELS.ai.memoryAdd,
+  CHANNELS.ai.memoryUpdate,
+  CHANNELS.ai.memoryRemove,
+  CHANNELS.ai.memoryClear,
+  CHANNELS.ai.memoryConfirmCandidate,
+  CHANNELS.ai.memorySkipCandidate,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)
