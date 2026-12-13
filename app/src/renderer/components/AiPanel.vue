@@ -56,6 +56,15 @@ const keySubmitting = ref(false)
 const clearConfirm = ref(false)
 
 const sortedMessages = computed(() => sortMessages(messages.value))
+/**
+ * 简报只从顶部 `brief()` 展示一次：p1t 起 clearSession 会保留被 daily_brief.message_id
+ * 引用的消息，因此 `state().messages` 里可能同时出现它，列表必须过滤，避免渲染两次。
+ */
+const visibleMessages = computed(() => {
+  const briefMessageId = brief.value?.message?.id ?? null
+  if (briefMessageId === null) return sortedMessages.value
+  return sortedMessages.value.filter((message) => message.id !== briefMessageId)
+})
 const configuredText = computed(() => {
   const status = keyStatus.value
   if (status === null) return '检查 Key 状态…'
@@ -320,7 +329,7 @@ onMounted(() => {
         </div>
 
         <article
-          v-for="message in sortedMessages"
+          v-for="message in visibleMessages"
           :key="message.id"
           class="ai-message"
           :class="`ai-message--${message.role}`"

@@ -170,6 +170,56 @@ describe('AiPanel：面板骨架与消息', () => {
     wrapper.unmount()
   })
 
+  it('简报消息同时出现在 state.messages 时只从顶部简报展示一次', async () => {
+    const source = new FakeAiSource()
+    const briefMessage = makeChatMessage({
+      id: 'brief-message-1',
+      seq: 1,
+      body: '今天的简报正文',
+    })
+    source.briefResult = makeDailyBrief({ message: briefMessage })
+    source.stateResult = makeAiState({
+      messages: [
+        briefMessage,
+        makeChatMessage({ id: 'assistant-1', seq: 2, role: 'assistant', body: '普通回复' }),
+      ],
+    })
+    const wrapper = await mountPanel(source)
+    expect(wrapper.find('[data-ai-brief]').text()).toContain('今天的简报正文')
+    const renderedMessages = wrapper.findAll('[data-ai-message]')
+    expect(renderedMessages).toHaveLength(1)
+    expect(renderedMessages[0]?.attributes('data-message-id')).toBe('assistant-1')
+    expect(wrapper.text().match(/今天的简报正文/g)).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('清空会话后只剩顶部简报（filter 掉被保留的简报消息）', async () => {
+    const source = new FakeAiSource()
+    const briefMessage = makeChatMessage({
+      id: 'brief-message-2',
+      seq: 1,
+      body: '清空后仍保留的简报',
+    })
+    source.briefResult = makeDailyBrief({ message: briefMessage })
+    source.stateResult = makeAiState({
+      messages: [briefMessage, makeChatMessage({ id: 'user-1', seq: 2, role: 'user', body: '你好' })],
+      memories: [makeMemory()],
+    })
+    // 模拟 p1t：clearSession 只保留被 daily_brief 引用的那条消息。
+    source.clearSession = async () => {
+      source.calls.clearSession += 1
+      source.stateResult = { ...source.stateResult, messages: [briefMessage], plan: null }
+    }
+    const wrapper = await mountPanel(source)
+    await wrapper.find('[data-ai-clear-session]').trigger('click')
+    await wrapper.find('[data-ai-clear-confirm-button]').trigger('click')
+    await flush()
+    expect(wrapper.findAll('[data-ai-message]')).toHaveLength(0)
+    expect(wrapper.find('[data-ai-brief]').text()).toContain('清空后仍保留的简报')
+    expect(wrapper.find('[data-ai-memory-toggle]').text()).toContain('记忆 1')
+    wrapper.unmount()
+  })
+
   it('关闭/重新打开保留输入与会话', async () => {
     const source = new FakeAiSource()
     const wrapper = await mountPanel(source)
