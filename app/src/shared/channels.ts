@@ -105,6 +105,20 @@ export const CHANNELS = {
     memoryConfirmCandidate: 'ai.memoryConfirmCandidate',
     memorySkipCandidate: 'ai.memorySkipCandidate',
   },
+  zone: {
+    list: 'zone.list',
+    replaceDay: 'zone.replaceDay',
+  },
+  preset: {
+    list: 'preset.list',
+    save: 'preset.save',
+    remove: 'preset.remove',
+    applyToDay: 'preset.applyToDay',
+  },
+  settings: {
+    get: 'settings.get',
+    setDefaultPreset: 'settings.setDefaultPreset',
+  },
 } as const
 
 /**
@@ -119,7 +133,7 @@ type ChannelDomain = keyof typeof CHANNELS
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book / series / calendar / event / block / document / resource / timer / ai。 */
+/** 通道归属域：app / item / board / book / series / calendar / event / block / document / resource / timer / ai / zone / preset / settings。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -199,6 +213,14 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.ai.memoryClear,
   CHANNELS.ai.memoryConfirmCandidate,
   CHANNELS.ai.memorySkipCandidate,
+  CHANNELS.zone.list,
+  CHANNELS.zone.replaceDay,
+  CHANNELS.preset.list,
+  CHANNELS.preset.save,
+  CHANNELS.preset.remove,
+  CHANNELS.preset.applyToDay,
+  CHANNELS.settings.get,
+  CHANNELS.settings.setDefaultPreset,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)

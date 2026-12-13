@@ -46,6 +46,38 @@ export interface BoardSnapshotDto {
   items: BoardItemDto[];                     // 只含**事项卡**（itemId 非空）对应的事项，按 itemId 去重；文档卡不在 items 里（正文用 document.detail 读）
 }
 
+/* --------------------------------------------------------------------- *
+ * 分区与预设（D1，验收修复 D 第一段）
+ *
+ * 四条边界（p1y 实现、p2x 消费）：
+ * 1. **分区按日独立**：zone 行带 `day`，只影响所选日期，不动其它日期。
+ * 2. **预设只存分区属性**（数量/名称/颜色/位置/尺寸/层级，即 ZoneInput[]），**不含便签、装饰与日程**。
+ * 3. **应用预设只替换该日分区**：其它日期、便签位置、日程、卡片都不动。
+ * 4. **默认预设只决定「尚未建立的白板」初始化**：不回溯修改历史板（已建好的白板不会被默认预设重排）。
+ * --------------------------------------------------------------------- */
+
+/** 某日的一块分区（相对画布坐标 [0,1]）；zOrder 越小越先绘制（背景层）。 */
+export interface ZoneDto {
+  id: string;
+  day: Day;
+  name: string;
+  color: string;                             // 颜色字符串（实现校验格式，如 #RRGGBB / 命名色）
+  x: number; y: number; w: number; h: number; // 相对画布 [0,1]，板内夹紧由实现保证
+  zOrder: number;
+}
+
+/** 分区预设中的一块分区（没有 id/day：应用时由服务端重新生成）。 */
+export interface ZoneInput { name: string; color: string; x: number; y: number; w: number; h: number }
+
+/**
+ * 分区预设：一组分区属性（数量/名称/颜色/位置/尺寸/层级）。
+ * **不含便签、装饰与日程**——应用预设只复制分区，不动任何便签/卡/日程。
+ */
+export interface ZonePresetDto { id: string; name: string; zones: ZoneInput[]; createdAt: string }
+
+/** 应用设置（D1 仅默认预设一项）；`defaultPresetId = null` = 不指定默认（新板不套预设）。 */
+export interface AppSettingsDto { defaultPresetId: string | null }
+
 export interface CreatePlainNoteInput { bodyMd: string }
 export interface CreateTaskInput { title: string; bodyMd?: string; dueDay?: Day | null; priority?: number; estimateMin?: number | null }
 export interface PlaceCardInput { day: Day; itemId: string; x: number; y: number; w: number; h: number }
@@ -891,6 +923,48 @@ export interface AppApi {
     memoryConfirmCandidate(input: { id: string }): Promise<Result<MemoryDto>>;
     /** 跳过一条候选记忆（候选移除；不转正）。 */
     memorySkipCandidate(input: { id: string }): Promise<Result<void>>;
+  };
+  zone: {
+    /** 某日分区：按 `zOrder, id` 升序；**分区按日独立**，只返回该日期。 */
+    list(input: { day: Day }): Promise<Result<ZoneDto[]>>;
+    /**
+     * **整天整体替换**该日分区（空数组 = 该日无分区）：传入的分区全部重新生成 id。
+     * - **只替换该日分区**：其它日期、便签/卡片位置、日程都不动；
+     * - 坐标/尺寸沿用板内夹紧口径（`x+w<=1`、`y+h<=1` 等由实现保证）。
+     * - `zOrder` 由实现按传入顺序重排（从 0 起），避免调用方自行维持。
+     */
+    replaceDay(input: { day: Day; zones: ZoneInput[] }): Promise<Result<ZoneDto[]>>;
+  };
+  preset: {
+    /** 全部预设；按 `name` 升序（同时刻按 createdAt、id 稳定）。 */
+    list(): Promise<Result<ZonePresetDto[]>>;
+    /**
+     * 保存预设：**同名覆盖**（以 `name` 为唯一键——存在则整体替换 `zones` 并保留原 `id/createdAt`，
+     * 不存在则新建）；只存分区属性，**不含便签、装饰与日程**。
+     * 名称 trim 后 1–50，非法 → `INVALID_INPUT`。
+     */
+    save(input: { name: string; zones: ZoneInput[] }): Promise<Result<ZonePresetDto>>;
+    /** 删除预设；**若它是默认预设，同时清空默认**（`settings.defaultPresetId = null`）。不存在 → 幂等成功。 */
+    remove(input: { id: string }): Promise<Result<void>>;
+    /**
+     * 把预设复制成该日 `zone` 行，返回该日最新分区。
+     * - `presetId = null` = 无分区：**清空该日分区**；
+     * - **只替换该日分区**，不动其它日期与便签/卡片位置（边界 ③）。
+     */
+    applyToDay(input: { presetId: string | null; day: Day }): Promise<Result<ZoneDto[]>>;
+  };
+  settings: {
+    /**
+     * 应用设置（D1 只有默认预设）。
+     * `defaultPresetId` **只决定「尚未建立的白板」初始化**：不回溯修改历史板（边界 ④）。
+     */
+    get(): Promise<Result<AppSettingsDto>>;
+    /**
+     * 设置默认预设；`presetId = null` 清除默认。
+     * 只影响**之后新建立的白板**，已存在的白板（含今日已有分区/卡片的板）不会被重排。
+     * 传入不存在的预设 id → `INVALID_INPUT`。
+     */
+    setDefaultPreset(input: { presetId: string | null }): Promise<Result<void>>;
   };
 }
 

@@ -6,6 +6,7 @@ import type {
   AiRetryMessageResult,
   AiSendResult,
   AiStateDto,
+  AppSettingsDto,
   ArchivedItemsDto,
   BoardCardDto,
   BoardSnapshotDto,
@@ -34,6 +35,8 @@ import type {
   TimerSnapshotDto,
   TransitionResult,
   WindowApi,
+  ZoneDto,
+  ZonePresetDto,
 } from '../shared/api'
 import { CHANNELS, TIMER_CHANGED, type Channel } from '../shared/channels'
 
@@ -184,6 +187,23 @@ const api: WindowApi = {
       invokeWithInput<MemoryDto, typeof input>(CHANNELS.ai.memoryConfirmCandidate, input),
     memorySkipCandidate: (input) =>
       invokeWithInput<void, typeof input>(CHANNELS.ai.memorySkipCandidate, input),
+  },
+  zone: {
+    list: (input) => invokeWithInput<ZoneDto[], typeof input>(CHANNELS.zone.list, input),
+    replaceDay: (input) =>
+      invokeWithInput<ZoneDto[], typeof input>(CHANNELS.zone.replaceDay, input),
+  },
+  preset: {
+    list: () => invoke<ZonePresetDto[]>(CHANNELS.preset.list),
+    save: (input) => invokeWithInput<ZonePresetDto, typeof input>(CHANNELS.preset.save, input),
+    remove: (input) => invokeWithInput<void, typeof input>(CHANNELS.preset.remove, input),
+    applyToDay: (input) =>
+      invokeWithInput<ZoneDto[], typeof input>(CHANNELS.preset.applyToDay, input),
+  },
+  settings: {
+    get: () => invoke<AppSettingsDto>(CHANNELS.settings.get),
+    setDefaultPreset: (input) =>
+      invokeWithInput<void, typeof input>(CHANNELS.settings.setDefaultPreset, input),
   },
 }
 

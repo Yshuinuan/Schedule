@@ -156,6 +156,24 @@ app/
   - `board.resizeCard({ cardId, w, h, expectedVersion })` → `BoardCardDto`：**只改 `w`/`h` 并 `version + 1`**，
     `x`/`y` 与卡的目标（`itemId`/`docId`）不变；`w`/`h ∈ (0, 1]`，超出夹紧到板内（卡边不出板）；事项卡与文档卡都适用。
     由 P1z 实现、P2w 消费。
+- **分区与预设契约（P0ae 增补，验收修复 D1）**：
+  - 类型：`ZoneDto { id, day, name, color, x, y, w, h, zOrder }`（相对画布 [0,1]）、
+    `ZoneInput { name, color, x, y, w, h }`（预设里的分区，无 id/day/zOrder）、
+    `ZonePresetDto { id, name, zones: ZoneInput[], createdAt }`、`AppSettingsDto { defaultPresetId }`。
+  - 命令（8 条）：
+    - `zone.list({ day })` → `ZoneDto[]`（按 `zOrder, id` 升序）；
+    - `zone.replaceDay({ day, zones })` → `ZoneDto[]`（**整天整体替换**，空数组 = 无分区；全部重新生成 id，zOrder 按传入顺序重排）；
+    - `preset.list()` → `ZonePresetDto[]`（按 `name` 升序）；
+    - `preset.save({ name, zones })` → `ZonePresetDto`：**同名覆盖**（以 `name` 为唯一键，存在则整体替换 `zones` 并保留原 id/createdAt；不存在则新建）；
+    - `preset.remove({ id })`：若它是默认预设，**同时清空默认**；不存在幂等成功；
+    - `preset.applyToDay({ presetId, day })` → `ZoneDto[]`：把预设复制成该日 `zone` 行；`presetId = null` = 清空该日分区；
+    - `settings.get()` → `AppSettingsDto`；`settings.setDefaultPreset({ presetId })`（`null` = 清除默认；不存在 id → `INVALID_INPUT`）。
+  - **四条边界**：
+    1. **分区按日独立**：`zone` 行带 `day`，只影响所选日期；
+    2. **预设只存分区属性**（数量/名称/颜色/位置/尺寸/层级），**不含便签、装饰与日程**；
+    3. **应用预设只替换该日分区**：其它日期、便签位置、日程、卡片都不动；
+    4. **默认预设只决定「尚未建立的白板」初始化**：不回溯修改历史板。
+    由 P1y 实现、P2x 消费。
 - **便签本契约（P0f 增补）**：新增 `book` 域五条命令——
   `book.create(CreateBookInput) → BookSummaryDto`（标题 trim 1–200，可选正文 / 截止 / 优先级，
   可带 `children: string[]` 快速列表，上限 50 项逐项 trim 非空）、`book.addChild({ bookId, title }) →
@@ -401,7 +419,7 @@ app/
    这组用例全部用确定性 `mockAdapter`，覆盖查询直执/写操作只出计划、版本锁
    `STALE_VERSION`、同 step 幂等重放、`clearSession` 不碰记忆与简报、Key 脱敏等。
 
-- **`src/shared/channels.ts`**：75 个通道名常量（`app.today`、`item.createPlainNote`、
+- **`src/shared/channels.ts`**：83 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`item.updateDeadline`、
   `board.get/place/move/remove/placeDocument/removeDocument/resizeCard`、
@@ -411,7 +429,7 @@ app/
   `resource.pickAndImport/addUrl/list/search/listLinks/listForItem/link/unlink/delete/open`、
   `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`、
   `ai.state/send/confirm/cancelStep/retryStep/clearSession/retryMessage/brief/setApiKey/keyStatus/clearApiKey/
-  memoryList/memoryAdd/memoryUpdate/memoryRemove/memoryClear/memoryConfirmCandidate/memorySkipCandidate`）。
+  memoryList/memoryAdd/memoryUpdate/memoryRemove/memoryClear/memoryConfirmCandidate/memorySkipCandidate`、`zone.list/replaceDay`、`preset.list/save/remove/applyToDay`、`settings.get/setDefaultPreset`）。
   另有单向事件通道 **`TIMER_CHANGED = 'timer.changed'`**（不在 invoke 白名单 `ALL_CHANNELS` 里）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。

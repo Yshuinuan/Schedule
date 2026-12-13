@@ -65,6 +65,9 @@ import type {
   UpdateDeadlineInput,
   WorkLogDto,
   WorkLogInput,
+  ZoneDto,
+  ZoneInput,
+  ZonePresetDto,
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
 import type { CalendarDataSource } from '../../src/renderer/data/CalendarDataSource'
@@ -340,9 +343,40 @@ export function makeResourceLink(overrides: Partial<ResourceLinkDto> = {}): Reso
   }
 }
 
-/** 番茄钟快照替身：默认「专注待开始」25/5 分钟、今日累计 0。 */
-export function makeTimerSnapshot(overrides: Partial<TimerSnapshotDto> = {}): TimerSnapshotDto {
+/** 分区替身：默认一块「学习」分区覆盖左侧 40% 版。 */
+export function makeZone(overrides: Partial<ZoneDto> = {}): ZoneDto {
   return {
+    id: 'zone-1',
+    day: TEST_DAY,
+    name: '学习',
+    color: '#336699',
+    x: 0.05,
+    y: 0.05,
+    w: 0.4,
+    h: 0.9,
+    zOrder: 0,
+    ...overrides,
+  }
+}
+
+/** 分区输入替身（无 id/day/zOrder）。 */
+export function makeZoneInput(overrides: Partial<ZoneInput> = {}): ZoneInput {
+  return { name: '学习', color: '#336699', x: 0.05, y: 0.05, w: 0.4, h: 0.9, ...overrides }
+}
+
+/** 分区预设替身：默认一个「默认布局」预设（一块分区）。 */
+export function makeZonePreset(overrides: Partial<ZonePresetDto> = {}): ZonePresetDto {
+  return {
+    id: 'preset-1',
+    name: '默认布局',
+    zones: [makeZoneInput()],
+    createdAt: '2026-12-13T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+/** 番茄钟快照替身：默认「专注待开始」25/5 分钟、今日累计 0。 */
+export function makeTimerSnapshot(overrides: Partial<TimerSnapshotDto> = {}): TimerSnapshotDto {  return {
     phase: 'focus',
     state: 'idle',
     durationMs: 25 * 60 * 1000,
@@ -516,6 +550,14 @@ export interface MockApiCalls {
   aiMemoryClear: number
   aiMemoryConfirmCandidate: number
   aiMemorySkipCandidate: number
+  zoneList: number
+  zoneReplaceDay: number
+  presetList: number
+  presetSave: number
+  presetRemove: number
+  presetApplyToDay: number
+  settingsGet: number
+  settingsSetDefaultPreset: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -569,6 +611,12 @@ export interface MockApiState {
   lastMemoryRemoveInput: { id: string } | null
   lastMemoryConfirmCandidateInput: { id: string } | null
   lastMemorySkipCandidateInput: { id: string } | null
+  lastZoneListInput: { day: Day } | null
+  lastZoneReplaceDayInput: { day: Day; zones: ZoneInput[] } | null
+  lastPresetSaveInput: { name: string; zones: ZoneInput[] } | null
+  lastPresetRemoveInput: { id: string } | null
+  lastPresetApplyToDayInput: { presetId: string | null; day: Day } | null
+  lastSetDefaultPresetInput: { presetId: string | null } | null
 }
 
 /**
@@ -653,6 +701,14 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     aiMemoryClear: 0,
     aiMemoryConfirmCandidate: 0,
     aiMemorySkipCandidate: 0,
+    zoneList: 0,
+    zoneReplaceDay: 0,
+    presetList: 0,
+    presetSave: 0,
+    presetRemove: 0,
+    presetApplyToDay: 0,
+    settingsGet: 0,
+    settingsSetDefaultPreset: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -704,6 +760,12 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastMemoryRemoveInput: null,
     lastMemoryConfirmCandidateInput: null,
     lastMemorySkipCandidateInput: null,
+    lastZoneListInput: null,
+    lastZoneReplaceDayInput: null,
+    lastPresetSaveInput: null,
+    lastPresetRemoveInput: null,
+    lastPresetApplyToDayInput: null,
+    lastSetDefaultPresetInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -1314,6 +1376,59 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       memorySkipCandidate: async (input) => {
         calls.aiMemorySkipCandidate += 1
         state.lastMemorySkipCandidateInput = input
+        return ok(undefined)
+      },
+    },
+    zone: {
+      list: async (input) => {
+        calls.zoneList += 1
+        state.lastZoneListInput = input
+        // 占位：默认该日无分区（合法空数组）；p2x 需要样本时覆盖此方法。
+        return ok([] as ZoneDto[])
+      },
+      replaceDay: async (input) => {
+        calls.zoneReplaceDay += 1
+        state.lastZoneReplaceDayInput = input
+        // 占位：按入参生成带 id 的分区（zOrder 按顺序）；p2x 需要样本时覆盖。
+        return ok(
+          input.zones.map((zone, index) => ({
+            id: `zone-${index + 1}`,
+            day: input.day,
+            zOrder: index,
+            ...zone,
+          })),
+        )
+      },
+    },
+    preset: {
+      list: async () => {
+        calls.presetList += 1
+        return ok([makeZonePreset()])
+      },
+      save: async (input) => {
+        calls.presetSave += 1
+        state.lastPresetSaveInput = input
+        return ok(makeZonePreset({ name: input.name, zones: input.zones }))
+      },
+      remove: async (input) => {
+        calls.presetRemove += 1
+        state.lastPresetRemoveInput = input
+        return ok(undefined)
+      },
+      applyToDay: async (input) => {
+        calls.presetApplyToDay += 1
+        state.lastPresetApplyToDayInput = input
+        return ok([] as ZoneDto[])
+      },
+    },
+    settings: {
+      get: async () => {
+        calls.settingsGet += 1
+        return ok({ defaultPresetId: null })
+      },
+      setDefaultPreset: async (input) => {
+        calls.settingsSetDefaultPreset += 1
+        state.lastSetDefaultPresetInput = input
         return ok(undefined)
       },
     },
