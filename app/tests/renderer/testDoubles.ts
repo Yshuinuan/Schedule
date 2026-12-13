@@ -472,6 +472,10 @@ export interface MockApiCalls {
   calendarCandidates: number
   placeDocument: number
   boardRemoveDocument: number
+  resizeCard: number
+  eventLinkedNotes: number
+  eventCreateLinkedNote: number
+  eventUnlinkNote: number
   documentCreate: number
   documentSave: number
   documentDetail: number
@@ -536,6 +540,10 @@ export interface MockApiState {
   lastCreateEventInput: CreateEventSeriesInput | null
   lastPlaceDocumentInput: { day: Day; docId: string; x: number; y: number; w: number; h: number } | null
   lastRemoveDocumentInput: { day: Day; docId: string } | null
+  lastResizeCardInput: { cardId: string; w: number; h: number; expectedVersion: number } | null
+  lastEventLinkedNotesInput: { eventId: string } | null
+  lastCreateLinkedNoteInput: { eventId: string; kind: 'plain' | 'task'; title?: string; bodyMd?: string } | null
+  lastUnlinkNoteInput: { eventId: string; itemId: string } | null
   lastCreateDocumentInput: SaveDocumentInput | null
   lastSaveDocumentInput: SaveDocumentInput | null
   lastArchiveDocumentInput: { id: string; expectedVersion: number } | null
@@ -601,6 +609,10 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     calendarCandidates: 0,
     placeDocument: 0,
     boardRemoveDocument: 0,
+    resizeCard: 0,
+    eventLinkedNotes: 0,
+    eventCreateLinkedNote: 0,
+    eventUnlinkNote: 0,
     documentCreate: 0,
     documentSave: 0,
     documentDetail: 0,
@@ -663,6 +675,10 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastCreateEventInput: null,
     lastPlaceDocumentInput: null,
     lastRemoveDocumentInput: null,
+    lastResizeCardInput: null,
+    lastEventLinkedNotesInput: null,
+    lastCreateLinkedNoteInput: null,
+    lastUnlinkNoteInput: null,
     lastCreateDocumentInput: null,
     lastSaveDocumentInput: null,
     lastArchiveDocumentInput: null,
@@ -876,6 +892,12 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         state.lastRemoveDocumentInput = input
         return ok(undefined)
       },
+      resizeCard: async (input) => {
+        calls.resizeCard += 1
+        state.lastResizeCardInput = input
+        // 占位：按契约只改 w/h 与 version+1（x/y 与目标不变；夹紧由服务端保证，这里原样返回）。
+        return ok({ ...card, w: input.w, h: input.h, version: input.expectedVersion + 1 })
+      },
     },
     book: {
       create: async (input) => {
@@ -1005,6 +1027,32 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.calendarCandidates += 1
         // 占位：默认给一个未归档独立任务；p2l 需要更多候选时覆盖此方法。
         return ok([makeSchedulableItem()])
+      },
+    },
+    event: {
+      linkedNotes: async (input) => {
+        calls.eventLinkedNotes += 1
+        state.lastEventLinkedNotesInput = input
+        // 占位：默认无联建便签（合法空数组）；p2w 需要样本时覆盖此方法。
+        return ok({ eventId: input.eventId, notes: [] })
+      },
+      createLinkedNote: async (input) => {
+        calls.eventCreateLinkedNote += 1
+        state.lastCreateLinkedNoteInput = input
+        // 占位：返回一个 plain/task 便签；p2w 需要样本时覆盖。
+        return ok(
+          makeItem({
+            id: `linked-${input.kind}`,
+            kind: input.kind,
+            title: input.title ?? '',
+            bodyMd: input.bodyMd ?? '',
+          }),
+        )
+      },
+      unlinkNote: async (input) => {
+        calls.eventUnlinkNote += 1
+        state.lastUnlinkNoteInput = input
+        return ok(undefined)
       },
     },
     block: {

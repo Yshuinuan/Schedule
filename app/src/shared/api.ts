@@ -208,10 +208,25 @@ export interface FixedEventDto {
 }
 
 /**
+ * 新建日程联建便签的入参（R23）。
+ * - `kind` **只允许 `plain` / `task`**（其它类型不得通过联建创建）；
+ * - `task` 必须给 `title`（trim 后 1–200）；`plain` 忽略 `title`，正文用 `bodyMd`；
+ * - 新建的便签**收入便签框**（不自动上板；由用户自己决定放到哪天的板上）。
+ */
+export interface CreateLinkedNoteInput {
+  eventId: string;
+  kind: 'plain' | 'task';
+  title?: string;                   // task 必填（trim 1–200）；plain 忽略
+  bodyMd?: string;
+}
+
+/** 某固定日程的联建便签（R23）；`notes` 按创建时间升序（同时刻按 id 升序，稳定）。 */
+export interface LinkedNotesDto { eventId: string; notes: ItemDto[] }
+
+/**
  * 截止提醒：只是 `item.due_day` 的**投影**，用于在日历上标截止（划线/提示）。
  * **不占时间轴、不参与空闲时间计算**；`statusOnDay` 沿用 `board.get` 的按日折叠口径（该日生效状态）。
- */
-export interface DeadlineDto {
+ */export interface DeadlineDto {
   itemId: string;
   dueDay: Day;
   title: string;
@@ -671,6 +686,13 @@ export interface AppApi {
      * - 不删除文档：删除共享正文属于后续“删除影响核对”范围，本命令不含。
      */
     removeDocument(input: { day: Day; docId: string }): Promise<Result<void>>;
+    /**
+     * 改卡片**尺寸**（事项卡与文档卡都适用）。
+     * - **只改 `w`/`h` 并 `version + 1`**：`x`/`y` 不动、卡的目标（`itemId`/`docId`）不变；
+     * - `w`/`h` 必须在 `(0, 1]`（相对板面比例）；**超出夹紧到板内（卡边不出板）**；
+     * - 版本不符 → `STALE_VERSION`（`conflict` 带最新卡）。
+     */
+    resizeCard(input: { cardId: string; w: number; h: number; expectedVersion: number }): Promise<Result<BoardCardDto>>;
   };
   book: {
     create(input: CreateBookInput): Promise<Result<BookSummaryDto>>;
@@ -697,12 +719,34 @@ export interface AppApi {
      */
     range(input: { startDay: Day; endDay: Day }): Promise<Result<CalendarRangeDto>>;
     saveEvent(input: SaveEventInput): Promise<Result<FixedEventDto>>;
+    /**
+     * 删除固定日程。
+     * **不做级联删除联建便签**（R23）：日程删除后便签保留；UI 在删除前先 `event.linkedNotes` 查数量并提示。
+     * 版本不符 → `STALE_VERSION`。
+     */
     deleteEvent(input: { id: string; expectedVersion: number }): Promise<Result<void>>;
     /**
      * 全部可排期候选：未归档的 `task`/`child`/`repeat`（**不受「今天板上」限制**，全库范围）。
      * 按 `kind`（task → child → repeat）、`title` 升序；无参数。
      */
     candidates(): Promise<Result<SchedulableItemDto[]>>;
+  };
+  event: {
+    /** 某固定日程的联建便签（R23）；`notes` 按创建时间升序（同时刻按 id）。日程不存在 → `INVALID_INPUT`。 */
+    linkedNotes(input: { eventId: string }): Promise<Result<LinkedNotesDto>>;
+    /**
+     * 新建联建便签并关联到固定日程（R23）。
+     * - `kind` 仅 `plain`/`task`；`task` 必填 `title`（1–200），`plain` 忽略 `title`；
+     * - **新便签收入便签框**（不自动上板；用户自己决定放到哪天）；
+     * - 返回创建出的 `ItemDto`（含 id/version）。
+     */
+    createLinkedNote(input: CreateLinkedNoteInput): Promise<Result<ItemDto>>;
+    /**
+     * 解除日程与便签的关联（R23）。
+     * - **只解除关联、不删便签**（便签仍留在便签框/板上；R23：删除仅解除联系、保留便签）；
+     * - 未关联时**幂等成功**；日程或事项不存在 → `INVALID_INPUT`。
+     */
+    unlinkNote(input: { eventId: string; itemId: string }): Promise<Result<void>>;
   };
   block: {
     /**

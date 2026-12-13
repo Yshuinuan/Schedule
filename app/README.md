@@ -146,6 +146,16 @@ app/
   - `WorkTotalsDto` 增 `plannedMin: number`：**已安排弹性块时长合计（分钟），不含实际投入**；
     块增删只影响 `plannedMin`，**`actualMin` 不受影响**（两个口径独立，UI 不要混用）。
     由 P1x 实现、P2v 消费。
+- **联建便签与卡片缩放契约（P0ad 增补，验收修复 C）**：
+  - 固定日程联建便签（R23）——新增 `event` 域三条命令：
+    `event.linkedNotes({ eventId })` → `LinkedNotesDto { eventId, notes: ItemDto[] }`（`notes` 按创建时间升序，同时刻按 id）；
+    `event.createLinkedNote(CreateLinkedNoteInput)`：`kind` **只允许 `plain` / `task`**（`task` 必填 `title` 1–200，`plain` 忽略），
+    新便签**收入便签框**（不自动上板，由用户决定放到哪天）；
+    `event.unlinkNote({ eventId, itemId })`：**只解除关联、不删便签**（R23：删除仅解除联系、保留便签），未关联时幂等成功。
+  - **删日程不做级联删除联建便签**：服务端在 `calendar.deleteEvent` 时不删除便签；UI 删除前先 `event.linkedNotes` 查数量并提示。
+  - `board.resizeCard({ cardId, w, h, expectedVersion })` → `BoardCardDto`：**只改 `w`/`h` 并 `version + 1`**，
+    `x`/`y` 与卡的目标（`itemId`/`docId`）不变；`w`/`h ∈ (0, 1]`，超出夹紧到板内（卡边不出板）；事项卡与文档卡都适用。
+    由 P1z 实现、P2w 消费。
 - **便签本契约（P0f 增补）**：新增 `book` 域五条命令——
   `book.create(CreateBookInput) → BookSummaryDto`（标题 trim 1–200，可选正文 / 截止 / 优先级，
   可带 `children: string[]` 快速列表，上限 50 项逐项 trim 非空）、`book.addChild({ bookId, title }) →
@@ -391,11 +401,12 @@ app/
    这组用例全部用确定性 `mockAdapter`，覆盖查询直执/写操作只出计划、版本锁
    `STALE_VERSION`、同 step 幂等重放、`clearSession` 不碰记忆与简报、Key 脱敏等。
 
-- **`src/shared/channels.ts`**：71 个通道名常量（`app.today`、`item.createPlainNote`、
+- **`src/shared/channels.ts`**：75 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `item.listArchived`、`item.restore`、`item.delete`、`item.updateDeadline`、`board.get/place/move/remove/placeDocument/removeDocument`、
+  `item.listArchived`、`item.restore`、`item.delete`、`item.updateDeadline`、
+  `board.get/place/move/remove/placeDocument/removeDocument/resizeCard`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
-  `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
+  `calendar.range/saveEvent/deleteEvent/candidates`、`event.linkedNotes/createLinkedNote/unlinkNote`、`block.save/delete`、
   `document.create/save/detail/archive`、
   `resource.pickAndImport/addUrl/list/search/listLinks/listForItem/link/unlink/delete/open`、
   `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`、

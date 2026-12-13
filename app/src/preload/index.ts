@@ -20,6 +20,7 @@ import type {
   ImportedResourceDto,
   ItemDetailDto,
   ItemDto,
+  LinkedNotesDto,
   MemoryDto,
   RecordResult,
   ResourceDto,
@@ -76,6 +77,8 @@ const api: WindowApi = {
       invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.placeDocument, input),
     removeDocument: (input) =>
       invokeWithInput<void, typeof input>(CHANNELS.board.removeDocument, input),
+    resizeCard: (input) =>
+      invokeWithInput<BoardCardDto, typeof input>(CHANNELS.board.resizeCard, input),
   },
   book: {
     create: (input) => invokeWithInput<BookSummaryDto, typeof input>(CHANNELS.book.create, input),
@@ -98,6 +101,14 @@ const api: WindowApi = {
     deleteEvent: (input) =>
       invokeWithInput<void, typeof input>(CHANNELS.calendar.deleteEvent, input),
     candidates: () => invoke<SchedulableItemDto[]>(CHANNELS.calendar.candidates),
+  },
+  event: {
+    linkedNotes: (input) =>
+      invokeWithInput<LinkedNotesDto, typeof input>(CHANNELS.event.linkedNotes, input),
+    createLinkedNote: (input) =>
+      invokeWithInput<ItemDto, typeof input>(CHANNELS.event.createLinkedNote, input),
+    unlinkNote: (input) =>
+      invokeWithInput<void, typeof input>(CHANNELS.event.unlinkNote, input),
   },
   block: {
     save: (input) => invokeWithInput<SaveBlockResult, typeof input>(CHANNELS.block.save, input),

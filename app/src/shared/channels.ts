@@ -28,6 +28,7 @@ export const CHANNELS = {
     remove: 'board.remove',
     placeDocument: 'board.placeDocument',
     removeDocument: 'board.removeDocument',
+    resizeCard: 'board.resizeCard',
   },
   book: {
     create: 'book.create',
@@ -46,6 +47,11 @@ export const CHANNELS = {
     saveEvent: 'calendar.saveEvent',
     deleteEvent: 'calendar.deleteEvent',
     candidates: 'calendar.candidates',
+  },
+  event: {
+    linkedNotes: 'event.linkedNotes',
+    createLinkedNote: 'event.createLinkedNote',
+    unlinkNote: 'event.unlinkNote',
   },
   block: {
     save: 'block.save',
@@ -113,7 +119,7 @@ type ChannelDomain = keyof typeof CHANNELS
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book / series / calendar / block / document / resource / timer / ai。 */
+/** 通道归属域：app / item / board / book / series / calendar / event / block / document / resource / timer / ai。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -135,6 +141,7 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.board.remove,
   CHANNELS.board.placeDocument,
   CHANNELS.board.removeDocument,
+  CHANNELS.board.resizeCard,
   CHANNELS.book.create,
   CHANNELS.book.addChild,
   CHANNELS.book.listTray,
@@ -147,6 +154,9 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.calendar.saveEvent,
   CHANNELS.calendar.deleteEvent,
   CHANNELS.calendar.candidates,
+  CHANNELS.event.linkedNotes,
+  CHANNELS.event.createLinkedNote,
+  CHANNELS.event.unlinkNote,
   CHANNELS.block.save,
   CHANNELS.block.delete,
   CHANNELS.document.create,
