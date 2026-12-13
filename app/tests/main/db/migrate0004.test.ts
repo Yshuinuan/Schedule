@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase } from '../helpers/database'
 
 /**
- * 迁移 0004（fixed_event）：十一级迁移成功 + 时间边界 CHECK 全部生效。
+ * 迁移 0004（fixed_event）：十二级迁移成功 + 时间边界 CHECK 全部生效。
  * 0001–0003 未在此重复建表（由 checksum/其它迁移测试覆盖）。
  */
 
@@ -20,7 +20,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0004：fixed_event', () => {
-  it('十一级迁移成功：schema_migration 十一行、fixed_event 表与两个索引就位', async () => {
+  it('十二级迁移成功：schema_migration 十二行、fixed_event 表与两个索引就位', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -36,6 +36,7 @@ describe('迁移 0004：fixed_event', () => {
       { version: 9 },
       { version: 10 },
         { version: 11 },
+        { version: 12 },
     ])
 
     const columns = (

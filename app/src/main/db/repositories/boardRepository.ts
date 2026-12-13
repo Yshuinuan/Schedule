@@ -221,6 +221,7 @@ export interface UpdateCardPositionParams {
 export function updateCardPosition(db: SqliteDatabase, params: UpdateCardPositionParams): number {
   return db
     .prepare(
+
       `UPDATE board_card
        SET x = @x, y = @y, w = @w, h = @h, version = version + 1
        WHERE id = @cardId AND version = @expectedVersion`,
@@ -233,6 +234,24 @@ export function updateCardPosition(db: SqliteDatabase, params: UpdateCardPositio
       h: params.h,
       expectedVersion: params.expectedVersion,
     }).changes
+}
+
+export interface UpdateCardSizeParams {
+  readonly cardId: string
+  readonly w: number
+  readonly h: number
+  readonly expectedVersion: number
+}
+
+/** 只改尺寸 `w/h` 并 `version+1`（x/y、目标、z_order 都不动）；乐观并发。 */
+export function updateCardSize(db: SqliteDatabase, params: UpdateCardSizeParams): number {
+  return db
+    .prepare(
+      `UPDATE board_card
+       SET w = @w, h = @h, version = version + 1
+       WHERE id = @cardId AND version = @expectedVersion`,
+    )
+    .run(params).changes
 }
 
 /** 删除某日某事项的摆放（事项本身保留），返回受影响行数。 */

@@ -13,11 +13,14 @@ import {
   confirmBookDoneSchema,
   createBookSchema,
   createEventSeriesSchema,
+  createLinkedNoteSchema,
   createPlainNoteSchema,
   createRepeatSchema,
   createTaskSchema,
   deleteBlockSchema,
   deleteEventSchema,
+  eventLinkedNotesSchema,
+  eventUnlinkNoteSchema,
   itemIdSchema,
   MAX_BODY_MD_LENGTH,
   memoryAddSchema,
@@ -28,6 +31,7 @@ import {
   recordSchema,
   removeCardSchema,
   removeDocumentSchema,
+  resizeCardSchema,
   linkResourceSchema,
   resourceAddUrlSchema,
   resourceDeleteSchema,
@@ -467,6 +471,50 @@ describe('calendarRangeSchema / saveEventSchema / deleteEventSchema', () => {
     expect(deleteEventSchema.safeParse({ id: 'event-1', expectedVersion: 1 }).success).toBe(true)
     expect(deleteEventSchema.safeParse({ id: '', expectedVersion: 1 }).success).toBe(false)
     expect(deleteEventSchema.safeParse({ id: 'event-1', expectedVersion: 0 }).success).toBe(false)
+  })
+})
+
+describe('board.resizeCard / event.* 入参 schema', () => {
+  it('resizeCard 要求合法 cardId、正数 w/h 与正整数版本（>1 由服务层夹紧，schema 放行）', () => {
+    expect(
+      resizeCardSchema.safeParse({ cardId: 'card-1', w: 0.4, h: 0.3, expectedVersion: 1 }).success,
+    ).toBe(true)
+    expect(
+      resizeCardSchema.safeParse({ cardId: 'card-1', w: 2, h: 2, expectedVersion: 1 }).success,
+    ).toBe(true)
+    expect(
+      resizeCardSchema.safeParse({ cardId: 'card-1', w: 0, h: 0.3, expectedVersion: 1 }).success,
+    ).toBe(false)
+    expect(
+      resizeCardSchema.safeParse({ cardId: 'card-1', w: 0.4, h: -0.1, expectedVersion: 1 }).success,
+    ).toBe(false)
+    expect(
+      resizeCardSchema.safeParse({ cardId: '', w: 0.4, h: 0.3, expectedVersion: 1 }).success,
+    ).toBe(false)
+    expect(
+      resizeCardSchema.safeParse({ cardId: 'card-1', w: 0.4, h: 0.3, expectedVersion: 0 }).success,
+    ).toBe(false)
+  })
+
+  it('event.linkedNotes / unlinkNote 校验 id；createLinkedNote 只允许 plain|task', () => {
+    expect(eventLinkedNotesSchema.safeParse({ eventId: 'ev-1' }).success).toBe(true)
+    expect(eventLinkedNotesSchema.safeParse({ eventId: '' }).success).toBe(false)
+    expect(eventUnlinkNoteSchema.safeParse({ eventId: 'ev-1', itemId: 'i-1' }).success).toBe(true)
+    expect(eventUnlinkNoteSchema.safeParse({ eventId: 'ev-1', itemId: '' }).success).toBe(false)
+    expect(
+      createLinkedNoteSchema.safeParse({ eventId: 'ev-1', kind: 'plain', bodyMd: '正文' }).success,
+    ).toBe(true)
+    expect(
+      createLinkedNoteSchema.safeParse({ eventId: 'ev-1', kind: 'task', title: '任务' }).success,
+    ).toBe(true)
+    expect(
+      createLinkedNoteSchema.safeParse({ eventId: 'ev-1', kind: 'book', title: 'x' }).success,
+    ).toBe(false)
+    expect(createLinkedNoteSchema.safeParse({ eventId: 'ev-1' }).success).toBe(false)
+    expect(
+      createLinkedNoteSchema.safeParse({ eventId: 'ev-1', kind: 'task', title: 'x'.repeat(201) })
+        .success,
+    ).toBe(false)
   })
 })
 

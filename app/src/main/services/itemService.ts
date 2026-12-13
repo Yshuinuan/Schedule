@@ -136,6 +136,41 @@ export interface ItemService {
   updateDeadline(input: UpdateDeadlineInput): ItemDto
 }
 
+/**
+ * 在**调用方已开启的事务内**创建联建便签（不自行 BEGIN；event.createLinkedNote 用）。
+ * 复用与 createPlainNote / createTask 相同的校验、insert* 与 trayOrder 逻辑，
+ * 因此自然满足：kind 正确、收入便签框（tray_order 排到末位）、不自动上板。
+ */
+export function createLinkedItemWithinTransaction(
+  db: SqliteDatabase,
+  clock: Clock,
+  input: { readonly kind: 'plain' | 'task'; readonly title?: string; readonly bodyMd?: string },
+): ItemDto {
+  const originDay = clock.today()
+  const trayOrder = nextTrayOrder(db)
+  const id = randomUUID()
+  if (input.kind === 'plain') {
+    insertPlainNote(db, { id, bodyMd: input.bodyMd ?? '', originDay, trayOrder })
+  } else {
+    const normalized = normalizeCreateTaskInput({ title: input.title ?? '', bodyMd: input.bodyMd })
+    insertTask(db, {
+      id,
+      title: normalized.title,
+      bodyMd: normalized.bodyMd,
+      originDay,
+      dueDay: normalized.dueDay,
+      priority: normalized.priority,
+      estimateMin: normalized.estimateMin,
+      trayOrder,
+    })
+  }
+  const created = findItemById(db, id)
+  if (created === null) {
+    throw new Error('创建联建便签后未能读回，数据库状态异常')
+  }
+  return created
+}
+
 export interface ItemServiceDeps {
   readonly db: SqliteDatabase
   readonly clock: Clock

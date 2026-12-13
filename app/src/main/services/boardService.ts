@@ -24,6 +24,7 @@ import {
   listCards,
   nextZOrder,
   updateCardPosition,
+  updateCardSize,
 } from '../db/repositories/boardRepository'
 import { listChangesForItems } from '../db/repositories/changeRepository'
 import { findDocumentById } from '../db/repositories/documentRepository'
@@ -31,6 +32,7 @@ import { findItemById, listItemsOnBoard, listParentTitlesForBoardDay, nextTrayOr
 import { listRepeatLabelsForBoardDay } from '../db/repositories/seriesRepository'
 import type { Clock } from './clock'
 import { clampCardRect } from './cardGeometry'
+import { MIN_CARD_H, MIN_CARD_W } from './cardGeometry'
 import { materializeRepeatTasksForDay } from './seriesMaterializer'
 import { settleOverdueBoards } from './settleService'
 import { foldStatusesOnDay, groupChangesByItem } from './statusFold'
@@ -51,6 +53,11 @@ import { foldStatusesOnDay, groupChangesByItem } from './statusFold'
 export { clampCardRect, MIN_CARD_H, MIN_CARD_W } from './cardGeometry'
 export type { CardRect } from './cardGeometry'
 
+/** 相对坐标保留 6 位小数（与 cardGeometry.clampCardRect 同精度，避免浮点尾巴）。 */
+function round6(value: number): number {
+  return Math.round(value * 1e6) / 1e6
+}
+
 /** 白板服务对外接口。 */
 export interface BoardService {
   /** 读某日白板：首访幂等建 board 行；卡片按 z_order,id 稳定排序。 */
@@ -59,6 +66,11 @@ export interface BoardService {
   place(input: PlaceCardInput): BoardCardDto
   /** 移动：只改位置（尺寸沿用原卡），版本过期返回 STALE_VERSION。 */
   move(input: MoveCardInput): BoardCardDto
+  /**
+   * 改尺寸：只改 `w/h` 并 `version+1`（`x/y`、目标、zOrder 不动）；
+   * `w/h` 超界夹紧到板内（保证 `x+w<=1`、`y+h<=1`），版本不符 → STALE_VERSION。
+   */
+  resize(input: { cardId: string; w: number; h: number; expectedVersion: number }): BoardCardDto
   /** 收纳：删除该日摆放，事项保留并排回便签框末；无摆放时幂等成功。 */
   remove(input: RemoveCardInput): void
   /** 放文档卡：未归档文档只能放 homeDay 那天；已归档可跨日；同日同文档幂等。 */
@@ -217,6 +229,54 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
         const updated = findCardById(db, input.cardId)
         if (updated === null) {
           throw new Error('移动卡片后未能读回，数据库状态异常')
+        }
+        return updated
+      })
+    },
+
+    resize(input) {
+      return withImmediateTransaction(db, () => {
+        if (
+          !Number.isFinite(input.w) ||
+          !Number.isFinite(input.h) ||
+          input.w <= 0 ||
+          input.h <= 0
+        ) {
+          throwAppError('INVALID_INPUT', '卡片宽高必须是大于 0 的数字', false)
+        }
+        const current = findCardById(db, input.cardId)
+        if (current === null) {
+          throwAppError('INVALID_INPUT', '要调整的卡片不存在，可能已被移除，请刷新白板后重试', false)
+        }
+        if (current.version !== input.expectedVersion) {
+          throwAppError('STALE_VERSION', '卡片已被其他操作修改，请刷新白板后重试', false, current)
+        }
+
+        // 只改尺寸：先按「剩余板面」夹紧（x+w<=1、y+h<=1），x/y 原样保留。
+        const maxW = Math.max(MIN_CARD_W, 1 - current.x)
+        const maxH = Math.max(MIN_CARD_H, 1 - current.y)
+        const w = round6(Math.min(Math.max(input.w, MIN_CARD_W), maxW))
+        const h = round6(Math.min(Math.max(input.h, MIN_CARD_H), maxH))
+
+        const changes = updateCardSize(db, {
+          cardId: current.id,
+          w,
+          h,
+          expectedVersion: input.expectedVersion,
+        })
+        if (changes === 0) {
+          const latest = findCardById(db, input.cardId)
+          throwAppError(
+            'STALE_VERSION',
+            '卡片已被其他操作修改，请刷新白板后重试',
+            false,
+            latest ?? undefined,
+          )
+        }
+
+        const updated = findCardById(db, input.cardId)
+        if (updated === null) {
+          throw new Error('调整卡片尺寸后未能读回，数据库状态异常')
         }
         return updated
       })

@@ -9,6 +9,7 @@ import { createBoardService } from '../../services/boardService'
 import { createBookService } from '../../services/bookService'
 import { createCalendarService } from '../../services/calendarService'
 import { createDocumentService } from '../../services/documentService'
+import { createEventNoteService } from '../../services/eventNoteService'
 import { createItemService } from '../../services/itemService'
 import { createResourceService } from '../../services/resourceService'
 import { createSchedulingService } from '../../services/schedulingService'
@@ -23,6 +24,7 @@ import { registerBoardHandlers } from './boardHandlers'
 import { registerBookHandlers } from './bookHandlers'
 import { registerCalendarHandlers } from './calendarHandlers'
 import { registerDocumentHandlers } from './documentHandlers'
+import { registerEventHandlers } from './eventHandlers'
 import { registerItemHandlers } from './itemHandlers'
 import { registerResourceHandlers } from './resourceHandlers'
 import { registerSeriesHandlers } from './seriesHandlers'
@@ -67,6 +69,7 @@ export const registerAllHandlers = (): void => {
   registerBookHandlers(bookService)
   registerSeriesHandlers(seriesService)
   registerCalendarHandlers(calendarService)
+  registerEventHandlers(createEventNoteService({ db, clock }))
   registerBlockHandlers(schedulingService)
   registerDocumentHandlers(documentService)
   registerResourceHandlers(resourceService)

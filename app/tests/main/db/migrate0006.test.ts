@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase } from '../helpers/database'
 
 /**
- * 迁移 0006（fixed_event 重复日程索引）：十一级迁移成功 + 唯一索引幂等约束生效。
+ * 迁移 0006（fixed_event 重复日程索引）：十二级迁移成功 + 唯一索引幂等约束生效。
  * 不改 0001–0005 表结构，只加 `(series_id, origin_day)` 部分唯一索引与 series_id 普通索引。
  */
 
@@ -20,7 +20,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0006：fixed_event 重复日程索引', () => {
-  it('十一级迁移成功、两个新索引就位（唯一索引为部分索引）', async () => {
+  it('十二级迁移成功、两个新索引就位（唯一索引为部分索引）', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -36,6 +36,7 @@ describe('迁移 0006：fixed_event 重复日程索引', () => {
       { version: 9 },
       { version: 10 },
         { version: 11 },
+        { version: 12 },
     ])
 
     const indexes = db.prepare('PRAGMA index_list(fixed_event)').all() as Array<{

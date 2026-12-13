@@ -8,6 +8,7 @@ import {
   placeDocumentSchema,
   removeCardSchema,
   removeDocumentSchema,
+  resizeCardSchema,
 } from './inputSchemas'
 
 /** `board.*` 通道：按日白板读写（事项卡 + 文档卡）。 */
@@ -21,6 +22,9 @@ export function registerBoardHandlers(boardService: BoardService): void {
   )
   registerHandler(CHANNELS.board.removeDocument, removeDocumentSchema, (input) =>
     boardService.removeDocument(input),
+  )
+  registerHandler(CHANNELS.board.resizeCard, resizeCardSchema, (input) =>
+    boardService.resize(input),
   )
 }
 

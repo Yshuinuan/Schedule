@@ -405,6 +405,33 @@ export const resourceOpenSchema = z.object({
   resourceId: idSchema,
 })
 
+/** `board.resizeCard` 入参：只改尺寸；w/h 超界由服务层夹紧到板内。 */
+export const resizeCardSchema = z.object({
+  cardId: idSchema,
+  w: z.number().positive('卡片宽度必须大于 0'),
+  h: z.number().positive('卡片高度必须大于 0'),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+})
+
+/** `event.linkedNotes` 入参。 */
+export const eventLinkedNotesSchema = z.object({
+  eventId: idSchema,
+})
+
+/** `event.createLinkedNote` 入参（kind 仅 plain/task；task 的 title 由服务层 trim 校验 1–200）。 */
+export const createLinkedNoteSchema = z.object({
+  eventId: idSchema,
+  kind: z.enum(['plain', 'task']),
+  title: z.string().max(200, '便签标题不能超过 200 个字符').optional(),
+  bodyMd: z.string().max(200_000, '便签正文过长').optional(),
+})
+
+/** `event.unlinkNote` 入参。 */
+export const eventUnlinkNoteSchema = z.object({
+  eventId: idSchema,
+  itemId: idSchema,
+})
+
 /** `resource.delete` 入参（expectedVersion 为契约预留字段，0008 的 resource 无版本列）。 */
 export const resourceDeleteSchema = z.object({
   resourceId: idSchema,

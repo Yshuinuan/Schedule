@@ -30,6 +30,9 @@ const ITEM_COLUMNS = `
   status, archived, tray_order, parent_id, series_id, returned_from_day
 `
 
+/** 其它仓储需要 JOIN item 时复用的列清单与行映射（保持 snake_case 边界只在这里）。 */
+export { ITEM_COLUMNS as ITEM_SELECT_COLUMNS, mapItemRow as mapItemRowToDto }
+
 /** 与 board_card JOIN 时使用限定列名，避免 id 等同名列歧义。 */
 const ITEM_COLUMNS_QUALIFIED = `
   item.id, item.kind, item.title, item.body_md, item.version, item.origin_day, item.due_day,

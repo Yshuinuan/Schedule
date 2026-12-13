@@ -295,6 +295,8 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
     },
 
     deleteEvent(input) {
+      // R23：只删日程自身；event_note 关联行由迁移层 ON DELETE CASCADE 清理，
+      // **联建便签（item）永不随日程删除**。UI 在删除前用 event.linkedNotes 查数量提示。
       withImmediateTransaction(db, () => {
         if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) {
           throwAppError('INVALID_INPUT', '删除日程必须提供预期版本', false)
