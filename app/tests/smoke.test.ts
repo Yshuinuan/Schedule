@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ALL_CHANNELS } from '../src/shared/channels'
+import { ALL_CHANNELS, TIMER_CHANGED } from '../src/shared/channels'
 import { addDays, isValidDay, todayOf } from '../src/shared/date'
 import { formatRepeatRule } from '../src/shared/repeat'
 import type { RepeatRuleDto } from '../src/shared/api'
@@ -32,8 +32,8 @@ describe('shared/date 纯函数', () => {
 })
 
 describe('IPC 通道', () => {
-  it('通道名唯一且与 AppApi 的 42 个方法一一对应、顺序一致', () => {
-    expect(ALL_CHANNELS).toHaveLength(42)
+  it('通道名唯一且与 AppApi 的 50 个方法一一对应、顺序一致', () => {
+    expect(ALL_CHANNELS).toHaveLength(50)
     expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
     expect(ALL_CHANNELS).toEqual([
       'app.today',
@@ -78,7 +78,21 @@ describe('IPC 通道', () => {
       'resource.link',
       'resource.unlink',
       'resource.delete',
+      'timer.get',
+      'timer.start',
+      'timer.pause',
+      'timer.resume',
+      'timer.stop',
+      'timer.skip',
+      'timer.setDurations',
+      'timer.setToggles',
     ])
+  })
+
+  it('timer.changed 是单向事件通道，不在 invoke 通道表里', () => {
+    expect(TIMER_CHANGED).toBe('timer.changed')
+    expect(ALL_CHANNELS).not.toContain(TIMER_CHANGED)
+    expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
   })
 })
 

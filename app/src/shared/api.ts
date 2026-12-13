@@ -340,6 +340,64 @@ export interface ResourceDeleteImpactDto {
   assetShared: boolean;             // 磁盘副本是否仍被装饰历史等其它使用（本轮恒 false，字段留给波 5+）
 }
 
+export type TimerPhase = 'focus' | 'shortBreak';
+export type TimerRunState = 'idle' | 'running' | 'paused';
+
+/**
+ * 番茄钟快照（**计时只在主进程**，主进程是唯一真源；渲染器只订阅/读快照，
+ * 用 `serverNowMs` 做本地插值刷新字幕，避免每 250ms 一次 IPC）。
+ *
+ * 五条铁律（p1q 实现依据，勿改口径）：
+ * 1. **只有专注计时进入今日累计**：`todayFocusMs` 只累加 `phase='focus'` 且 `state='running'` 的实际运行时长；
+ *    暂停、待开始、短休息都不计。
+ * 2. **阶段切换后等用户手动开始**：专注结束（自然完成或 `stop`）进入下一阶段 `idle`，**不自动启动**。
+ * 3. **调时长只对下一次开始生效**：`setDurations` 只改 `focusMin/restMin` 设置值；当前 `durationMs` 是开始那一刻
+ *    冻结的时长，运行中/暂停中不变。
+ * 4. **跨午夜按实际发生日期拆、跨日归零**：`todayFocusMs` 用本地日期口径；跨过午夜后的专注时长只计入新的一天，
+ *    旧一天的量归零（不把前一天的累计带到今天）。
+ * 5. **睡眠/退出不累计，重开回「专注待开始」**：主进程不按墙上时钟补算；应用重启后 `phase='focus'`、`state='idle'`，
+ *    `todayFocusMs` 从当天已落库的累计重新读出（当天先前已落库的部分保留）。
+ */
+export interface TimerSnapshotDto {
+  phase: TimerPhase;                 // 'focus' 专注 / 'shortBreak' 短休息
+  state: TimerRunState;              // 'idle' 待开始 / 'running' 运行中 / 'paused' 已暂停
+  durationMs: number;                // 本阶段冻结时长（开始那一刻确定；暂停继续不变；调设置不影响本阶段）
+  remainingMs: number;               // 剩余；idle 时 = durationMs
+  focusMin: number;                  // 设置值（1–180），只对下一次开始生效
+  restMin: number;                   // 设置值（1–60），只对下一次开始生效
+  soundEnabled: boolean;
+  animationEnabled: boolean;
+  todayFocusMs: number;              // 今日累计专注（本地日期口径；跨午夜按实际日期拆，跨日归零）
+  serverNowMs: number;               // 快照生成时刻（单调时钟口径），渲染器用它插值刷新字幕
+}
+
+export interface TimerDurationsInput { focusMin: number; restMin: number }   // 1–180 / 1–60
+export interface TimerTogglesInput { soundEnabled?: boolean; animationEnabled?: boolean }
+
+/** 主进程 → 渲染器单向事件（`timer.changed`）的监听函数。 */
+export type TimerListener = (snapshot: TimerSnapshotDto) => void;
+
+/**
+ * 计时命令（全部 invoke；计时本身在主进程跑，渲染器不持有计时器）。
+ * 状态机与错误（`INVALID_INPUT` = 当前状态不允许该操作）：
+ * - `start`：仅 `state='idle'` 可开始当前 `phase`（专注待开始 → 专注；短休息待开始 → 短休息）。
+ * - `pause`：仅 `state='running'`；`resume`：仅 `state='paused'`；暂停/恢复不重算 `durationMs`。
+ * - `stop`：仅专注阶段运行中/暂停时可提前结束——按**实际运行时长**计入今日累计（暂停段不计），回到「专注待开始」。
+ * - `skip`：仅短休息可跳过（任意 run state），回到「专注待开始」；专注阶段调用 → `INVALID_INPUT`。
+ * - `setDurations` / `setToggles`：只改设置值并返回快照；不影响当前阶段冻结时长（铁律 3）。
+ * - 主进程推送 `timer.changed` 允许 250ms–5s 节流；状态变化必须立即推。
+ */
+export interface TimerApi {
+  get(): Promise<Result<TimerSnapshotDto>>;
+  start(): Promise<Result<TimerSnapshotDto>>;
+  pause(): Promise<Result<TimerSnapshotDto>>;
+  resume(): Promise<Result<TimerSnapshotDto>>;
+  stop(): Promise<Result<TimerSnapshotDto>>;
+  skip(): Promise<Result<TimerSnapshotDto>>;
+  setDurations(input: TimerDurationsInput): Promise<Result<TimerSnapshotDto>>;
+  setToggles(input: TimerTogglesInput): Promise<Result<TimerSnapshotDto>>;
+}
+
 /**
  * 创建/修改固定日程（新建与修改共用；改期也走这里，单次改期保留 id）。
  * - `id` 省略 = 新建；id 存在时必须带 `expectedVersion`（版本不符 → `STALE_VERSION`）。
@@ -582,4 +640,13 @@ export interface AppApi {
      */
     delete(input: { resourceId: string; expectedVersion?: number }): Promise<Result<void>>;
   };
+  timer: TimerApi;
+}
+
+/**
+ * preload 暴露给渲染器的 `window.api` 形状：`timer` 在 8 条 invoke 命令之外，
+ * 另有**单向事件订阅** `onChange(listener)`（返回退订函数；主进程用 `timer.changed` 推送）。
+ */
+export interface WindowApi extends AppApi {
+  timer: TimerApi & { onChange(listener: TimerListener): () => void };
 }

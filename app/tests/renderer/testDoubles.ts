@@ -48,6 +48,9 @@ import type {
   SeriesDto,
   TaskChangeDto,
   TaskStatus,
+  TimerDurationsInput,
+  TimerSnapshotDto,
+  TimerTogglesInput,
   TransitionInput,
   TransitionResult,
   WorkLogDto,
@@ -320,6 +323,23 @@ export function makeResourceLink(overrides: Partial<ResourceLinkDto> = {}): Reso
   }
 }
 
+/** 番茄钟快照替身：默认「专注待开始」25/5 分钟、今日累计 0。 */
+export function makeTimerSnapshot(overrides: Partial<TimerSnapshotDto> = {}): TimerSnapshotDto {
+  return {
+    phase: 'focus',
+    state: 'idle',
+    durationMs: 25 * 60 * 1000,
+    remainingMs: 25 * 60 * 1000,
+    focusMin: 25,
+    restMin: 5,
+    soundEnabled: true,
+    animationEnabled: true,
+    todayFocusMs: 0,
+    serverNowMs: 1_700_000_000_000,
+    ...overrides,
+  }
+}
+
 /** 去掉按日状态字段，得到详情/命令返回的 `ItemDto`。 */
 export function toItemDto(item: BoardItemDto): ItemDto {
   const copy: BoardItemDto = { ...item }
@@ -373,6 +393,14 @@ export interface MockApiCalls {
   resourceLink: number
   resourceUnlink: number
   resourceDelete: number
+  timerGet: number
+  timerStart: number
+  timerPause: number
+  timerResume: number
+  timerStop: number
+  timerSkip: number
+  timerSetDurations: number
+  timerSetToggles: number
 }
 
 /** `makeMockApi` 的最近调用状态；用它断言各命令的入参形状。 */
@@ -406,6 +434,8 @@ export interface MockApiState {
   lastLinkInput: LinkResourceInput | null
   lastUnlinkInput: LinkResourceInput | null
   lastDeleteResourceInput: { resourceId: string; expectedVersion?: number } | null
+  lastTimerDurationsInput: TimerDurationsInput | null
+  lastTimerTogglesInput: TimerTogglesInput | null
 }
 
 /**
@@ -457,6 +487,14 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     resourceLink: 0,
     resourceUnlink: 0,
     resourceDelete: 0,
+    timerGet: 0,
+    timerStart: 0,
+    timerPause: 0,
+    timerResume: 0,
+    timerStop: 0,
+    timerSkip: 0,
+    timerSetDurations: 0,
+    timerSetToggles: 0,
   }
   const state: MockApiState = {
     lastCreateTaskInput: null,
@@ -488,6 +526,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
     lastLinkInput: null,
     lastUnlinkInput: null,
     lastDeleteResourceInput: null,
+    lastTimerDurationsInput: null,
+    lastTimerTogglesInput: null,
   }
   const item = makeItem()
   const card = makeCard()
@@ -911,6 +951,47 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         state.lastDeleteResourceInput = input
         // 占位：默认零引用可删；p2p 需要 REFERENCED 样本时覆盖此方法返回 fail('REFERENCED', …, 影响清单)。
         return ok(undefined)
+      },
+    },
+    timer: {
+      get: async () => {
+        calls.timerGet += 1
+        return ok(makeTimerSnapshot())
+      },
+      start: async () => {
+        calls.timerStart += 1
+        return ok(makeTimerSnapshot({ state: 'running' }))
+      },
+      pause: async () => {
+        calls.timerPause += 1
+        return ok(makeTimerSnapshot({ state: 'paused' }))
+      },
+      resume: async () => {
+        calls.timerResume += 1
+        return ok(makeTimerSnapshot({ state: 'running' }))
+      },
+      stop: async () => {
+        calls.timerStop += 1
+        return ok(makeTimerSnapshot())
+      },
+      skip: async () => {
+        calls.timerSkip += 1
+        return ok(makeTimerSnapshot())
+      },
+      setDurations: async (input) => {
+        calls.timerSetDurations += 1
+        state.lastTimerDurationsInput = input
+        return ok(makeTimerSnapshot({ focusMin: input.focusMin, restMin: input.restMin }))
+      },
+      setToggles: async (input) => {
+        calls.timerSetToggles += 1
+        state.lastTimerTogglesInput = input
+        return ok(
+          makeTimerSnapshot({
+            ...(input.soundEnabled === undefined ? {} : { soundEnabled: input.soundEnabled }),
+            ...(input.animationEnabled === undefined ? {} : { animationEnabled: input.animationEnabled }),
+          }),
+        )
       },
     },
   }

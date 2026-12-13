@@ -66,14 +66,31 @@ export const CHANNELS = {
     unlink: 'resource.unlink',
     delete: 'resource.delete',
   },
+  timer: {
+    get: 'timer.get',
+    start: 'timer.start',
+    pause: 'timer.pause',
+    resume: 'timer.resume',
+    stop: 'timer.stop',
+    skip: 'timer.skip',
+    setDurations: 'timer.setDurations',
+    setToggles: 'timer.setToggles',
+  },
 } as const
+
+/**
+ * 单向事件通道（主进程 → 渲染器推送计时快照）。
+ * **不在 `ALL_CHANNELS`（invoke 白名单）里**；preload 用 `ipcRenderer.on` 订阅并通过
+ * `api.timer.onChange(listener)` 暴露，返回退订函数。
+ */
+export const TIMER_CHANGED = 'timer.changed' as const
 
 type ChannelDomain = keyof typeof CHANNELS
 
 /** 所有合法通道名的联合类型。 */
 export type Channel = { [D in ChannelDomain]: (typeof CHANNELS)[D][keyof (typeof CHANNELS)[D]] }[ChannelDomain]
 
-/** 通道归属域：app / item / board / book / series / calendar / block / document / resource。 */
+/** 通道归属域：app / item / board / book / series / calendar / block / document / resource / timer。 */
 export type ChannelDomainName = ChannelDomain
 
 /** 所有已声明通道（用于测试与运行期白名单校验），顺序与 AppApi 方法顺序一致。 */
@@ -120,6 +137,14 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.resource.link,
   CHANNELS.resource.unlink,
   CHANNELS.resource.delete,
+  CHANNELS.timer.get,
+  CHANNELS.timer.start,
+  CHANNELS.timer.pause,
+  CHANNELS.timer.resume,
+  CHANNELS.timer.stop,
+  CHANNELS.timer.skip,
+  CHANNELS.timer.setDurations,
+  CHANNELS.timer.setToggles,
 ]
 
 const CHANNEL_SET: ReadonlySet<string> = new Set(ALL_CHANNELS)

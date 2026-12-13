@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 import type {
-  AppApi,
   ArchivedItemsDto,
   BoardCardDto,
   BoardSnapshotDto,
@@ -24,9 +23,11 @@ import type {
   SaveBlockResult,
   SchedulableItemDto,
   SeriesDto,
+  TimerSnapshotDto,
   TransitionResult,
+  WindowApi,
 } from '../shared/api'
-import { CHANNELS, type Channel } from '../shared/channels'
+import { CHANNELS, TIMER_CHANGED, type Channel } from '../shared/channels'
 
 /**
  * preload：只把 `shared/api.ts` 的 AppApi 逐项桥接到固定通道，不做任何业务逻辑。
@@ -41,7 +42,7 @@ function invokeWithInput<TData, TInput>(channel: Channel, input: TInput): Promis
   return ipcRenderer.invoke(channel, input) as Promise<Result<TData>>
 }
 
-const api: AppApi = {
+const api: WindowApi = {
   app: {
     today: () => invoke<Day>(CHANNELS.app.today),
   },
@@ -110,6 +111,31 @@ const api: AppApi = {
     link: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.link, input),
     unlink: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.unlink, input),
     delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.delete, input),
+  },
+  timer: {
+    get: () => invoke<TimerSnapshotDto>(CHANNELS.timer.get),
+    start: () => invoke<TimerSnapshotDto>(CHANNELS.timer.start),
+    pause: () => invoke<TimerSnapshotDto>(CHANNELS.timer.pause),
+    resume: () => invoke<TimerSnapshotDto>(CHANNELS.timer.resume),
+    stop: () => invoke<TimerSnapshotDto>(CHANNELS.timer.stop),
+    skip: () => invoke<TimerSnapshotDto>(CHANNELS.timer.skip),
+    setDurations: (input) =>
+      invokeWithInput<TimerSnapshotDto, typeof input>(CHANNELS.timer.setDurations, input),
+    setToggles: (input) =>
+      invokeWithInput<TimerSnapshotDto, typeof input>(CHANNELS.timer.setToggles, input),
+    /**
+     * 订阅主进程单向事件 `timer.changed`；返回退订函数。
+     * 渲染器只拿快照并用 `serverNowMs` 本地插值，不要在渲染器里跑计时。
+     */
+    onChange: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, snapshot: TimerSnapshotDto): void => {
+        listener(snapshot)
+      }
+      ipcRenderer.on(TIMER_CHANGED, handler)
+      return () => {
+        ipcRenderer.removeListener(TIMER_CHANGED, handler)
+      }
+    },
   },
 }
 

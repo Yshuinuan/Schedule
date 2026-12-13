@@ -290,14 +290,33 @@ app/
     conflict:{ links:[{ itemId:'i1', title:'复习', kind:'task', parentTitle:null, archived:true,
     cardDays:['2026-12-01'] }], docCardDays:['2026-12-03'], assetShared:false } } }`。
     由 P1o 实现、P2p 消费。
-- **`src/shared/channels.ts`**：42 个通道名常量（`app.today`、`item.createPlainNote`、
+- **番茄钟与设置契约（P0w 增补，阶段 5）**：
+  - **计时只在主进程**（唯一真源）；渲染器只读快照/订阅事件，用 `TimerSnapshotDto.serverNowMs`
+    做本地插值刷新字幕，避免每 250ms 一次 IPC。主进程通过单向通道 **`timer.changed`** 推送快照
+    （允许 250ms–5s 节流；状态变化立即推），preload 暴露 **`api.timer.onChange(listener): () => void`**（返回退订）。
+  - `TimerApi`（8 条 invoke）：`get` / `start` / `pause` / `resume` / `stop` / `skip` / `setDurations` / `setToggles`。
+    状态机：`start` 仅 `idle`；`pause` 仅 `running`；`resume` 仅 `paused`；`stop` 仅专注阶段运行中/暂停时提前结束
+    （按实际运行时长计入今日累计，暂停段不计），回「专注待开始」；`skip` 仅短休息（回「专注待开始」），
+    专注阶段跳过 → `INVALID_INPUT`；`setDurations`/`setToggles` 只改设置值。计时命令均返回最新 `TimerSnapshotDto`。
+  - `TimerSnapshotDto { phase, state, durationMs, remainingMs, focusMin, restMin, soundEnabled, animationEnabled,
+    todayFocusMs, serverNowMs }`；`phase: 'focus'|'shortBreak'`、`state: 'idle'|'running'|'paused'`。
+  - **五条铁律**（p1q 实现依据）：
+    1. **只有专注计时进入今日累计**（暂停/待开始/短休息不计）；
+    2. **阶段切换后等用户手动开始**（不自动启动下一阶段）；
+    3. 调时长（`setDurations`）**只对下一次开始生效**，运行中/已暂停沿用开始那刻冻结的 `durationMs`；
+    4. **跨午夜按实际发生日期拆、跨日归零**（`todayFocusMs` 本地日期口径）；
+    5. **睡眠/退出不累计**，重开回「专注待开始」（不按墙上时钟补算；当天已落库的累计保留）。
+  - 设置页本轮**不做**（依赖分区与 AI 记忆，等阶段 6 之后一起）；本轮只有 `setDurations`/`setToggles` 两条命令。
+    由 P1q 实现、P2r 消费。
+- **`src/shared/channels.ts`**：50 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
   `item.listArchived`、`item.restore`、`item.delete`、`board.get/place/move/remove/placeDocument/removeDocument`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`block.save/delete`、
   `document.create/save/detail/archive`、
-  `resource.pickAndImport/addUrl/list/search/listLinks/link/unlink/delete`）。
-  禁止手写通道名字符串。
+  `resource.pickAndImport/addUrl/list/search/listLinks/link/unlink/delete`、
+  `timer.get/start/pause/resume/stop/skip/setDurations/setToggles`）。
+  另有单向事件通道 **`TIMER_CHANGED = 'timer.changed'`**（不在 invoke 白名单 `ALL_CHANNELS` 里）。禁止手写通道名字符串。
 - **`src/shared/date.ts`**：本地日历日纯函数，禁用 UTC 偏移，避免跨时区串日。
 - **`src/shared/validation.ts`**：统一校验入口；失败规范化为 `INVALID_INPUT`。
   业务 handler 用 `throwAppError(code, message, retryable?, conflict?)` 抛业务错误。
@@ -305,8 +324,9 @@ app/
   「只允许已注册通道 + 只信任主窗口主 frame + Zod 校验 + 任何 throw 变成 `{ ok:false, error }`」。
 - **`src/main/ipc/handlers/index.ts`**：`registerAllHandlers()` 登记点；
   **阶段 0 空实现**，P1 在此登记 `app.today` / `item.*` / `board.*` 的真实 handler。
-- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block, document, resource }`，只桥接上述通道，
-  不做业务逻辑；渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
+- **`src/preload/index.ts`**：逐项暴露 `window.api = { app, item, board, book, series, calendar, block, document, resource, timer }`，只桥接上述通道，
+  不做业务逻辑；`timer` 额外含单向事件订阅 `timer.onChange(listener): () => void`（`WindowApi` 类型）。
+  渲染器通过 `src/preload/index.d.ts` 得到 `window.api` 类型。
 
 ### 校验库选择：Zod
 
