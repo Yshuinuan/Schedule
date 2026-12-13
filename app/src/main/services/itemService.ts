@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto'
 
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
-import type { CreatePlainNoteInput, CreateTaskInput, Day, ItemDto } from '../../shared/api'
+import type {
+  CreatePlainNoteInput,
+  CreateTaskInput,
+  Day,
+  ItemDto,
+  UpdateDeadlineInput,
+} from '../../shared/api'
 import { isValidDay } from '../../shared/date'
 import { throwAppError } from '../../shared/validation'
 import { withImmediateTransaction } from '../db/connection'
@@ -12,6 +18,7 @@ import {
   insertTask,
   listTrayItems,
   nextTrayOrder,
+  updateItemDeadline,
 } from '../db/repositories/itemRepository'
 import type { Clock } from './clock'
 
@@ -122,6 +129,11 @@ export interface ItemService {
   createTask(input: CreateTaskInput): ItemDto
   /** 便签框：按 tray_order,id 排序；排除该日已有白板卡的事项与便签本。 */
   listTray(day: Day): ItemDto[]
+  /**
+   * 任务端改/清期限：`dueDay=null` 清除；只写 `due_day` 并 `version+1`，
+   * 不动状态/归档/卡片/弹性块/系列。非法日期 INVALID_INPUT；版本不符 STALE_VERSION。
+   */
+  updateDeadline(input: UpdateDeadlineInput): ItemDto
 }
 
 export interface ItemServiceDeps {
@@ -173,6 +185,37 @@ export function createItemService({ db, clock }: ItemServiceDeps): ItemService {
 
     listTray(day) {
       return listTrayItems(db, day)
+    },
+
+    updateDeadline(input) {
+      const item = findItemById(db, input.itemId)
+      if (item === null) {
+        throwAppError('INVALID_INPUT', '要修改期限的事项不存在，可能已被删除，请刷新后重试', false)
+      }
+      // null = 清除期限；非 null 必须是合法本地日期（允许补记过去日期）。
+      if (input.dueDay !== null && !isValidDay(input.dueDay)) {
+        throwAppError('INVALID_INPUT', '截止日期不合法（需为本地 YYYY-MM-DD）', false)
+      }
+      if (item.version !== input.expectedVersion) {
+        throwAppError('STALE_VERSION', '事项已被其他操作修改，请刷新后重试', false, item)
+      }
+      return withImmediateTransaction(db, () => {
+        const changes = updateItemDeadline(db, {
+          itemId: input.itemId,
+          dueDay: input.dueDay,
+          expectedVersion: input.expectedVersion,
+        })
+        if (changes === 0) {
+          // 读与写之间被并发修改：兜底返回最新事项供刷新。
+          const latest = findItemById(db, input.itemId)
+          throwAppError('STALE_VERSION', '事项已被其他操作修改，请刷新后重试', false, latest ?? undefined)
+        }
+        const updated = findItemById(db, input.itemId)
+        if (updated === null) {
+          throw new Error('修改期限后未能读回，数据库状态异常')
+        }
+        return updated
+      })
     },
   }
 }

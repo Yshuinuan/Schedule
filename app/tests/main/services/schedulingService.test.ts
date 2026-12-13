@@ -370,9 +370,8 @@ describe('R04：改块/删块不动 item', () => {
     expect(
       temp.db.prepare('SELECT COUNT(*) AS count FROM task_change WHERE item_id = ?').get(taskId),
     ).toEqual({ count: 0 })
-    // 投入记录保留。
-    // plannedMin 占位 0：该用例已建块，P1x 实现 plannedMin 后应改为块时长合计（p0ac 兼容补丁）。
-  expect(activity.detail(taskId).totals).toEqual({ actualMin: 30, workLogCount: 1, plannedMin: 0 })
+    // R04：块已在本用例末尾删除，故 plannedMin 回到 0；actualMin 不受块增删影响。
+    expect(activity.detail(taskId).totals).toEqual({ actualMin: 30, workLogCount: 1, plannedMin: 0 })
   })
 })
 

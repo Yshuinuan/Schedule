@@ -121,6 +121,46 @@ export function listPlanBlocksInTimeRange(
   return rows.map(mapPlanBlockRow)
 }
 
+/**
+ * 某事项的全部弹性块，按 `start_local, id` 升序（`item.detail.plannedBlocks` 用）。
+ */
+export function listPlanBlocksByItem(db: SqliteDatabase, itemId: string): PlanBlockDto[] {
+  const rows = db
+    .prepare(
+      `SELECT ${COLUMNS} FROM plan_block WHERE item_id = ? ORDER BY start_local ASC, id ASC`,
+    )
+    .all(itemId) as PlanBlockRow[]
+  return rows.map(mapPlanBlockRow)
+}
+
+/**
+ * 本地 `YYYY-MM-DDTHH:mm` → 「自 epoch 起的分钟数」。
+ * 只用 UTC 做**日历日**推进（杜绝本地时区/DST 干扰），时分原样加；用于跨午夜算实际时长。
+ */
+function localDateTimeToMinutes(localDateTime: string): number {
+  const datePart = localDateTime.slice(0, 10)
+  const timePart = localDateTime.slice(11, 16)
+  const year = Number(datePart.slice(0, 4))
+  const month = Number(datePart.slice(5, 7))
+  const day = Number(datePart.slice(8, 10))
+  const hour = Number(timePart.slice(0, 2))
+  const minute = Number(timePart.slice(3, 5))
+  return Math.floor(Date.UTC(year, month - 1, day) / 60_000) + hour * 60 + minute
+}
+
+/** 单个弹性块的实际时长（分钟；跨午夜按结束-开始，正长度由保存校验保证）。 */
+export function planBlockMinutes(block: Pick<PlanBlockDto, 'startLocal' | 'endLocal'>): number {
+  return localDateTimeToMinutes(block.endLocal) - localDateTimeToMinutes(block.startLocal)
+}
+
+/**
+ * 某事项「已安排时长」合计（Σ 各块 end-start 分钟，跨午夜按实际时长）。
+ * 与 `work_log` 的实际投入 `actualMin` **是两条独立口径**：块增删只影响本值。
+ */
+export function plannedMinForItem(db: SqliteDatabase, itemId: string): number {
+  return listPlanBlocksByItem(db, itemId).reduce((sum, block) => sum + planBlockMinutes(block), 0)
+}
+
 /** 与给定区间**交集为正长度的候选固定日程**（不含全天日程：它不占时间轴）。 */
 export interface OverlapEventRow {
   readonly id: string

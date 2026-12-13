@@ -43,6 +43,7 @@ import {
   timerDurationsSchema,
   timerTogglesSchema,
   transitionSchema,
+  updateDeadlineSchema,
 } from '../../../src/main/ipc/handlers/inputSchemas'
 
 /**
@@ -670,6 +671,30 @@ describe('resource.* 入参 schema', () => {
     expect(resourceOpenSchema.safeParse({}).success).toBe(false)
     expect(resourceDeleteSchema.safeParse({ resourceId: 'r-1' }).success).toBe(true)
     expect(resourceDeleteSchema.safeParse({ resourceId: 'r-1', expectedVersion: 0 }).success).toBe(
+      false,
+    )
+  })
+})
+
+describe('item.updateDeadline 入参 schema', () => {
+  it('dueDay 允许 null（清除）与合法日期；拒绝非法日期/版本', () => {
+    expect(
+      updateDeadlineSchema.safeParse({ itemId: 'i-1', dueDay: '2026-12-10', expectedVersion: 1 }).success,
+    ).toBe(true)
+    expect(
+      updateDeadlineSchema.safeParse({ itemId: 'i-1', dueDay: null, expectedVersion: 2 }).success,
+    ).toBe(true)
+    expect(
+      updateDeadlineSchema.safeParse({ itemId: 'i-1', dueDay: '2026-02-30', expectedVersion: 1 }).success,
+    ).toBe(false)
+    expect(
+      updateDeadlineSchema.safeParse({ itemId: 'i-1', dueDay: 'not-a-day', expectedVersion: 1 }).success,
+    ).toBe(false)
+    expect(updateDeadlineSchema.safeParse({ itemId: 'i-1', dueDay: null }).success).toBe(false)
+    expect(
+      updateDeadlineSchema.safeParse({ itemId: 'i-1', dueDay: null, expectedVersion: 0 }).success,
+    ).toBe(false)
+    expect(updateDeadlineSchema.safeParse({ itemId: '', dueDay: null, expectedVersion: 1 }).success).toBe(
       false,
     )
   })

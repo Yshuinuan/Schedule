@@ -341,6 +341,27 @@ export function updateItemState(db: SqliteDatabase, params: UpdateItemStateParam
     }).changes
 }
 
+export interface UpdateItemDeadlineParams {
+  readonly itemId: string
+  readonly dueDay: Day | null
+  readonly expectedVersion: number
+}
+
+/**
+ * 只改 `due_day` 并 `version+1`（任务端改/清期限）：**不碰 status/archived/其它列**，
+ * 也不动 board_card / plan_block / series（排期与状态由各自命令维护）。
+ * `WHERE id=? AND version=?` 乐观并发；返回受影响行数。
+ */
+export function updateItemDeadline(db: SqliteDatabase, params: UpdateItemDeadlineParams): number {
+  return db
+    .prepare(
+      `UPDATE item
+       SET due_day = @dueDay, version = version + 1
+       WHERE id = @itemId AND version = @expectedVersion`,
+    )
+    .run(params).changes
+}
+
 export interface UpdateReturnedTaskInfoParams {
   readonly itemId: string
   readonly returnedFromDay: Day

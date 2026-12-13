@@ -13,6 +13,7 @@ import {
   itemIdSchema,
   recordSchema,
   transitionSchema,
+  updateDeadlineSchema,
 } from './inputSchemas'
 
 /** `item.*` 通道：事项读写、状态变更、执行记录与归档读模型。 */
@@ -39,5 +40,8 @@ export function registerItemHandlers(
   )
   registerHandler(CHANNELS.item.delete, archiveItemCommandSchema, (input) =>
     archiveService.delete(input),
+  )
+  registerHandler(CHANNELS.item.updateDeadline, updateDeadlineSchema, (input) =>
+    itemService.updateDeadline(input),
   )
 }

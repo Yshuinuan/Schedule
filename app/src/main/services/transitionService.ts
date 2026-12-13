@@ -22,6 +22,7 @@ import {
   nextChangeSeq,
 } from '../db/repositories/changeRepository'
 import { findItemById, updateItemState } from '../db/repositories/itemRepository'
+import { listPlanBlocksByItem } from '../db/repositories/planBlockRepository'
 import {
   getWorkTotals,
   insertWorkLog,
@@ -255,9 +256,8 @@ export function createItemActivityService({
         changes: listChangesByItem(db, item.id),
         workLogs: listWorkLogsByItem(db, item.id),
         totals: getWorkTotals(db, item.id),
-        // 值 = 空数组；为什么暂不完整：详情读模型尚未查询 plan_block；
-        // 谁替换：P1x 实现 plannedBlocks（按 startLocal 升序）后删除本占位（p0ac 兼容补丁）。
-        plannedBlocks: [],
+        // 该事项全部弹性块，按 startLocal, id 升序（与 calendar.range 的块排序口径一致）。
+        plannedBlocks: listPlanBlocksByItem(db, item.id),
       }
     },
   }

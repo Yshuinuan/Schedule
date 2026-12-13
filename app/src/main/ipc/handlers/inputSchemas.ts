@@ -133,6 +133,13 @@ function workLogTextSchema(label: string) {
  * - effectiveDay：发生日，可补记历史；是否 ≤ 今天由服务层按注入时钟判断；
  * - expectedVersion：乐观并发版本。
  */
+/** `item.updateDeadline` 入参：dueDay=null 清除期限；只改 due_day + version+1。 */
+export const updateDeadlineSchema = z.object({
+  itemId: idSchema,
+  dueDay: daySchema.nullable(),
+  expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
+})
+
 export const transitionSchema = z.object({
   itemId: idSchema,
   target: taskStatusSchema,

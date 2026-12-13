@@ -1,6 +1,7 @@
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
 import type { Day, WorkLogDto, WorkTotalsDto } from '../../../shared/api'
+import { plannedMinForItem } from './planBlockRepository'
 
 /**
  * work_log 表仓储：执行记录读写与按任务聚合的实际投入。
@@ -110,9 +111,8 @@ export function getWorkTotals(db: SqliteDatabase, itemId: string): WorkTotalsDto
   return {
     actualMin: row.actual_min,
     workLogCount: row.work_log_count,
-    // 值 = 0；为什么暂不完整：本函数只查 work_log，plannedMin 需要 plan_block 汇总；
-    // 谁替换：P1x 实现「已安排时长」后把 plan_block 合计并入 WorkTotalsDto，删除本占位（p0ac 兼容补丁）。
-    plannedMin: 0,
+    // 已安排时长：Σ plan_block 实际时长（跨午夜按实际时长），与 work_log 的实际投入独立。
+    plannedMin: plannedMinForItem(db, itemId),
   }
 }
 
