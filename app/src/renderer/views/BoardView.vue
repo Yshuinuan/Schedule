@@ -9,6 +9,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import type { BoardCardDto, Day, FixedEventDto, ItemDto, SaveEventInput, WorkLogInput } from '../../shared/api'
+import BoardBackgroundEditor from '../components/BoardBackgroundEditor.vue'
 import BoardSchedule from '../components/BoardSchedule.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import DateNavigator from '../components/DateNavigator.vue'
@@ -20,12 +21,13 @@ import StickyNoteCard from '../components/StickyNoteCard.vue'
 import TaskDetailPanel from '../components/TaskDetailPanel.vue'
 import ToolDock from '../components/ToolDock.vue'
 import { useCardDrag } from '../composables/useCardDrag'
-import { boardDataSource } from '../data'
+import { boardDataSource, backgroundDataSource } from '../data'
 import { boardScheduleRows } from '../lib/boardSchedule'
 import { formatBoardDate } from '../lib/dateFormat'
 import type { CreateNotePayload } from '../lib/taskNote'
 import type { TaskActionTarget } from '../lib/taskStatus'
 import { useBoardStore } from '../stores/board'
+import { useBackgroundStore } from '../stores/background'
 import { useCalendarStore } from '../stores/calendar'
 
 interface Props {
@@ -62,10 +64,14 @@ const {
 } = storeToRefs(store)
 
 const drag = useCardDrag()
+const background = useBackgroundStore()
+/** 白板空白处右键菜单：进入背景编辑。 */
+const backgroundMenu = ref<{ x: number; y: number } | null>(null)
 /** 文档卡：按下点与当前点距离，用于区分“拖动”和“点击打开全文窗”。 */
 let docPress: { x: number; y: number } | null = null
 
 onMounted(() => {
+  background.setSource(backgroundDataSource)
   void store.init(boardDataSource)
 })
 
@@ -94,6 +100,7 @@ watch(
     if (active && day !== '') {
       void calendar.loadBoardDay(day)
       void store.refreshResourceCounts()
+      void background.loadDisplay(day)
     }
   },
   { immediate: true },
@@ -261,6 +268,43 @@ function onResizeCancel(): void {
 
 onUnmounted(() => {
   finishResize()
+  window.removeEventListener('click', closeBackgroundMenu)
+  window.removeEventListener('keydown', onBackgroundMenuKeydown)
+})
+
+/* ------------------------- 背景编辑入口 ------------------------- */
+function onCanvasContextMenu(event: MouseEvent): void {
+  if (background.editOpen) return
+  const target = event.target
+  if (
+    target instanceof Element &&
+    target.closest(
+      '.board__card-slot, .note-tray, [data-board-schedule-event], [data-board-schedule-deadline], button, input, textarea, select',
+    ) !== null
+  ) {
+    return
+  }
+  event.preventDefault()
+  backgroundMenu.value = { x: event.clientX, y: event.clientY }
+}
+
+function openBackgroundEditor(): void {
+  backgroundMenu.value = null
+  if (currentDay.value === '') return
+  void background.openEdit(currentDay.value)
+}
+
+function closeBackgroundMenu(): void {
+  backgroundMenu.value = null
+}
+
+function onBackgroundMenuKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') backgroundMenu.value = null
+}
+
+onMounted(() => {
+  window.addEventListener('click', closeBackgroundMenu)
+  window.addEventListener('keydown', onBackgroundMenuKeydown)
 })
 
 const ghostStyle = computed<Record<string, string>>(() => {
@@ -429,7 +473,8 @@ function onNext(): void {
         </div>
       </header>
 
-      <div class="board__canvas" data-board-canvas>
+      <div class="board__canvas" data-board-canvas @contextmenu="onCanvasContextMenu">
+        <BoardBackgroundEditor :day="currentDay" :active="active" />
         <BoardSchedule
           :rows="scheduleRows"
           :loading="boardDayLoading"
@@ -598,6 +643,17 @@ function onNext(): void {
         @skip="onEditorSkip"
       />
 
+      <div
+        v-if="backgroundMenu !== null"
+        class="board__context-menu"
+        data-board-context-menu
+        :style="{ left: `${backgroundMenu.x}px`, top: `${backgroundMenu.y}px` }"
+      >
+        <button class="board__context-item" data-background-edit type="button" @click="openBackgroundEditor">
+          编辑背景
+        </button>
+      </div>
+
       <div v-if="documentOpen && documentLoading" class="board__doc-loading" data-doc-loading>
         正在读取文档…
       </div>
@@ -735,8 +791,36 @@ function onNext(): void {
   opacity: 0.78;
 }
 
-.board__feedback {
-  position: absolute;
+.board__context-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 120px;
+  padding: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: 7px;
+  background: var(--color-paper-white);
+  box-shadow: var(--shadow-dialog);
+}
+
+.board__context-item {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-aux);
+  text-align: left;
+  cursor: pointer;
+}
+
+.board__context-item:hover {
+  background: var(--color-line-soft);
+}
+
+.board__feedback {  position: absolute;
   bottom: 20px;
   left: 50%;
   z-index: 45;

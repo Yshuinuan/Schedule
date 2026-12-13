@@ -1,0 +1,129 @@
+import { describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+
+import BoardBackgroundEditor from '../../src/renderer/components/BoardBackgroundEditor.vue'
+import { useBackgroundStore } from '../../src/renderer/stores/background'
+import { FakeBackgroundSource, makeZonePreset, TEST_DAY } from './testDoubles'
+
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+async function setup() {
+  setActivePinia(createPinia())
+  const store = useBackgroundStore()
+  const source = new FakeBackgroundSource()
+  store.setSource(source)
+  await store.openEdit(TEST_DAY)
+  return { store, source }
+}
+
+function mountEditor(store: ReturnType<typeof useBackgroundStore>) {
+  return mount(BoardBackgroundEditor, {
+    props: { day: store.day, active: true },
+    attachTo: document.body,
+  })
+}
+
+function mockRect(selector: string, wrapper: ReturnType<typeof mount>): void {
+  const element = wrapper.find(selector).element as HTMLElement
+  element.getBoundingClientRect = () =>
+    ({ left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+}
+
+describe('BoardBackgroundEditor：分区绘制与面板', () => {
+  it('空白拖出矩形 → 创建分区；拖动移动不触碰便签坐标（无便签参与）', async () => {
+    const { store } = await setup()
+    const wrapper = mountEditor(store)
+    mockRect('[data-board-background]', wrapper as unknown as ReturnType<typeof mount>)
+    const layer = wrapper.find('[data-zone-create-layer]').element
+    layer.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 120 }))
+    window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 300, clientY: 300 }))
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 300, clientY: 300 }))
+    await flush()
+    expect(store.zones).toHaveLength(1)
+    const created = store.zones[0]!
+    expect(created.x).toBeCloseTo(0.1)
+    expect(created.y).toBeCloseTo(0.2)
+    expect(created.w).toBeCloseTo(0.2)
+    expect(created.h).toBeCloseTo(0.3)
+    expect(store.selectedId).toBe(created.id)
+    wrapper.unmount()
+  })
+
+  it('选中分区后可改名/改色、层级、删除；保存/完成按钮可用', async () => {
+    const { store, source } = await setup()
+    store.createZone({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    store.createZone({ x: 0.4, y: 0.1, w: 0.2, h: 0.2 })
+    store.selectZone(store.zones[0]!.id)
+    const wrapper = mountEditor(store)
+    const nameInput = wrapper.find('[data-zone-name]')
+    await nameInput.setValue('工作区')
+    expect(store.zones[0]?.name).toBe('工作区')
+    await wrapper.findAll('[data-zone-color]')[1]?.trigger('click')
+    expect(store.zones[0]?.color).toBe('#f3e3c3')
+    await wrapper.find('[data-zone-front]').trigger('click')
+    expect(store.zones[1]?.name).toBe('工作区')
+    await wrapper.find('[data-zone-back]').trigger('click')
+    expect(store.zones[0]?.name).toBe('工作区')
+    await wrapper.find('[data-zone-delete]').trigger('click')
+    expect(store.zones).toHaveLength(1)
+    await wrapper.find('[data-bg-save]').trigger('click')
+    await flush()
+    expect(source.calls.replaceZones).toBe(1)
+    await wrapper.find('[data-bg-finish]').trigger('click')
+    await flush()
+    expect(store.editOpen).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('预设列表：应用/设默认/删除默认二次确认；同名保存提示覆盖', async () => {
+    const { store, source } = await setup()
+    const preset = makeZonePreset({ id: 'preset-1', name: '周计划' })
+    source.presetsResult = [preset]
+    source.settingsResult.defaultPresetId = 'preset-1'
+    await store.loadPresets()
+    const wrapper = mountEditor(store)
+    expect(wrapper.find('[data-preset-default-badge]').text()).toBe('默认')
+    await wrapper.find('[data-preset-apply]').trigger('click')
+    await flush()
+    expect(source.calls.applyPreset).toBe(1)
+    expect(source.lastApplyInput).toEqual({ presetId: 'preset-1', day: TEST_DAY })
+
+    await wrapper.find('[data-preset-default]').trigger('click')
+    await flush()
+    expect(source.calls.setDefaultPreset).toBe(1)
+    await wrapper.find('[data-preset-delete]').trigger('click')
+    await flush()
+    expect(wrapper.find('[data-preset-delete-confirm]').exists()).toBe(true)
+    expect(wrapper.find('[data-preset-delete-confirm]').text()).toContain('删除会清空默认')
+    expect(source.calls.removePreset).toBe(0)
+    await wrapper.find('[data-preset-delete-yes]').trigger('click')
+    await flush()
+    expect(source.calls.removePreset).toBe(1)
+
+    store.createZone({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    await store.savePreset('周计划')
+    await wrapper.find('[data-preset-name]').setValue('周计划')
+    await wrapper.find('[data-preset-save]').trigger('click')
+    await flush()
+    expect(wrapper.find('[data-preset-overwrite]').text()).toContain('保存会覆盖')
+    expect(source.calls.savePreset).toBe(1)
+    await wrapper.find('[data-preset-overwrite-yes]').trigger('click')
+    await flush()
+    expect(source.calls.savePreset).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('装饰页签显示占位；Esc 完成编辑并保存', async () => {
+    const { store, source } = await setup()
+    store.createZone({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    const wrapper = mountEditor(store)
+    await wrapper.find('[data-bg-tab="decor"]').trigger('click')
+    expect(store.tab).toBe('decor')
+    expect(wrapper.find('[data-bg-decor-tab]').text()).toContain('下一段')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await vi.waitFor(() => expect(store.editOpen).toBe(false))
+    expect(source.calls.replaceZones).toBe(1)
+    wrapper.unmount()
+  })
+})

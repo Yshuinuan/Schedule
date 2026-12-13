@@ -7,12 +7,15 @@
  */
 import type { AppApi, WindowApi } from '../../shared/api'
 import type { AiDataSource } from './AiDataSource'
+import type { BackgroundDataSource } from './BackgroundDataSource'
 import type { BoardDataSource } from './BoardDataSource'
 import type { CalendarDataSource } from './CalendarDataSource'
 import type { ResourceDataSource } from './ResourceDataSource'
 import type { TimerDataSource } from './TimerDataSource'
 import { createIpcAiDataSource } from './aiIpcDataSource'
 import { createMemoryAiDataSource } from './aiMemoryDataSource'
+import { createIpcBackgroundDataSource } from './backgroundIpcDataSource'
+import { createMemoryBackgroundDataSource } from './backgroundMemoryDataSource'
 import { createIpcCalendarDataSource } from './calendarIpcDataSource'
 import { createMemoryCalendarDataSource } from './calendarMemoryDataSource'
 import { createIpcDataSource } from './ipcDataSource'
@@ -43,6 +46,16 @@ export function createBoardDataSource(api: AppApi | undefined = readInjectedApi(
 export const boardDataSource: BoardDataSource = createBoardDataSource()
 
 /** 日历数据源工厂：有 `window.api` 走 IPC，否则内存实现（单测/浏览器预览）。 */
+/** 背景（分区/预设/默认预设）数据源：有 window.api 走 IPC，否则内存兜底。 */
+export function createBackgroundDataSource(
+  api: AppApi | undefined = readInjectedApi(),
+): BackgroundDataSource {
+  return api ? createIpcBackgroundDataSource(api) : createMemoryBackgroundDataSource()
+}
+
+/** 白板背景编辑实际使用的单例。 */
+export const backgroundDataSource: BackgroundDataSource = createBackgroundDataSource()
+
 export function createCalendarDataSource(
   api: AppApi | undefined = readInjectedApi(),
 ): CalendarDataSource {

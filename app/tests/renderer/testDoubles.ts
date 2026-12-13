@@ -75,6 +75,7 @@ import type {
   ZonePresetDto,
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
+import type { BackgroundDataSource } from '../../src/renderer/data/BackgroundDataSource'
 import type { CalendarDataSource } from '../../src/renderer/data/CalendarDataSource'
 import type { AiDataSource } from '../../src/renderer/data/AiDataSource'
 import type { ResourceDataSource } from '../../src/renderer/data/ResourceDataSource'
@@ -2478,5 +2479,103 @@ export class FakeAiSource implements AiDataSource {
       ...this.stateResult,
       candidates: this.stateResult.candidates.filter((entry) => entry.id !== input.id),
     }
+  }
+}
+
+/** 可注入行为的背景（分区/预设）数据源替身。 */
+export class FakeBackgroundSource implements BackgroundDataSource {
+  zonesByDay: Record<Day, ZoneDto[]> = {}
+  presetsResult: ZonePresetDto[] = []
+  settingsResult = { defaultPresetId: null as string | null }
+  readonly calls = {
+    zones: 0,
+    replaceZones: 0,
+    presets: 0,
+    savePreset: 0,
+    removePreset: 0,
+    applyPreset: 0,
+    settings: 0,
+    setDefaultPreset: 0,
+  }
+  lastReplaceInput: { day: Day; zones: ZoneInput[] } | null = null
+  lastSavePresetInput: { name: string; zones: ZoneInput[] } | null = null
+  lastApplyInput: { presetId: string | null; day: Day } | null = null
+  private seq = 0
+
+  async zones(day: Day): Promise<ZoneDto[]> {
+    this.calls.zones += 1
+    return [...(this.zonesByDay[day] ?? [])]
+  }
+
+  async replaceZones(day: Day, zones: ZoneInput[]): Promise<ZoneDto[]> {
+    this.calls.replaceZones += 1
+    this.lastReplaceInput = { day, zones }
+    const next = zones.map((zone, index) => {
+      this.seq += 1
+      return {
+        id: `zone-${this.seq}`,
+        day,
+        name: zone.name,
+        color: zone.color,
+        x: zone.x,
+        y: zone.y,
+        w: zone.w,
+        h: zone.h,
+        zOrder: index,
+      }
+    })
+    this.zonesByDay[day] = next
+    return [...next]
+  }
+
+  async presets(): Promise<ZonePresetDto[]> {
+    this.calls.presets += 1
+    return [...this.presetsResult]
+  }
+
+  async savePreset(name: string, zones: ZoneInput[]): Promise<ZonePresetDto> {
+    this.calls.savePreset += 1
+    this.lastSavePresetInput = { name, zones }
+    const existing = this.presetsResult.find((preset) => preset.name === name.trim())
+    if (existing) {
+      existing.zones = zones
+      return { ...existing }
+    }
+    const preset: ZonePresetDto = {
+      id: `preset-${this.presetsResult.length + 1}`,
+      name: name.trim(),
+      zones,
+      createdAt: '2026-12-14T00:00:00.000Z',
+    }
+    this.presetsResult = [...this.presetsResult, preset]
+    return { ...preset }
+  }
+
+  async removePreset(id: string): Promise<void> {
+    this.calls.removePreset += 1
+    this.presetsResult = this.presetsResult.filter((preset) => preset.id !== id)
+    if (this.settingsResult.defaultPresetId === id) this.settingsResult.defaultPresetId = null
+  }
+
+  async applyPreset(presetId: string | null, day: Day): Promise<ZoneDto[]> {
+    this.calls.applyPreset += 1
+    this.lastApplyInput = { presetId, day }
+    if (presetId === null) {
+      this.zonesByDay[day] = []
+      return []
+    }
+    const preset = this.presetsResult.find((candidate) => candidate.id === presetId)
+    if (!preset) throw new Error('预设不存在')
+    return this.replaceZones(day, preset.zones)
+  }
+
+  async settings(): Promise<{ defaultPresetId: string | null }> {
+    this.calls.settings += 1
+    return { ...this.settingsResult }
+  }
+
+  async setDefaultPreset(presetId: string | null): Promise<void> {
+    this.calls.setDefaultPreset += 1
+    this.settingsResult.defaultPresetId = presetId
   }
 }
