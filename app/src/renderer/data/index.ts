@@ -6,10 +6,13 @@
  * 接口，不再区分实现。
  */
 import type { AppApi, WindowApi } from '../../shared/api'
+import type { AiDataSource } from './AiDataSource'
 import type { BoardDataSource } from './BoardDataSource'
 import type { CalendarDataSource } from './CalendarDataSource'
 import type { ResourceDataSource } from './ResourceDataSource'
 import type { TimerDataSource } from './TimerDataSource'
+import { createIpcAiDataSource } from './aiIpcDataSource'
+import { createMemoryAiDataSource } from './aiMemoryDataSource'
 import { createIpcCalendarDataSource } from './calendarIpcDataSource'
 import { createMemoryCalendarDataSource } from './calendarMemoryDataSource'
 import { createIpcDataSource } from './ipcDataSource'
@@ -68,3 +71,11 @@ export function createTimerDataSource(
 
 /** 计时字幕组件实际使用的单例。 */
 export const timerDataSource: TimerDataSource = createTimerDataSource()
+
+/** AI 数据源工厂：有 window.api 走 IPC，否则内存兜底（浏览器预览/单测注入 fake）。 */
+export function createAiDataSource(api: AppApi | undefined = readInjectedApi()): AiDataSource {
+  return api ? createIpcAiDataSource(api) : createMemoryAiDataSource()
+}
+
+/** AI 面板与 store 实际使用的单例。 */
+export const aiDataSource: AiDataSource = createAiDataSource()

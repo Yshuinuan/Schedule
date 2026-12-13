@@ -67,6 +67,7 @@ import type {
 } from '../../src/shared/api'
 import type { BoardDataSource } from '../../src/renderer/data/BoardDataSource'
 import type { CalendarDataSource } from '../../src/renderer/data/CalendarDataSource'
+import type { AiDataSource } from '../../src/renderer/data/AiDataSource'
 import type { ResourceDataSource } from '../../src/renderer/data/ResourceDataSource'
 import type { BoardViewData } from '../../src/renderer/data/types'
 import { formatRepeatRule } from '../../src/shared/repeat'
@@ -1884,5 +1885,228 @@ export class FakeResourceSource implements ResourceDataSource {
     this.lastDeleteInput = input
     if (this.deleteImpl) return this.deleteImpl(input)
     this.listResult = this.listResult.filter((resource) => resource.id !== input.resourceId)
+  }
+}
+
+/**
+ * AI 数据源替身：默认已配置 Key、空会话、一条记忆、一条简报；命令默认只记调用，
+ * 需要结果的用例通过 result 字段或 Impl 覆盖。
+ */
+export class FakeAiSource implements AiDataSource {
+  stateResult: AiStateDto = makeAiState({ memories: [makeMemory()] })
+  briefResult: DailyBriefDto = makeDailyBrief({
+    message: makeChatMessage({ id: 'brief-1', body: '今天先完成复习。' }),
+  })
+  keyStatusResult: AiKeyStatusDto = { configured: true, model: 'deepseek-chat' }
+  sendResult: AiSendResult = {
+    userMessage: makeChatMessage({ id: 'user-1', seq: 1, role: 'user', body: '你好' }),
+    replies: [makeChatMessage({ id: 'assistant-1', seq: 2, role: 'assistant', body: '收到。' })],
+    plan: null,
+  }
+  nextPlan: AiPlanDto = makeAiPlan()
+  readonly calls = {
+    state: 0,
+    send: 0,
+    confirm: 0,
+    cancelStep: 0,
+    retryStep: 0,
+    clearSession: 0,
+    retryMessage: 0,
+    brief: 0,
+    setApiKey: 0,
+    keyStatus: 0,
+    clearApiKey: 0,
+    memoryList: 0,
+    memoryAdd: 0,
+    memoryUpdate: 0,
+    memoryRemove: 0,
+    memoryClear: 0,
+    memoryConfirmCandidate: 0,
+    memorySkipCandidate: 0,
+  }
+  lastSendInput: { text: string } | null = null
+  lastConfirmInput: { planId: string; stepIds?: string[] } | null = null
+  lastCancelStepInput: { stepId: string } | null = null
+  lastRetryStepInput: { stepId: string } | null = null
+  lastRetryMessageInput: { messageId: string } | null = null
+  lastApiKeyInput: { key: string } | null = null
+  lastMemoryAddInput: { text: string; topic: string } | null = null
+  lastMemoryUpdateInput: { id: string; text: string } | null = null
+  lastMemoryRemoveInput: { id: string } | null = null
+  lastCandidateInput: { id: string } | null = null
+  sendImpl: (() => Promise<AiSendResult>) | null = null
+  confirmImpl: (() => Promise<AiPlanDto>) | null = null
+  briefImpl: (() => Promise<DailyBriefDto>) | null = null
+
+  private appendMessages(messages: ChatMessageDto[]): void {
+    this.stateResult = {
+      ...this.stateResult,
+      messages: [...this.stateResult.messages, ...messages],
+    }
+  }
+
+  async state(): Promise<AiStateDto> {
+    this.calls.state += 1
+    return this.stateResult
+  }
+
+  async send(input: { text: string }): Promise<AiSendResult> {
+    this.calls.send += 1
+    this.lastSendInput = input
+    const result = this.sendImpl ? await this.sendImpl() : this.sendResult
+    const base = Math.max(0, ...this.stateResult.messages.map((message) => message.seq))
+    const user = { ...result.userMessage, body: input.text, seq: base + 1 }
+    const replies = result.replies.map((reply, index) => ({
+      ...reply,
+      seq: base + 2 + index,
+    }))
+    this.stateResult = {
+      ...this.stateResult,
+      messages: [...this.stateResult.messages, user, ...replies],
+      plan: result.plan,
+    }
+    return { ...result, userMessage: user, replies }
+  }
+
+  async confirm(input: { planId: string; stepIds?: string[] }): Promise<AiPlanDto> {
+    this.calls.confirm += 1
+    this.lastConfirmInput = input
+    if (this.confirmImpl) return this.confirmImpl()
+    this.nextPlan = makeAiPlan({
+      state: 'done',
+      steps: [makeAiStep({ state: 'done' })],
+    })
+    this.stateResult = { ...this.stateResult, plan: this.nextPlan }
+    return this.nextPlan
+  }
+
+  async cancelStep(input: { stepId: string }): Promise<AiPlanDto> {
+    this.calls.cancelStep += 1
+    this.lastCancelStepInput = input
+    this.nextPlan = makeAiPlan({
+      state: 'cancelled',
+      steps: [makeAiStep({ state: 'cancelled' })],
+    })
+    return this.nextPlan
+  }
+
+  async retryStep(input: { stepId: string }): Promise<AiPlanDto> {
+    this.calls.retryStep += 1
+    this.lastRetryStepInput = input
+    this.nextPlan = makeAiPlan({ state: 'done', steps: [makeAiStep({ state: 'done' })] })
+    return this.nextPlan
+  }
+
+  async clearSession(): Promise<void> {
+    this.calls.clearSession += 1
+    this.stateResult = { ...this.stateResult, messages: [], plan: null }
+  }
+
+  async retryMessage(input: { messageId: string }): Promise<{ replies: ChatMessageDto[] }> {
+    this.calls.retryMessage += 1
+    this.lastRetryMessageInput = input
+    const replies = [makeChatMessage({ id: 'assistant-retry', seq: 50, body: '重试成功。' })]
+    this.stateResult = {
+      ...this.stateResult,
+      messages: this.stateResult.messages.map((message) =>
+        message.id === input.messageId
+          ? { ...message, requestState: 'done' as const }
+          : message,
+      ),
+    }
+    this.appendMessages(replies)
+    return { replies }
+  }
+
+  async brief(): Promise<DailyBriefDto> {
+    this.calls.brief += 1
+    return this.briefImpl ? this.briefImpl() : this.briefResult
+  }
+
+  async setApiKey(input: { key: string }): Promise<{ configured: boolean }> {
+    this.calls.setApiKey += 1
+    this.lastApiKeyInput = input
+    this.keyStatusResult = { configured: true, model: 'deepseek-chat' }
+    return { configured: true }
+  }
+
+  async keyStatus(): Promise<AiKeyStatusDto> {
+    this.calls.keyStatus += 1
+    return this.keyStatusResult
+  }
+
+  async clearApiKey(): Promise<void> {
+    this.calls.clearApiKey += 1
+    this.keyStatusResult = { configured: false, model: null }
+  }
+
+  async memoryList(): Promise<MemoryDto[]> {
+    this.calls.memoryList += 1
+    return this.stateResult.memories
+  }
+
+  async memoryAdd(input: { text: string; topic: string }): Promise<MemoryDto> {
+    this.calls.memoryAdd += 1
+    this.lastMemoryAddInput = input
+    const memory = makeMemory({
+      id: `mem-${this.stateResult.memories.length + 1}`,
+      text: input.text,
+      topic: input.topic,
+    })
+    this.stateResult = {
+      ...this.stateResult,
+      memories: [...this.stateResult.memories, memory],
+    }
+    return memory
+  }
+
+  async memoryUpdate(input: { id: string; text: string }): Promise<MemoryDto> {
+    this.calls.memoryUpdate += 1
+    this.lastMemoryUpdateInput = input
+    const memory = this.stateResult.memories.find((entry) => entry.id === input.id) ?? makeMemory()
+    const updated = { ...memory, text: input.text }
+    this.stateResult = {
+      ...this.stateResult,
+      memories: this.stateResult.memories.map((entry) =>
+        entry.id === input.id ? updated : entry,
+      ),
+    }
+    return updated
+  }
+
+  async memoryRemove(input: { id: string }): Promise<void> {
+    this.calls.memoryRemove += 1
+    this.lastMemoryRemoveInput = input
+    this.stateResult = {
+      ...this.stateResult,
+      memories: this.stateResult.memories.filter((entry) => entry.id !== input.id),
+    }
+  }
+
+  async memoryClear(): Promise<void> {
+    this.calls.memoryClear += 1
+    this.stateResult = { ...this.stateResult, memories: [], candidates: [] }
+  }
+
+  async memoryConfirmCandidate(input: { id: string }): Promise<MemoryDto> {
+    this.calls.memoryConfirmCandidate += 1
+    this.lastCandidateInput = input
+    const candidate = this.stateResult.candidates.find((entry) => entry.id === input.id)
+    const memory = makeMemory({ id: input.id, text: candidate?.summary ?? '候选记忆' })
+    this.stateResult = {
+      ...this.stateResult,
+      memories: [...this.stateResult.memories, memory],
+      candidates: this.stateResult.candidates.filter((entry) => entry.id !== input.id),
+    }
+    return memory
+  }
+
+  async memorySkipCandidate(input: { id: string }): Promise<void> {
+    this.calls.memorySkipCandidate += 1
+    this.lastCandidateInput = input
+    this.stateResult = {
+      ...this.stateResult,
+      candidates: this.stateResult.candidates.filter((entry) => entry.id !== input.id),
+    }
   }
 }

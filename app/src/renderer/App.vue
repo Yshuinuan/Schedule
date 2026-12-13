@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 
+import AiPanel from './components/AiPanel.vue'
 import PageSwitcher from './components/PageSwitcher.vue'
 import TimerDock from './components/TimerDock.vue'
 import CalendarView from './views/CalendarView.vue'
@@ -19,6 +20,7 @@ const { currentPage } = storeToRefs(page)
     <ResourcesView v-show="currentPage === 'resources'" :active="currentPage === 'resources'" />
     <PageSwitcher />
     <TimerDock />
+    <AiPanel />
   </div>
 </template>
 
