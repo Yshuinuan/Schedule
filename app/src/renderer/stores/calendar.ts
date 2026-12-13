@@ -278,6 +278,9 @@ export const useCalendarStore = defineStore('calendar', () => {
     error.value = null
     linkedNotes.value = []
     linkedNotesError.value = null
+    // 任何入口（白板左侧日程区 / 日历页）打开都先查联建便签：
+    // 删除确认的「关联 N 个便签」提示不能依赖具体页面挂载的对话框 props。
+    void loadLinkedNotes(event.id)
   }
 
   function closeEditor(): void {

@@ -9,11 +9,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import type {
-  CreateLinkedNoteInput,
   Day,
   FixedEventDto,
   PlanBlockDto,
-  SaveEventInput,
 } from '../../shared/api'
 import { todayOf } from '../../shared/date'
 import BlockOverlapNotice from '../components/BlockOverlapNotice.vue'
@@ -21,7 +19,6 @@ import BlockPanel from '../components/BlockPanel.vue'
 import BlockTaskPicker from '../components/BlockTaskPicker.vue'
 import CalendarToolDock from '../components/CalendarToolDock.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
-import EventFormDialog from '../components/EventFormDialog.vue'
 import {
   allDayRowEntries,
   blockSegmentsByDay,
@@ -65,19 +62,12 @@ const {
   monthDates,
   createOpen,
   createDay,
-  editorOpen,
-  editingEvent,
   blockPickerOpen,
   draftBlock,
   blockCandidates,
   candidatesLoading,
   blockPanelOpen,
   panelBlock,
-  linkedNotes,
-  linkedNotesLoading,
-  linkedNotesSaving,
-  linkedNotesError,
-  linkedNotesSavedToken,
   overlapNotice,
 } = storeToRefs(calendar)
 
@@ -392,7 +382,6 @@ function jumpToDay(day: Day): void {
 
 function openEvent(event: FixedEventDto): void {
   calendar.openEditor(event)
-  void calendar.loadLinkedNotes(event.id)
 }
 
 function openMonthItem(item: MonthCellItem): void {
@@ -438,30 +427,6 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   }
 }
 
-/** 编辑日程里的联建便签：新建收入便签框、解除只断关联。 */
-async function onCreateLinkedNote(
-  input: Omit<CreateLinkedNoteInput, 'eventId'>,
-): Promise<void> {
-  await calendar.createLinkedNote(input)
-}
-
-async function onUnlinkLinkedNote(itemId: string): Promise<void> {
-  await calendar.unlinkLinkedNote(itemId)
-}
-
-async function onEditorSave(input: SaveEventInput): Promise<void> {
-  await calendar.saveEvent(input)
-}
-
-async function onEditorDelete(): Promise<void> {
-  if (editingEvent.value === null) return
-  await calendar.deleteEvent(editingEvent.value)
-}
-
-async function onEditorSkip(): Promise<void> {
-  if (editingEvent.value === null) return
-  await calendar.skipEventOccurrence(editingEvent.value)
-}
 </script>
 
 <template>
@@ -707,24 +672,6 @@ async function onEditorSkip(): Promise<void> {
       :error="error"
       @cancel="calendar.closeCreate()"
       @submit="onCreateSubmit"
-    />
-
-    <EventFormDialog
-      v-if="editorOpen && editingEvent !== null"
-      :event="editingEvent"
-      :saving="saving"
-      :error="error"
-      :linked-notes="linkedNotes"
-      :linked-notes-loading="linkedNotesLoading"
-      :linked-notes-saving="linkedNotesSaving"
-      :linked-notes-error="linkedNotesError"
-      :linked-notes-saved-token="linkedNotesSavedToken"
-      @cancel="calendar.closeEditor()"
-      @save="onEditorSave"
-      @delete="onEditorDelete"
-      @skip="onEditorSkip"
-      @create-linked-note="onCreateLinkedNote"
-      @unlink-note="onUnlinkLinkedNote"
     />
 
     <BlockTaskPicker

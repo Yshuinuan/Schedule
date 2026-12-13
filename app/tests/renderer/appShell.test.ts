@@ -3,7 +3,9 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import App from '../../src/renderer/App.vue'
+import { useCalendarStore } from '../../src/renderer/stores/calendar'
 import { usePageStore } from '../../src/renderer/stores/page'
+import { FakeCalendarSource, TEST_DAY, makeFixedEvent, makeItem } from './testDoubles'
 
 function mountApp() {
   setActivePinia(createPinia())
@@ -63,6 +65,38 @@ describe('App：三页 v-show 保留各自状态', () => {
     expect(wrapper.find('[data-stub="calendar"]').attributes('style') ?? '').not.toContain(
       'display: none',
     )
+    wrapper.unmount()
+  })
+
+  it('日程对话框只在 App 挂一处：从白板侧打开也拿到 linkedNotes 并显示关联数', async () => {
+    setActivePinia(createPinia())
+    const calendar = useCalendarStore()
+    const source = new FakeCalendarSource()
+    source.linkedNotesResult = [
+      makeItem({ id: 'n1', kind: 'plain', bodyMd: '便签一' }),
+      makeItem({ id: 'n2', kind: 'task', title: '便签二' }),
+    ]
+    calendar.setSource(source)
+    const event = makeFixedEvent({ id: 'event-board', eventDay: TEST_DAY, title: '白板日程' })
+    calendar.openEditor(event)
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          BoardView: { template: '<div data-stub="board" />' },
+          CalendarView: { template: '<div data-stub="calendar" />' },
+          ResourcesView: { template: '<div data-stub="resources" />' },
+          SettingsView: { template: '<div data-stub="settings" />' },
+        },
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // 只有 App 这一处对话框，白板页里没有第二份。
+    expect(wrapper.findAll('[data-event-dialog]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-linked-note]')).toHaveLength(2)
+    await wrapper.find('[data-event-delete]').trigger('click')
+    expect(wrapper.find('[data-event-delete-confirm-text]').text()).toContain('关联 2 个便签')
+    expect(wrapper.find('[data-event-delete-confirm-text]').text()).toContain('不会删除')
     wrapper.unmount()
   })
 })

@@ -8,14 +8,13 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import type { BoardCardDto, Day, FixedEventDto, ItemDto, SaveEventInput, WorkLogInput } from '../../shared/api'
+import type { BoardCardDto, Day, FixedEventDto, ItemDto, WorkLogInput } from '../../shared/api'
 import BoardBackgroundEditor from '../components/BoardBackgroundEditor.vue'
 import BoardSchedule from '../components/BoardSchedule.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import DateNavigator from '../components/DateNavigator.vue'
 import DocumentCard from '../components/DocumentCard.vue'
 import DocumentDialog from '../components/DocumentDialog.vue'
-import EventFormDialog from '../components/EventFormDialog.vue'
 import NoteTray from '../components/NoteTray.vue'
 import StickyNoteCard from '../components/StickyNoteCard.vue'
 import TaskDetailPanel from '../components/TaskDetailPanel.vue'
@@ -87,12 +86,7 @@ const {
   boardDayRange,
   boardDayLoading,
   boardDayError,
-  editorOpen,
-  editingEvent,
-  saving: calendarSaving,
-  error: calendarError,
 } = storeToRefs(calendar)
-
 const scheduleRows = computed(() => boardScheduleRows(boardDayRange.value, currentDay.value))
 
 watch(
@@ -117,23 +111,6 @@ function onScheduleEvent(event: FixedEventDto): void {
 
 function onScheduleDeadline(itemId: string): void {
   void store.openDetail(itemId)
-}
-
-async function onEditorSave(input: SaveEventInput): Promise<void> {
-  await calendar.saveEvent(input)
-  await refreshBoardSchedule()
-}
-
-async function onEditorDelete(): Promise<void> {
-  if (editingEvent.value === null) return
-  await calendar.deleteEvent(editingEvent.value)
-  await refreshBoardSchedule()
-}
-
-async function onEditorSkip(): Promise<void> {
-  if (editingEvent.value === null) return
-  await calendar.skipEventOccurrence(editingEvent.value)
-  await refreshBoardSchedule()
 }
 
 /* ------------------------- 详情：期限与任务端排期 ------------------------- */
@@ -631,17 +608,6 @@ function onNext(): void {
         @overwrite="onDocumentOverwrite"
         @discard="onDocumentDiscard"
         @archive="onDocumentArchive"
-      />
-
-      <EventFormDialog
-        v-if="editorOpen && editingEvent !== null"
-        :event="editingEvent"
-        :saving="calendarSaving"
-        :error="calendarError"
-        @cancel="calendar.closeEditor()"
-        @save="onEditorSave"
-        @delete="onEditorDelete"
-        @skip="onEditorSkip"
       />
 
       <div
