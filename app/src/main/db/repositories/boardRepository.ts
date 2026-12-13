@@ -37,12 +37,15 @@ function mapCardRow(row: BoardCardRow): BoardCardDto {
   }
 }
 
-/** 幂等建白板行（`board.get` / `board.place` 首访日期时调用）。 */
-export function ensureBoardRow(db: SqliteDatabase, day: Day, createdAt: string): void {
-  db.prepare(
-    `INSERT INTO board (day, created_at) VALUES (?, ?)
+/** 幂等建白板行（`board.get` / `board.place` 首访日期时调用）；返回是否本次新建。 */
+export function ensureBoardRow(db: SqliteDatabase, day: Day, createdAt: string): boolean {
+  const changes = db
+    .prepare(
+      `INSERT INTO board (day, created_at) VALUES (?, ?)
      ON CONFLICT (day) DO NOTHING`,
-  ).run(day, createdAt)
+    )
+    .run(day, createdAt).changes
+  return changes > 0
 }
 
 /** 某日是否已有白板行（诊断 / 测试用）。 */

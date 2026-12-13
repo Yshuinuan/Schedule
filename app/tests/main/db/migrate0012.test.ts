@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase, TEST_DAY } from '../helpers/database'
 
 /**
- * 迁移 0012（event_note）：十二级迁移、关联表主键/唯一索引/外键就位。
+ * 迁移 0012（event_note）：十三级迁移、关联表主键/唯一索引/外键就位。
  */
 
 const cleanupTasks: Array<() => void> = []
@@ -19,7 +19,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0012：日程联建便签', () => {
-  it('十二级迁移成功；event_note 主键 (event_id,item_id)、item_id 唯一索引', async () => {
+  it('十三级迁移成功；event_note 主键 (event_id,item_id)、item_id 唯一索引', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -36,6 +36,7 @@ describe('迁移 0012：日程联建便签', () => {
       { version: 10 },
       { version: 11 },
       { version: 12 },
+        { version: 13 },
     ])
 
     const columns = (

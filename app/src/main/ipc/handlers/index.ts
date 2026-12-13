@@ -11,11 +11,14 @@ import { createCalendarService } from '../../services/calendarService'
 import { createDocumentService } from '../../services/documentService'
 import { createEventNoteService } from '../../services/eventNoteService'
 import { createItemService } from '../../services/itemService'
+import { createPresetService } from '../../services/presetService'
 import { createResourceService } from '../../services/resourceService'
 import { createSchedulingService } from '../../services/schedulingService'
 import { createSeriesService } from '../../services/seriesService'
+import { createSettingsService } from '../../services/settingsService'
 import { createSystemClock } from '../../services/clock'
 import { createItemActivityService } from '../../services/transitionService'
+import { createZoneService } from '../../services/zoneService'
 import { pickResourceFiles } from '../resourcePicker'
 import { registerAppHandlers } from './appHandlers'
 import { registerAiHandlers } from './aiHandlers'
@@ -29,6 +32,11 @@ import { registerItemHandlers } from './itemHandlers'
 import { registerResourceHandlers } from './resourceHandlers'
 import { registerSeriesHandlers } from './seriesHandlers'
 import { registerTimerHandlers } from './timerHandlers'
+import {
+  registerPresetHandlers,
+  registerSettingsHandlers,
+  registerZoneHandlers,
+} from './zoneHandlers'
 
 /**
  * IPC handler 登记点（阶段 1 由 P1 接管）。
@@ -70,6 +78,9 @@ export const registerAllHandlers = (): void => {
   registerSeriesHandlers(seriesService)
   registerCalendarHandlers(calendarService)
   registerEventHandlers(createEventNoteService({ db, clock }))
+  registerZoneHandlers(createZoneService({ db, clock }))
+  registerPresetHandlers(createPresetService({ db, clock }))
+  registerSettingsHandlers(createSettingsService({ db }))
   registerBlockHandlers(schedulingService)
   registerDocumentHandlers(documentService)
   registerResourceHandlers(resourceService)

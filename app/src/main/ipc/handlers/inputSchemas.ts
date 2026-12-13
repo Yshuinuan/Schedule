@@ -432,6 +432,45 @@ export const eventUnlinkNoteSchema = z.object({
   itemId: idSchema,
 })
 
+/** 分区入参（D1）：名称/颜色/相对坐标；服务层再做 trim 与夹紧。 */
+export const zoneInputSchema = z.object({
+  name: z.string().min(1, '分区名称不能为空').max(50, '分区名称不能超过 50 个字符'),
+  color: z.string().min(1, '分区颜色不能为空').max(32, '分区颜色过长'),
+  x: z.number(),
+  y: z.number(),
+  w: z.number().positive('分区宽度必须大于 0'),
+  h: z.number().positive('分区高度必须大于 0'),
+})
+
+/** `zone.list` 入参。 */
+export const zoneListSchema = z.object({ day: daySchema })
+
+/** `zone.replaceDay` 入参：整天整体替换（空数组=清空）。 */
+export const zoneReplaceDaySchema = z.object({
+  day: daySchema,
+  zones: z.array(zoneInputSchema).max(100, '一天最多 100 个分区'),
+})
+
+/** `preset.save` 入参：同名覆盖；只存分区属性。 */
+export const presetSaveSchema = z.object({
+  name: z.string().min(1, '预设名称不能为空').max(50, '预设名称不能超过 50 个字符'),
+  zones: z.array(zoneInputSchema).max(100, '预设最多 100 个分区'),
+})
+
+/** `preset.remove` 入参。 */
+export const presetRemoveSchema = z.object({ id: idSchema })
+
+/** `preset.applyToDay` 入参：presetId=null 清空该日分区。 */
+export const presetApplyToDaySchema = z.object({
+  presetId: idSchema.nullable(),
+  day: daySchema,
+})
+
+/** `settings.setDefaultPreset` 入参：null 清除默认。 */
+export const settingsSetDefaultPresetSchema = z.object({
+  presetId: idSchema.nullable(),
+})
+
 /** `resource.delete` 入参（expectedVersion 为契约预留字段，0008 的 resource 无版本列）。 */
 export const resourceDeleteSchema = z.object({
   resourceId: idSchema,

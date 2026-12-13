@@ -27,6 +27,8 @@ import {
   updateCardSize,
 } from '../db/repositories/boardRepository'
 import { listChangesForItems } from '../db/repositories/changeRepository'
+import { loadAppSettings } from '../db/repositories/settingsRepository'
+import { deleteZonesForDay, findPresetById, insertZone } from '../db/repositories/zoneRepository'
 import { findDocumentById } from '../db/repositories/documentRepository'
 import { findItemById, listItemsOnBoard, listParentTitlesForBoardDay, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
 import { listRepeatLabelsForBoardDay } from '../db/repositories/seriesRepository'
@@ -56,6 +58,22 @@ export type { CardRect } from './cardGeometry'
 /** 相对坐标保留 6 位小数（与 cardGeometry.clampCardRect 同精度，避免浮点尾巴）。 */
 function round6(value: number): number {
   return Math.round(value * 1e6) / 1e6
+}
+
+/**
+ * 首次建板时的默认预设初始化（调用方已在 board.get 事务内、并确认 board 行是本次插入的）。
+ * 复制预设分区为当日 zone 行（新 id、zOrder=index）；不触碰便签/卡片/其它日期。
+ */
+function applyDefaultPresetOnFirstBuild(db: SqliteDatabase, day: Day): void {
+  const { defaultPresetId } = loadAppSettings(db)
+  if (defaultPresetId === null) return
+  const preset = findPresetById(db, defaultPresetId)
+  // FK 保证默认预设存在；防御性处理已被外部改动的情况。
+  if (preset === null) return
+  deleteZonesForDay(db, day)
+  preset.zones.forEach((zone, index) => {
+    insertZone(db, { id: randomUUID(), day, ...zone, zOrder: index })
+  })
 }
 
 /** 白板服务对外接口。 */
@@ -109,7 +127,12 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
         if (day === clock.today()) {
           settleOverdueBoards(db, clock)
         }
-        ensureBoardRow(db, day, clock.now().toISOString())
+        const boardInserted = ensureBoardRow(db, day, clock.now().toISOString())
+        if (boardInserted) {
+          // 边界 ④：默认预设**只决定尚未建立的白板初始化**。
+          // 仅当本次 get 首次插入 board 行时复制；已有板（含用户手改过的分区）一律不重应用。
+          applyDefaultPresetOnFirstBuild(db, day)
+        }
         // 重复任务物化：与「首访建板」同一事务；幂等（已生成/被跳过的不再生成）。
         materializeRepeatTasksForDay(db, day, clock.now().toISOString())
         // 一次查出卡片与卡片对应事项；items 与 cards 同序，只含当日已上板事项。

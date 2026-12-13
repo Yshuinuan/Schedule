@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase, TEST_DAY } from '../helpers/database'
 
 /**
- * 迁移 0010（timer_daily_focus / app_settings）：十二级迁移成功、默认设置行与 CHECK 生效。
+ * 迁移 0010（timer_daily_focus / app_settings）：十三级迁移成功、默认设置行与 CHECK 生效。
  */
 
 const cleanupTasks: Array<() => void> = []
@@ -19,7 +19,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0010：番茄钟与设置', () => {
-  it('十二级迁移成功、两张表就位、app_settings 默认行已初始化', async () => {
+  it('十三级迁移成功、两张表就位、app_settings 默认行已初始化', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -36,6 +36,7 @@ describe('迁移 0010：番茄钟与设置', () => {
       { version: 10 },
         { version: 11 },
         { version: 12 },
+        { version: 13 },
     ])
 
     const columnNames = (table: string) =>
@@ -49,10 +50,19 @@ describe('迁移 0010：番茄钟与设置', () => {
       'rest_min',
       'sound_enabled',
       'animation_enabled',
+      'default_preset_id',
     ])
 
+    // 0013 追加 default_preset_id（ALTER）；0010 自身默认值不变。
     expect(db.prepare('SELECT * FROM app_settings').all()).toEqual([
-      { id: 1, focus_min: 25, rest_min: 5, sound_enabled: 1, animation_enabled: 1 },
+      {
+        id: 1,
+        focus_min: 25,
+        rest_min: 5,
+        sound_enabled: 1,
+        animation_enabled: 1,
+        default_preset_id: null,
+      },
     ])
   })
 

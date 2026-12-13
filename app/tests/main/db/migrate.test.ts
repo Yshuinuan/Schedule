@@ -63,15 +63,15 @@ function readTableNames(db: Database.Database): string[] {
 
 function appendMigration(sql: string): Migration {
   return {
-    version: 13,
+    version: 14,
     name: 'injected_failure',
     sql,
-    source: 'tests/fixtures/0013_injected_failure.sql',
+    source: 'tests/fixtures/0014_injected_failure.sql',
   }
 }
 
 describe('空库迁移', () => {
-  it('迁移成功：0001→…→0012 十二级、schema_migration 恰 12 行、checksum 为 sha256、备份已生成且可打开', async () => {
+  it('迁移成功：0001→…→0013 十三级、schema_migration 恰 13 行、checksum 为 sha256、备份已生成且可打开', async () => {
     const workspace = createWorkspace('schedule-p1-migrate-')
     const handle = trackHandle(workspace)
 
@@ -81,21 +81,21 @@ describe('空库迁移', () => {
     })
 
     expect(result.previousVersion).toBe(0)
-    expect(result.currentVersion).toBe(12)
-    expect(result.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
-    expect(currentSchemaVersion(handle.db)).toBe(12)
+    expect(result.currentVersion).toBe(13)
+    expect(result.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+    expect(currentSchemaVersion(handle.db)).toBe(13)
 
     const rows = handle.db
       .prepare('SELECT version, checksum, applied_at FROM schema_migration ORDER BY version')
       .all() as Array<{ version: number; checksum: string; applied_at: string }>
-    expect(rows).toHaveLength(12)
-    expect(rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    expect(rows).toHaveLength(13)
+    expect(rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
     for (const row of rows) {
       expect(row.checksum).toMatch(/^sha256:[0-9a-f]{64}$/)
       expect(Number.isNaN(Date.parse(row.applied_at))).toBe(false)
     }
 
-    // 0002–0012 的表与索引已就位。
+    // 0002–0013 的表与索引已就位。
     expect(readTableNames(handle.db)).toEqual(
       expect.arrayContaining([
         'task_change',
@@ -121,6 +121,9 @@ describe('空库迁移', () => {
         'memory_candidate',
         'daily_brief',
         'event_note',
+        'zone',
+        'zone_preset',
+        'zone_preset_zone',
       ]),
     )
     const indexNames = (
@@ -164,7 +167,7 @@ describe('空库迁移', () => {
     }
   })
 
-  it('重复执行迁移幂等：不再应用、不再备份、登记仍为 12 行', async () => {
+  it('重复执行迁移幂等：不再应用、不再备份、登记仍为 13 行', async () => {
     const workspace = createWorkspace('schedule-p1-migrate-')
     const handle = trackHandle(workspace)
 
@@ -173,7 +176,7 @@ describe('空库迁移', () => {
       backupDir: workspace.backupDir,
     })
     const backupsAfterFirst = backupFiles(workspace.backupDir)
-    expect(first.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    expect(first.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
 
     const second = await runMigrations(handle.db, {
       migrations: loadBundledMigrations(),
@@ -182,11 +185,11 @@ describe('空库迁移', () => {
 
     expect(second.appliedVersions).toEqual([])
     expect(second.backupPath).toBeNull()
-    expect(second.currentVersion).toBe(12)
+    expect(second.currentVersion).toBe(13)
     expect(backupFiles(workspace.backupDir)).toEqual(backupsAfterFirst)
     expect(
       handle.db.prepare('SELECT COUNT(*) AS count FROM schema_migration').get(),
-    ).toEqual({ count: 12 })
+    ).toEqual({ count: 13 })
   })
 
   it('迁移后可建 FTS5 虚拟表（阶段 0 搜索能力探针）', async () => {
@@ -294,6 +297,7 @@ describe('版本守护', () => {
       realTen,
       realEleven,
       realTwelve,
+      realThirteen,
     ] = loadBundledMigrations()
     const tampered: Migration = { ...real, sql: `${real.sql}\n-- 已交付迁移被改动\n` }
 
@@ -312,6 +316,7 @@ describe('版本守护', () => {
           realTen,
           realEleven,
           realTwelve,
+          realThirteen,
         ],
         backupDir: workspace.backupDir,
       }),
@@ -322,7 +327,7 @@ describe('版本守护', () => {
     })
 
     expect(handle.db.prepare('SELECT COUNT(*) AS count FROM schema_migration').get()).toEqual({
-      count: 12,
+      count: 13,
     })
     expect(backupFiles(workspace.backupDir)).toEqual(backupsBefore)
   })
@@ -337,14 +342,14 @@ describe('版本守护', () => {
 
     handle.db
       .prepare('INSERT INTO schema_migration (version, checksum, applied_at) VALUES (?, ?, ?)')
-      .run(13, 'sha256:future', '2026-12-10T02:00:00.000Z')
+      .run(14, 'sha256:future', '2026-12-10T02:00:00.000Z')
 
     await expect(
       runMigrations(handle.db, {
         migrations: loadBundledMigrations(),
         backupDir: workspace.backupDir,
       }),
-    ).rejects.toMatchObject({ name: 'MigrationError', code: 'DB_NEWER_THAN_APP', version: 13 })
+    ).rejects.toMatchObject({ name: 'MigrationError', code: 'DB_NEWER_THAN_APP', version: 14 })
   })
 
   it('已登记版本在当前程序没有对应迁移文件时拒绝启动', async () => {
@@ -367,15 +372,16 @@ describe('版本守护', () => {
       realNine,
       realTen,
       realEleven,
+      realTwelve,
     ] = loadBundledMigrations()
-    const fakeThirteen: Migration = {
-      version: 13,
-      name: 'future_thirteen',
-      sql: 'CREATE TABLE future_thirteen (id TEXT);',
-      source: 'migrations/0013_future_thirteen.sql',
+    const fakeFourteen: Migration = {
+      version: 14,
+      name: 'future_fourteen',
+      sql: 'CREATE TABLE future_fourteen (id TEXT);',
+      source: 'migrations/0014_future_fourteen.sql',
     }
 
-    // 程序“升级”到只有 0001–0011 + 未来 0013、丢了已登记的 0012：拒绝启动。
+    // 程序“升级”到只有 0001–0012 + 未来 0014、丢了已登记的 0013：拒绝启动。
     const error = await runMigrations(handle.db, {
       migrations: [
         realOne,
@@ -389,14 +395,15 @@ describe('版本守护', () => {
         realNine,
         realTen,
         realEleven,
-        fakeThirteen,
+        realTwelve,
+        fakeFourteen,
       ],
       backupDir: workspace.backupDir,
     }).catch((caught: unknown) => caught)
 
     expect(error).toBeInstanceOf(MigrationError)
     expect((error as MigrationError).code).toBe('MIGRATION_RECORD_MISSING')
-    expect((error as MigrationError).version).toBe(12)
+    expect((error as MigrationError).version).toBe(13)
   })
 })
 
@@ -418,7 +425,7 @@ describe('迁移失败可恢复', () => {
       "INSERT INTO item (id, kind, body_md, origin_day) VALUES ('item-a', 'plain', '迁移前原数据', '2026-12-10')",
     ).run()
 
-    // 第二次：程序新增了一个必然失败的迁移（测试内构造 v13，模拟后续迁移写坏）。
+    // 第二次：程序新增了一个必然失败的迁移（测试内构造 v14，模拟后续迁移写坏）。
     const failing = appendMigration(`
       CREATE TABLE injected_probe (id TEXT NOT NULL);
       INSERT INTO table_that_does_not_exist (id) VALUES ('boom');
@@ -432,12 +439,12 @@ describe('迁移失败可恢复', () => {
 
     expect(error).toBeInstanceOf(MigrationError)
     expect((error as MigrationError).code).toBe('APPLY_FAILED')
-    expect((error as MigrationError).version).toBe(13)
+    expect((error as MigrationError).version).toBe(14)
     expect((error as MigrationError).message).toContain('已回滚')
 
-    // 回滚证据：登记表仍只有 v1–v12；失败迁移的 DDL 没有残留；原数据可读。
-    expect(db.prepare('SELECT COUNT(*) AS count FROM schema_migration').get()).toEqual({ count: 12 })
-    expect(currentSchemaVersion(db)).toBe(12)
+    // 回滚证据：登记表仍只有 v1–v13；失败迁移的 DDL 没有残留；原数据可读。
+    expect(db.prepare('SELECT COUNT(*) AS count FROM schema_migration').get()).toEqual({ count: 13 })
+    expect(currentSchemaVersion(db)).toBe(13)
     expect(readTableNames(db)).not.toContain('injected_probe')
     expect(db.prepare('SELECT body_md FROM item WHERE id = ?').get('item-a')).toEqual({
       body_md: '迁移前原数据',

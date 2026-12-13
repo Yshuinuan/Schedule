@@ -44,10 +44,17 @@ import {
   saveDocumentSchema,
   saveEventSchema,
   seriesSkipSchema,
+  presetApplyToDaySchema,
+  presetRemoveSchema,
+  presetSaveSchema,
+  settingsSetDefaultPresetSchema,
   timerDurationsSchema,
   timerTogglesSchema,
   transitionSchema,
   updateDeadlineSchema,
+  zoneInputSchema,
+  zoneListSchema,
+  zoneReplaceDaySchema,
 } from '../../../src/main/ipc/handlers/inputSchemas'
 
 /**
@@ -745,6 +752,47 @@ describe('item.updateDeadline 入参 schema', () => {
     expect(updateDeadlineSchema.safeParse({ itemId: '', dueDay: null, expectedVersion: 1 }).success).toBe(
       false,
     )
+  })
+})
+
+describe('zone.* / preset.* / settings.* 入参 schema（D1）', () => {
+  const zone = { name: '工作', color: '#3366FF', x: 0.1, y: 0.1, w: 0.4, h: 0.5 }
+
+  it('zoneInput：名称/颜色/相对坐标；w/h 必须为正数', () => {
+    expect(zoneInputSchema.safeParse(zone).success).toBe(true)
+    expect(zoneInputSchema.safeParse({ ...zone, name: '' }).success).toBe(false)
+    expect(zoneInputSchema.safeParse({ ...zone, name: 'x'.repeat(51) }).success).toBe(false)
+    expect(zoneInputSchema.safeParse({ ...zone, color: '' }).success).toBe(false)
+    expect(zoneInputSchema.safeParse({ ...zone, w: 0 }).success).toBe(false)
+    expect(zoneInputSchema.safeParse({ ...zone, h: -1 }).success).toBe(false)
+    expect(zoneInputSchema.safeParse({ ...zone, x: Number.NaN }).success).toBe(false)
+  })
+
+  it('zone.list 需要合法 day；zone.replaceDay 接受空数组/多分区、拒绝非法日期', () => {
+    expect(zoneListSchema.safeParse({ day: '2026-12-10' }).success).toBe(true)
+    expect(zoneListSchema.safeParse({ day: '2026-02-30' }).success).toBe(false)
+    expect(zoneReplaceDaySchema.safeParse({ day: '2026-12-10', zones: [] }).success).toBe(true)
+    expect(
+      zoneReplaceDaySchema.safeParse({ day: '2026-12-10', zones: [zone, { ...zone, name: '休息' }] })
+        .success,
+    ).toBe(true)
+    expect(zoneReplaceDaySchema.safeParse({ day: '2026-12-10', zones: [{ ...zone, w: 0 }] }).success).toBe(
+      false,
+    )
+  })
+
+  it('preset.save 名称 1–50；preset.remove/applyToDay 与 settings 的 null 语义', () => {
+    expect(presetSaveSchema.safeParse({ name: '学习', zones: [zone] }).success).toBe(true)
+    expect(presetSaveSchema.safeParse({ name: '', zones: [] }).success).toBe(false)
+    expect(presetSaveSchema.safeParse({ name: 'x'.repeat(51), zones: [] }).success).toBe(false)
+    expect(presetRemoveSchema.safeParse({ id: 'p-1' }).success).toBe(true)
+    expect(presetRemoveSchema.safeParse({ id: '' }).success).toBe(false)
+    expect(presetApplyToDaySchema.safeParse({ presetId: null, day: '2026-12-10' }).success).toBe(true)
+    expect(presetApplyToDaySchema.safeParse({ presetId: 'p-1', day: '2026-12-10' }).success).toBe(true)
+    expect(presetApplyToDaySchema.safeParse({ presetId: 'p-1', day: 'bad' }).success).toBe(false)
+    expect(settingsSetDefaultPresetSchema.safeParse({ presetId: null }).success).toBe(true)
+    expect(settingsSetDefaultPresetSchema.safeParse({ presetId: 'p-1' }).success).toBe(true)
+    expect(settingsSetDefaultPresetSchema.safeParse({}).success).toBe(false)
   })
 })
 
