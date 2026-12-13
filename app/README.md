@@ -379,10 +379,17 @@ app/
     2. **写操作必须先预览、用户确认后才执行**；查询与页面导航可直接执行。
     3. `confirm` 必须按**预览锁定的版本**执行——目标被改过 → `STALE_VERSION` 并要求重新预览；
        **同一操作 ID（stepId）重放返回同一结果（幂等）**，不同载荷复用同一 ID → `INVALID_INPUT`。
-  - `AiToolName` 只有 10 个（覆盖已有能力，不含删除资源/批量操作）：`board.get`、`calendar.range`、
-    `item.listTray`、`item.createPlainNote`、`item.createTask`、`item.transition`、`item.record`、
-    `block.save`、`resource.search`、`document.create`。
-    前四个查询可直执行；其余写操作生成 `AiPlanDto` 待 `ai.confirm`（省略 `stepIds` = 全部 pending）。
+  - **工具清单（`AiToolName`，共 15 个；E 波验收 #7 扩展）**：
+    - **查询类（可直接执行，无需确认）**：`board.get`、`calendar.range`、`item.listTray`、`resource.search`；
+    - **写类（必须先生成 `pending` 计划、用户确认后才执行）**：`item.createPlainNote`、`item.createTask`、
+      `item.transition`、`item.record`、`block.save`、`document.create`、`calendar.saveEvent`、
+      `calendar.deleteEvent`、`event.createLinkedNote`、`resource.link`、`resource.unlink`。
+      前四个查询可直执行；写操作生成 `AiPlanDto` 待 `ai.confirm`（省略 `stepIds` = 全部 pending）。
+    - **写类预览约定**：`preview` 必须含目标当前 `expectedVersion`（**新建类为 `null`**）与人类可读的
+      `before` / `after`；`calendar.deleteEvent` 额外带 **`linkedNoteCount`**（R23：删日程前要知道影响几张联建便签）。
+    - 新增工具**只调用既有业务服务**（与 IPC 命令同一套，不新写 SQL、不绕过版本锁）；
+      `calendar.deleteEvent` 仍遵 R23（不删联建便签）。
+    - **不提供删除资源工具**（破坏性过大，单独决策，不进本轮）：`resource.delete` **不是**合法 `AiToolName`。
   - 类型：`ChatMessageDto`（seq 升序、`requestState: 'done'|'failed'|'pending'`、`planId`）、
     `AiPlanDto { id, messageId, state: 'pending'|'done'|'partial'|'cancelled', steps }`、
     `AiStepDto { id, planId, ordinal, tool, argsPreview, preview, state, errorMessage }`、

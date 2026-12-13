@@ -524,22 +524,52 @@ export interface ChatMessageDto {
 }
 
 /**
- * AI 可调用的工具名（**只有这 10 个**：覆盖已有能力，不包含删除资源/批量操作等未稳定语义的工具）。
- * 写操作：`item.createPlainNote` / `item.createTask` / `item.transition` / `item.record` / `block.save` /
- * `document.create` → **必须预览 + 用户确认**后执行；
- * 查询：`board.get` / `calendar.range` / `item.listTray` / `resource.search` → 可直接执行。
+ * AI 可调用的工具名（**共 15 个**，按「查询 / 写」两组；E 波验收 #7 扩展）。
+ *
+ * **查询类（可直接执行，无需确认）**：
+ * - `board.get`：读某日白板（事项卡/文档卡）；
+ * - `calendar.range`：读日历区间（日程/截止/弹性块）；
+ * - `item.listTray`：读便签框；
+ * - `resource.search`：检索资源库。
+ *
+ * **写类（必须先生成 `pending` 计划、用户确认后才执行；不接受"直接执行"）**：
+ * - `item.createPlainNote`（新建便签）
+ * - `item.createTask`（新建任务）
+ * - `item.transition`（改任务状态）
+ * - `item.record`（记投入/复盘）
+ * - `block.save`（新建/改弹性块）
+ * - `document.create`（新建文档）
+ * - `calendar.saveEvent`（新建/改期固定日程；复用既有 `calendar.saveEvent` 命令）
+ * - `calendar.deleteEvent`（删除单次日程；复用既有命令；**仍遵 R23：不删联建便签**）
+ * - `event.createLinkedNote`（给日程联建便签；复用既有命令）
+ * - `resource.link`（资源关联到事项；复用既有命令）
+ * - `resource.unlink`（解除资源关联；复用既有命令）
+ *
+ * 约束：
+ * 1. 新增工具**只允许调用既有业务服务**（与 IPC 命令同一套 service），**不新写 SQL**、不绕过版本锁；
+ * 2. 写类工具在 `preview` 里必须带**目标当前 `expectedVersion`**（新建类为 `null`）以及人类可读的
+ *    `before` / `after`；`calendar.deleteEvent` 的 preview **额外带 `linkedNoteCount`**
+ *    （R23：删除前要知道会影响几张联建便签，便于 UI 提示）；
+ * 3. **不提供删除资源工具**（破坏性过大，需单独决策，不进本轮）；`resource.delete` 不是合法 `AiToolName`。
  */
 export type AiToolName =
+  // 查询类（直接执行）
   | 'board.get'
   | 'calendar.range'
   | 'item.listTray'
+  | 'resource.search'
+  // 写类（预览 + 确认后执行）
   | 'item.createPlainNote'
   | 'item.createTask'
   | 'item.transition'
   | 'item.record'
   | 'block.save'
-  | 'resource.search'
-  | 'document.create';
+  | 'document.create'
+  | 'calendar.saveEvent'
+  | 'calendar.deleteEvent'
+  | 'event.createLinkedNote'
+  | 'resource.link'
+  | 'resource.unlink';
 
 /**
  * 计划中的一步（一个工具调用）。
@@ -547,6 +577,8 @@ export type AiToolName =
  *   （幂等，p1r 用操作表记录已执行结果）；不同载荷复用同一 ID → `INVALID_INPUT`。
  * - `argsPreview` 是人类可读的一行摘要；`preview` 是拟议变更（前后值 + 用于版本锁定的 `expectedVersion` 等）。
  * - `state='pending'` 表示等待用户确认；查询类步骤可直接 `running→done`。
+ * - **`preview` 形状约定（写类工具）**：必须包含 `expectedVersion`（目标当前版本；**新建类为 `null`**）
+ *   与人类可读的 `before` / `after`；`calendar.deleteEvent` 额外含 `linkedNoteCount`（该日程的联建便签数）。
  */
 export interface AiStepDto {
   id: string;
@@ -554,7 +586,7 @@ export interface AiStepDto {
   ordinal: number;
   tool: AiToolName;
   argsPreview: string;               // 人类可读的一行摘要（如「把『复习』标记完成于 12-13」）
-  preview: Record<string, unknown>;  // 拟议变更（前后值；confirm 按这里锁定的版本执行）
+  preview: Record<string, unknown>;  // 拟议变更（写类：expectedVersion + before/after；deleteEvent 另带 linkedNoteCount）
   state: 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
   errorMessage: string | null;
 }
