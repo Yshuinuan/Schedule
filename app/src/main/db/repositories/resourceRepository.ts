@@ -169,6 +169,26 @@ export function listResourceRows(db: SqliteDatabase): ResourceDto[] {
   return rows.map(mapResourceJoinRow)
 }
 
+/**
+ * 按**事项**反查其关联的全部资源（`listLinks` 的反方向；任务卡「关联资源 · N」用）。
+ * 排序 `created_at ASC, id ASC`（稳定）；`linkedItemCount` 与 `resource.list` 同口径
+ * （统计该资源的全部事项关联数，含归档事项）。
+ */
+export function listResourceRowsForItem(
+  db: SqliteDatabase,
+  itemId: string,
+): ResourceDto[] {
+  const rows = db
+    .prepare(
+      `${RESOURCE_JOIN_SQL}
+       JOIN item_resource ir_link ON ir_link.resource_id = r.id
+       WHERE ir_link.item_id = ?
+       ORDER BY r.created_at ASC, r.id ASC`,
+    )
+    .all(itemId) as ResourceJoinRow[]
+  return rows.map(mapResourceJoinRow)
+}
+
 /** 按 id 取资源（含关联数）；不存在返回 null。 */
 export function findResourceById(db: SqliteDatabase, resourceId: string): ResourceDto | null {
   const row = db

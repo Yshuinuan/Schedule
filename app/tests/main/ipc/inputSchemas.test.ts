@@ -31,6 +31,7 @@ import {
   linkResourceSchema,
   resourceAddUrlSchema,
   resourceDeleteSchema,
+  resourceListForItemSchema,
   resourceListLinksSchema,
   resourceListSchema,
   resourceSearchSchema,
@@ -661,6 +662,8 @@ describe('resource.* 入参 schema', () => {
     expect(resourceSearchSchema.safeParse({ query: '复习', filter: 'video' }).success).toBe(false)
     expect(resourceListLinksSchema.safeParse({ resourceId: 'r-1' }).success).toBe(true)
     expect(resourceListLinksSchema.safeParse({ resourceId: '' }).success).toBe(false)
+    expect(resourceListForItemSchema.safeParse({ itemId: 'i-1' }).success).toBe(true)
+    expect(resourceListForItemSchema.safeParse({ itemId: '' }).success).toBe(false)
     expect(resourceDeleteSchema.safeParse({ resourceId: 'r-1' }).success).toBe(true)
     expect(resourceDeleteSchema.safeParse({ resourceId: 'r-1', expectedVersion: 0 }).success).toBe(
       false,

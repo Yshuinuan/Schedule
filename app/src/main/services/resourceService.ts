@@ -26,6 +26,7 @@ import {
   insertResource,
   linkItemResource,
   listResourceRows,
+  listResourceRowsForItem,
   unlinkItemResource,
   type AssetRecord,
 } from '../db/repositories/resourceRepository'
@@ -71,6 +72,8 @@ export interface ResourceService {
   search(input: { query: string; filter?: ResourceFilter }): ResourceSearchHitDto[]
   /** 资源被哪些事项/文档卡引用（含归档；供解除关联与删除前核对）。 */
   listLinks(input: { resourceId: string }): ResourceLinkDto[]
+  /** 按事项反查其关联的全部资源（`listLinks` 的反方向；无关联=空数组，事项不存在=INVALID_INPUT）。 */
+  listForItem(input: { itemId: string }): ResourceDto[]
   link(input: LinkResourceInput): void
   unlink(input: LinkResourceInput): void
   /** 删除资源；有引用 → REFERENCED（非破坏性，库不变），零引用才删并回收副本。 */
@@ -465,6 +468,15 @@ export function createResourceService({
     listLinks(input) {
       const resource = requireResource(input.resourceId)
       return collectImpact(resource).links
+    },
+
+    listForItem(input) {
+      // 归档事项**仍存在**，正常返回其资源（不按 archived 过滤）；
+      // 只有物理删除/不存在才报 INVALID_INPUT；无关联返回空数组，不是错误。
+      if (findItemById(db, input.itemId) === null) {
+        throwAppError('INVALID_INPUT', '事项不存在，可能已被永久删除，请刷新后重试', false)
+      }
+      return listResourceRowsForItem(db, input.itemId)
     },
 
     delete(input) {

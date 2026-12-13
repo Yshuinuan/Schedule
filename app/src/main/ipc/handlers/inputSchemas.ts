@@ -388,6 +388,11 @@ export const resourceListLinksSchema = z.object({
   resourceId: idSchema,
 })
 
+/** `resource.listForItem` 入参：按事项反查其关联资源。 */
+export const resourceListForItemSchema = z.object({
+  itemId: idSchema,
+})
+
 /** `resource.delete` 入参（expectedVersion 为契约预留字段，0008 的 resource 无版本列）。 */
 export const resourceDeleteSchema = z.object({
   resourceId: idSchema,

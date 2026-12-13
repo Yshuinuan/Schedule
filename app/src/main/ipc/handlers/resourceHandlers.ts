@@ -7,6 +7,7 @@ import {
   linkResourceSchema,
   resourceAddUrlSchema,
   resourceDeleteSchema,
+  resourceListForItemSchema,
   resourceListLinksSchema,
   resourceListSchema,
   resourceSearchSchema,
@@ -28,6 +29,9 @@ export function registerResourceHandlers(resourceService: ResourceService): void
   )
   registerHandler(CHANNELS.resource.listLinks, resourceListLinksSchema, (input) =>
     resourceService.listLinks(input),
+  )
+  registerHandler(CHANNELS.resource.listForItem, resourceListForItemSchema, (input) =>
+    resourceService.listForItem(input),
   )
   registerHandler(CHANNELS.resource.link, linkResourceSchema, (input) =>
     resourceService.link(input),
