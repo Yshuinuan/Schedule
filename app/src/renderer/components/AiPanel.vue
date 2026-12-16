@@ -438,31 +438,21 @@ onMounted(() => {
 
 <style scoped>
 .ai-dock {
-  pointer-events: none;
+  display: contents;
 }
 
 .ai-entry {
-  position: fixed;
-  right: calc(var(--space-group) + 180px);
-  bottom: var(--space-group);
-  z-index: 61;
-  display: flex;
-  width: 36px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--hit-area-min);
+  height: var(--hit-area-min);
   padding: 0;
-  border: 1px solid var(--color-glass-border);
-  border-radius: 8px;
-  background: var(--color-glass-fill);
-  color: var(--color-muted);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(6px);
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-ink);
   cursor: pointer;
-  pointer-events: auto;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
 }
 
 .ai-entry:hover {
@@ -485,7 +475,7 @@ onMounted(() => {
   position: fixed;
   top: var(--space-group);
   right: var(--space-group);
-  bottom: calc(var(--space-group) + 112px);
+  bottom: var(--dock-clearance);
   z-index: 56;
   display: flex;
   width: min(380px, calc(100vw - 32px));
@@ -806,11 +796,9 @@ onMounted(() => {
 @media (max-width: 1100px) {
   .ai-panel {
     width: min(360px, calc(100vw - 24px));
-    bottom: calc(var(--space-group) + 112px);
+    bottom: var(--dock-clearance);
   }
 
-  .ai-entry {
-    right: calc(var(--space-group) + 180px);
-  }
+
 }
 </style>

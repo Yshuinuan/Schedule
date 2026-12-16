@@ -28,6 +28,23 @@ describe('calendar store：白板今日日程单独拉当天区间', () => {
     expect(store.boardDayError).toBeNull()
   })
 
+  it('快速切日时，旧请求失败不能清空新日期的日程', async () => {
+    setActivePinia(createPinia())
+    const store = useCalendarStore()
+    const source = new FakeCalendarSource()
+    store.setSource(source)
+    let rejectOld!: (error: Error) => void
+    const delayed = new Promise<never>((_, reject) => { rejectOld = reject })
+    source.rangeImpl = () => delayed
+    const first = store.loadBoardDay('2026-01-01')
+    source.rangeImpl = async () => ({ startDay: TEST_DAY, endDay: TEST_DAY, events: [], blocks: [], deadlines: [] })
+    await store.loadBoardDay(TEST_DAY)
+    rejectOld(new Error('旧请求失败'))
+    await first
+    expect(store.boardDayRange?.startDay).toBe(TEST_DAY)
+    expect(store.boardDayError).toBeNull()
+  })
+
   it('失败时就地记录错误，不抛给页面', async () => {
     setActivePinia(createPinia())
     const store = useCalendarStore()

@@ -7,7 +7,7 @@ import { makeBookSummary, makeChild } from './testDoubles'
 
 function makeChildren(): ItemDto[] {
   return [
-    makeItemChild('c1', '第一章'),
+    { ...makeItemChild('c1', '第一章'), estimateMin: 45 },
     makeItemChild('c2', '第二章'),
     makeItemChild('c3', '第三章'),
   ]
@@ -63,7 +63,7 @@ describe('BookStackView：本内叠放', () => {
     expect(strips[1].text()).toContain('第三章')
     // 最上层是完整纸面：标题、本名小字、属性行都在。
     expect(wrapper.find('[data-book-front] [data-note-parent]').text()).toBe('数学复习')
-    expect(wrapper.find('[data-book-front] [data-task-attrs]').exists()).toBe(true)
+    expect(wrapper.get('[data-book-front] [data-task-attrs]').text()).toBe('预计 · 45 分钟')
   })
 
   it('点后层标题翻到最前，原前页按原顺序回落；只浏览不写库', async () => {

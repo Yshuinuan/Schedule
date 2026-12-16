@@ -40,9 +40,7 @@ const emit = defineEmits<{
 }>()
 
 /** 每层标题条露出高度（自定数值，视觉稿未给）。 */
-const STRIP_HEIGHT = 28
 /** 层间左侧错位（自定数值）。 */
-const STRIP_INDENT = 6
 
 const frontId = ref<string>(props.children[0]?.id ?? '')
 const newChildTitle = ref('')
@@ -216,13 +214,12 @@ function closeConfirm(): void {
     <div v-if="front !== null" class="book-stack" data-book-stack>
       <div class="book-stack__strips">
         <button
-          v-for="(child, index) in strips"
+          v-for="child in strips"
           :key="child.id"
           class="book-stack__strip"
           :class="{ 'is-done': child.status === 'done' }"
           :data-book-strip="child.id"
           type="button"
-          :style="{ top: `${index * STRIP_HEIGHT}px`, left: `${index * STRIP_INDENT}px` }"
           @pointerdown.stop
           @click="onStripClick(child)"
         >
@@ -233,7 +230,6 @@ function closeConfirm(): void {
       <div
         class="book-stack__front"
         data-book-front
-        :style="{ paddingTop: `${strips.length * STRIP_HEIGHT}px` }"
         @pointerdown="onFrontPointerDown"
       >
         <div class="book-stack__paper">
@@ -395,7 +391,7 @@ function closeConfirm(): void {
 .book-view__archive-hint {
   margin: 0 0 6px;
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.6;
 }
 
@@ -446,13 +442,13 @@ function closeConfirm(): void {
 .book-view__due {
   margin: 0 0 6px;
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-aux);
 }
 
 .book-view__on-board {
   margin: 0 0 6px;
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.5;
 }
 
@@ -480,21 +476,22 @@ function closeConfirm(): void {
 }
 
 .book-stack__strips {
-  position: relative;
+  display: grid;
+  padding: 0 6px;
 }
 
 .book-stack__strip {
-  position: absolute;
-  top: 0;
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  width: calc(100% - 18px);
-  height: 26px;
+  width: 100%;
+  min-width: 0;
+  height: var(--hit-area-min);
   padding: 0 8px;
   border: 1px solid rgba(48, 66, 71, 0.2);
   border-radius: 3px 4px 0 0;
-  background: var(--color-task-blue);
+  background: var(--color-subtask-purple);
   color: var(--color-ink);
   text-align: left;
   cursor: pointer;
@@ -522,7 +519,7 @@ function closeConfirm(): void {
 .book-stack__strip-status {
   flex: none;
   color: var(--color-muted);
-  font-size: 10px;
+  font-size: var(--text-aux);
 }
 
 .book-stack__front {

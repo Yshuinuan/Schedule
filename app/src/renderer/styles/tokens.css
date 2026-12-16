@@ -17,6 +17,11 @@
 
   /* 字体与字号 */
   --font-sans: 'Microsoft YaHei', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --font-display: 'Bahnschrift', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Cascadia Mono', 'Consolas', monospace;
+  --signal: #e3f53d;
+  --display-ink: #21373c;
+  --glass-print: 0 1px 0 #fff, 0 0 8px rgba(78, 159, 164, 0.15);
   --font-hand: 'KaiTi', 'STKaiti', 'Kaiti SC', 'FangSong', 'Microsoft YaHei', sans-serif;
   --text-page-title: 20px;
   --text-panel-title: 16px;
@@ -47,8 +52,44 @@
   --color-hover-fill: rgba(53, 101, 89, 0.08);
   --color-accent-soft: rgba(53, 101, 89, 0.14);
   --color-overlay: rgba(48, 66, 71, 0.22);
-  --shadow-note: 0 2px 6px rgba(48, 66, 71, 0.16), 0 1px 2px rgba(48, 66, 71, 0.1);
+  --shadow-note: 0 1px 1px #24383b18, 0 5px 6px -3px #24383b35;
   --board-inset: 10px;
-  --note-rotate: -0.5deg;
+  --dock-height: calc(var(--hit-area-min) + 12px);
   --tray-width: 300px;
+}
+
+/* 板面印字和刻度共用同一个对比度。 */
+.board__brand,
+.calendar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--display-ink);
+  font: 600 15px/22px var(--font-display);
+  text-shadow: var(--glass-print);
+}
+
+.board__brand::before,
+.calendar__brand::before {
+  width: 24px;
+  height: 18px;
+  background: linear-gradient(90deg, var(--display-ink) 28%, transparent 28% 36%, var(--display-ink) 36% 64%, transparent 64% 72%, var(--signal) 72%);
+  transform: skewX(-22deg);
+  content: '';
+}
+
+.note__paper::before,
+.doc-card::before {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, #23373f10, transparent 13%);
+  pointer-events: none;
+  content: '';
+}
+
+.note--board:hover .note__paper,
+.doc-card:hover {
+  box-shadow: 0 6px 9px -3px #23373f40;
 }

@@ -212,17 +212,21 @@ export const useCalendarStore = defineStore('calendar', () => {
    * 白板左侧「今日日程」：只查当天（startDay=endDay），不碰日历页 range；
    * 与日历页共用同一 CalendarDataSource，不新增 IPC。
    */
+  let boardRequest = 0
   async function loadBoardDay(day: Day): Promise<void> {
+    const request = ++boardRequest
     boardDay.value = day
     boardDayLoading.value = true
     boardDayError.value = null
     try {
-      boardDayRange.value = await dataSource.range({ startDay: day, endDay: day })
+      const next = await dataSource.range({ startDay: day, endDay: day })
+      if (request === boardRequest) boardDayRange.value = next
     } catch (caught) {
+      if (request !== boardRequest) return
       boardDayError.value = mapCalendarError(caught)
       boardDayRange.value = null
     } finally {
-      boardDayLoading.value = false
+      if (request === boardRequest) boardDayLoading.value = false
     }
   }
 
@@ -240,10 +244,16 @@ export const useCalendarStore = defineStore('calendar', () => {
   }
 
   /** 默认周视图；用于「返回日历」或首次进入。 */
+  let previousWeek: Day | undefined
   function setView(next: CalendarViewMode): void {
     if (view.value === next) return
     view.value = next
-    if (next === 'month') anchorDay.value = startOfMonth(anchorDay.value)
+    if (next === 'month') {
+      previousWeek = anchorDay.value
+      anchorDay.value = startOfMonth(anchorDay.value)
+    } else if (previousWeek && startOfMonth(previousWeek) === anchorDay.value) {
+      anchorDay.value = previousWeek
+    }
     void load()
   }
 

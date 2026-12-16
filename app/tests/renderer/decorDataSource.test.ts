@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createIpcDecorDataSource } from '../../src/renderer/data/decorIpcDataSource'
 import { createMemoryDecorDataSource } from '../../src/renderer/data/decorMemoryDataSource'
@@ -24,7 +24,12 @@ describe('decorIpcDataSource：三条命令', () => {
 })
 
 describe('decorMemoryDataSource：跨日版本与图片只建 asset', () => {
+  afterEach(() => { vi.useRealTimers() })
+
   it('pickImage 返回 asset://，saveToday 写今天版本，历史读取更早版本', async () => {
+    vi.useFakeTimers()
+    // 当地凌晨 00:15，上海时区此时 UTC 仍是前一天。
+    vi.setSystemTime(new Date(2026, 11, 14, 0, 15))
     const source = createMemoryDecorDataSource()
     const picked = await source.pickImage()
     expect(picked.url.startsWith('asset://')).toBe(true)
@@ -35,7 +40,13 @@ describe('decorMemoryDataSource：跨日版本与图片只建 asset', () => {
     ])
     expect(saved[0]?.zOrder).toBe(0)
     expect(saved[0]?.url).toBe(picked.url)
-    expect((await source.list('2026-12-14')).length).toBeGreaterThan(0)
+    expect(await source.list('2026-12-13')).toEqual([])
+    expect(await source.list('2026-12-14')).toEqual(saved)
+    vi.setSystemTime(new Date(2026, 11, 15, 0, 15))
+    expect(await source.list('2026-12-15')).toEqual(saved)
+    const changed = await source.saveToday([{ ...saved[0]!, x: 0.5 }])
+    expect(await source.list('2026-12-15')).toEqual(changed)
+    expect(await source.list('2026-12-14')).toEqual(saved)
     expect(await source.list('2020-01-01')).toEqual([])
   })
 })

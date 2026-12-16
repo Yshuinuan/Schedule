@@ -63,20 +63,22 @@ const emit = defineEmits<{
 .date-navigator {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   justify-content: center;
 }
 
 .date-navigator__label {
   margin: 0;
   color: var(--color-ink);
-  font-family: var(--font-hand);
-  font-size: 22px;
+  font-family: var(--font-display);
+  text-shadow: var(--glass-print);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-page-title);
   font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.5px;
+  letter-spacing: normal;
   line-height: 1.3;
   white-space: nowrap;
-  transform: rotate(-0.6deg);
+
 }
 
 .date-navigator__arrow {

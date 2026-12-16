@@ -112,7 +112,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   padding: 12px 14px 16px;
   border: 1px solid var(--color-line);
-  border-radius: 2px;
+  border-radius: var(--radius-note);
   background: var(--color-paper-white);
   box-shadow: var(--shadow-note);
   color: var(--color-ink);

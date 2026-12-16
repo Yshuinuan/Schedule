@@ -1,10 +1,9 @@
-# 依赖与构建产物
-node_modules/
+# 渚濊禆涓庢瀯寤轰骇鐗?node_modules/
 dist/
 out/
 release/
 
-# 本地数据库与日志（运行期数据在 %APPDATA% 下，此处防御性忽略）
+# 鏈湴鏁版嵁搴撲笌鏃ュ織锛堣繍琛屾湡鏁版嵁鍦?%APPDATA% 涓嬶紝姝ゅ闃插尽鎬у拷鐣ワ級
 *.db
 *.db-journal
 *.db-wal
@@ -12,8 +11,13 @@ release/
 *.log
 logs/
 
-# 编辑器与系统杂项
+# 缂栬緫鍣ㄤ笌绯荤粺鏉傞」
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
+
+# 本地过程文档与验收截图（不随仓库公开）
+任务管理/
+视觉验收/
+安装验证/

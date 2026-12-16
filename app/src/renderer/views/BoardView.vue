@@ -22,6 +22,7 @@ import ToolDock from '../components/ToolDock.vue'
 import { useCardDrag } from '../composables/useCardDrag'
 import { boardDataSource, backgroundDataSource, decorDataSource } from '../data'
 import { boardScheduleRows } from '../lib/boardSchedule'
+import { todayOf } from '../../shared/date'
 import { formatBoardDate } from '../lib/dateFormat'
 import type { CreateNotePayload } from '../lib/taskNote'
 import type { TaskActionTarget } from '../lib/taskStatus'
@@ -74,6 +75,14 @@ onMounted(() => {
   background.setDecorSource(decorDataSource)
   void store.init(boardDataSource)
 })
+
+const clock = ref(new Date())
+const clockLabel = computed(() => clock.value.toTimeString().slice(0, 5))
+let clockTick: ReturnType<typeof setInterval>
+onMounted(() => {
+  clockTick = setInterval(() => { clock.value = new Date() }, 15000)
+})
+onUnmounted(() => clearInterval(clockTick))
 
 const dateLabel = computed(() => (currentDay.value === '' ? '' : formatBoardDate(currentDay.value)))
 const dialogSaving = computed(() => saving.value || calendar.saving)
@@ -328,7 +337,7 @@ function onOpenDetail(itemId: string): void {
 }
 
 async function onTransitionTask(target: TaskActionTarget): Promise<void> {
-  await store.transitionTask(target)
+  if (await store.transitionTask(target)) await refreshBoardSchedule()
 }
 
 async function onRecordWork(input: WorkLogInput): Promise<void> {
@@ -342,19 +351,19 @@ async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
   else if (payload.kind === 'repeat') created = await store.createRepeat(payload.input)
   else if (payload.kind === 'event') {
     created = await calendar.saveEvent(payload.input)
-    if (created) await refreshBoardSchedule()
   } else if (payload.kind === 'eventSeries') {
     created = await calendar.createEventSeries(payload.input)
-    if (created) await refreshBoardSchedule()
-  }
-  else if (payload.kind === 'document') created = await store.createDocument(payload.title, payload.bodyMd)
+  } else if (payload.kind === 'document') created = await store.createDocument(payload.title, payload.bodyMd)
   else created = await store.createBook(payload.input)
   // 失败时保留面板与已填内容，原因由对应 store 的错误就地显示。
-  if (created) store.closeCreate()
+  if (created) {
+    store.closeCreate()
+    if (payload.kind !== 'plain' && payload.kind !== 'document') await refreshBoardSchedule()
+  }
 }
 
-function onSkipRepeat(): void {
-  void store.skipRepeatInstance()
+async function onSkipRepeat(): Promise<void> {
+  if (await store.skipRepeatInstance()) await refreshBoardSchedule()
 }
 
 function onOpenBook(bookId: string): void {
@@ -365,8 +374,8 @@ function onAddBookChild(title: string): void {
   void store.addBookChild(title)
 }
 
-function onConfirmBook(confirmedRemaining: number): void {
-  void store.confirmBookDone(confirmedRemaining)
+async function onConfirmBook(confirmedRemaining: number): Promise<void> {
+  if (await store.confirmBookDone(confirmedRemaining)) await refreshBoardSchedule()
 }
 
 function onOpenTrayDetail(item: ItemDto): void {
@@ -402,20 +411,20 @@ async function onDocumentArchive(): Promise<void> {
   await store.archiveDocument()
 }
 
-function onRestoreArchivedItem(): void {
-  void store.restoreArchivedItem()
+async function onRestoreArchivedItem(): Promise<void> {
+  if (await store.restoreArchivedItem()) await refreshBoardSchedule()
 }
 
-function onDeleteArchivedItem(): void {
-  void store.deleteArchivedItem()
+async function onDeleteArchivedItem(): Promise<void> {
+  if (await store.deleteArchivedItem()) await refreshBoardSchedule()
 }
 
-function onRestoreArchivedBook(): void {
-  void store.restoreArchivedBook()
+async function onRestoreArchivedBook(): Promise<void> {
+  if (await store.restoreArchivedBook()) await refreshBoardSchedule()
 }
 
-function onDeleteArchivedBook(): void {
-  void store.deleteArchivedBook()
+async function onDeleteArchivedBook(): Promise<void> {
+  if (await store.deleteArchivedBook()) await refreshBoardSchedule()
 }
 
 function onPrev(): void {
@@ -439,21 +448,21 @@ function onNext(): void {
           @prev="onPrev"
           @next="onNext"
         />
-        <span class="board__header-tail" aria-hidden="true"></span>
+        <time class="board__header-tail" aria-label="本地时间">{{ clockLabel }}</time>
         <div class="board__divider" aria-hidden="true">
           <svg viewBox="0 0 1000 10" preserveAspectRatio="none">
             <path
-              d="M0 5 C120 3.4 180 6.3 300 5 S 480 3.3 600 5.1 S 820 6.5 1000 4.7"
-              stroke-width="1.4"
-              stroke-linecap="round"
+              d="M0 5 C120 3.4 180 6.3 300 5 S 480 3.3 600 5.1 S 820 6.5 1000 4.7 C820 7.6 720 7 600 6.5 S400 5 300 6.4 S120 5.5 0 5Z"
             />
           </svg>
         </div>
       </header>
 
       <div class="board__canvas" data-board-canvas @contextmenu="onCanvasContextMenu">
-        <BoardBackgroundEditor :day="currentDay" :active="active" />
         <BoardSchedule
+          :key="currentDay"
+          :is-today="currentDay === todayOf(clock)"
+          :time="clockLabel"
           :rows="scheduleRows"
           :loading="boardDayLoading"
           :error="boardDayError"
@@ -461,6 +470,7 @@ function onNext(): void {
           @open-deadline="onScheduleDeadline"
         />
 
+        <BoardBackgroundEditor :day="currentDay" :active="active" />
         <p v-if="ready && cards.length === 0" class="board__empty">
           把便签框里的便签拖到板面上
         </p>
@@ -477,6 +487,7 @@ function onNext(): void {
             v-if="card.itemId !== null"
             :item="store.itemFor(card.itemId)"
             :resource-count="store.resourceCountFor(card.itemId)"
+            :board-day="currentDay"
             mode="board"
             @open-detail="onOpenDetail(card.itemId)"
           />
@@ -641,9 +652,9 @@ function onNext(): void {
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--color-line-soft);
   border-radius: 6px;
-  background: var(--color-board-bg);
+  background: linear-gradient(120deg, #e6eff04d, transparent 33%, #fff6 62%, transparent 84%), var(--color-board-bg);
 }
 
 .board__header {
@@ -652,21 +663,24 @@ function onNext(): void {
   align-items: center;
   gap: var(--space-group);
   padding: 12px 22px 0;
-}
-
-.board__brand {
-  margin: 0;
-  color: var(--color-muted);
-  font-family: var(--font-hand);
-  font-size: 15px;
-  letter-spacing: 1px;
-  transform: rotate(-1.4deg);
-  white-space: nowrap;
+  background: linear-gradient(115deg, #c6e1df36 0 14%, transparent 14% 14.4%, #8badb22b 14.4% 14.7%, transparent 14.7%) 0 0 / 100% 58px no-repeat;
 }
 
 .board__header-tail {
-  min-width: 1px;
-  text-align: right;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 600 17px/1 var(--font-mono);
+  color: var(--display-ink);
+  text-shadow: var(--glass-print);
+}
+
+.board__header-tail::before {
+  width: 35px;
+  height: 10px;
+  content: '';
+  background: repeating-linear-gradient(90deg, #668384 0 1px, transparent 1px 5px);
 }
 
 /* 日历入口：白板右上角（产品/视觉未指定入口，P2j 自定的最小页面切换落点）。 */
@@ -701,8 +715,7 @@ function onNext(): void {
 }
 
 .board__divider path {
-  fill: none;
-  stroke: currentColor;
+  fill: currentColor;
 }
 
 .board__canvas {

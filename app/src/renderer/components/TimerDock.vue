@@ -671,35 +671,22 @@ defineExpose({
 
 <style scoped>
 .timer-dock {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  pointer-events: none;
+  display: contents;
 }
 
 /* 右下 · 全局：番茄钟入口（放在页面切换器左侧，避免与字幕/工具组重叠）。 */
 .timer-entry {
-  position: fixed;
-  right: calc(var(--space-group) + 136px);
-  bottom: var(--space-group);
-  z-index: 61;
-  display: flex;
-  width: 36px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--hit-area-min);
+  height: var(--hit-area-min);
   padding: 0;
-  border: 1px solid var(--color-glass-border);
-  border-radius: 8px;
-  background: var(--color-glass-fill);
-  color: var(--color-muted);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(6px);
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-ink);
   cursor: pointer;
-  pointer-events: auto;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
 }
 
 .timer-entry:hover {
@@ -708,7 +695,7 @@ defineExpose({
 }
 
 .timer-entry.is-active {
-  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
   color: var(--color-accent);
 }
 
@@ -733,7 +720,7 @@ defineExpose({
   left: 50%;
   z-index: 55;
   display: flex;
-  width: min(460px, calc(100vw - 340px));
+  width: min(460px, calc(100vw - 2 * (var(--dock-width, 248px) + 28px)));
   flex-direction: column;
   border: 1px solid var(--color-glass-border);
   border-radius: 10px;
@@ -1088,7 +1075,7 @@ defineExpose({
 
 @media (max-width: 1100px) {
   .timer-caption {
-    width: min(440px, calc(100vw - 330px));
+    width: min(440px, calc(100vw - 2 * (var(--dock-width, 248px) + 28px)));
   }
 
   .timer-caption__controls {

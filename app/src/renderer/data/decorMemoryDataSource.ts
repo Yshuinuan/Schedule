@@ -1,6 +1,6 @@
 /** 装饰数据源的内存兜底（浏览器预览；单测注入 fake）。 */
 import type { Day, DecorEntryDto, DecorInput, PickedImageDto } from '../../shared/api'
-import { isValidDay } from '../../shared/date'
+import { isValidDay, todayOf } from '../../shared/date'
 import type { DecorDataSource } from './DecorDataSource'
 
 function clone<T>(value: T): T {
@@ -44,7 +44,7 @@ export function createMemoryDecorDataSource(): DecorDataSource {
         h: entry.h,
         zOrder: index,
       }))
-      versions.push({ effectiveDay: new Date().toISOString().slice(0, 10), entries: saved })
+      versions.push({ effectiveDay: todayOf(new Date()), entries: saved })
       return clone(saved)
     },
   }

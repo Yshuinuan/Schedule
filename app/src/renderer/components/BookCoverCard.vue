@@ -101,7 +101,7 @@ onUnmounted(detach)
   text-align: left;
   cursor: pointer;
   overflow: hidden;
-  box-shadow: 0 1px 3px rgba(48, 66, 71, 0.12);
+  box-shadow: 0 3px var(--color-subtask-purple), 0 4px #30424733, var(--shadow-note);
 }
 
 .book-cover:hover {
@@ -145,7 +145,7 @@ onUnmounted(detach)
   border-radius: 8px;
   background: var(--color-accent-soft);
   color: var(--color-accent);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 17px;
   font-variant-numeric: tabular-nums;
 }
@@ -153,7 +153,7 @@ onUnmounted(detach)
 .book-cover__badge {
   overflow: hidden;
   color: var(--color-muted);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;

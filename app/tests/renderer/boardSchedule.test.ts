@@ -121,7 +121,8 @@ describe('BoardSchedule：渲染与点击回调', () => {
     })
     expect(wrapper.find('[data-board-schedule-event]').text()).toContain('08:30 – 09:00')
     const deadline = wrapper.find('[data-board-schedule-deadline]')
-    expect(deadline.text()).toContain('⚑ 截止 · 复习')
+    expect(deadline.find('.board-schedule__time').text()).toBe('⚑ 截止')
+    expect(deadline.find('.board-schedule__deadline-text').text()).toBe('复习')
     expect(deadline.attributes('data-deadline-done')).toBe('true')
     expect(deadline.find('[data-board-schedule-check]').text()).toBe('✓')
     expect(deadline.classes()).toContain('is-done')
@@ -130,6 +131,19 @@ describe('BoardSchedule：渲染与点击回调', () => {
     await deadline.trigger('click')
     expect(wrapper.emitted('openDeadline')?.[0]?.[0]).toBe('task-1')
     wrapper.unmount()
+  })
+
+  it('当前时段高亮，恰好到结束时间就移除', async () => {
+    const wrapper = mount(BoardSchedule, { props: { rows, time: '08:30', loading: false, error: null } })
+    expect(wrapper.get('.is-next').text()).toContain('晨会')
+    await wrapper.setProps({ time: '09:00' })
+    expect(wrapper.find('.is-next').exists()).toBe(false)
+  })
+
+  it('非今天不误标为今日，也不按现在的时刻高亮', () => {
+    const wrapper = mount(BoardSchedule, { props: { rows, isToday: false, time: '08:30', loading: false, error: null } })
+    expect(wrapper.get('.board-schedule__label').text()).toBe('当日日程')
+    expect(wrapper.find('.is-next').exists()).toBe(false)
   })
 
   it('加载/错误/空态文案', () => {

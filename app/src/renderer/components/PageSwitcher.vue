@@ -80,18 +80,8 @@ function go(target: AppPage): void {
 
 <style scoped>
 .page-switcher {
-  position: fixed;
-  right: var(--space-group);
-  bottom: var(--space-group);
-  z-index: 60;
   display: flex;
   gap: 4px;
-  padding: 5px;
-  border: 1px solid var(--color-glass-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-glass-fill);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(6px);
 }
 
 .page-switcher__button {

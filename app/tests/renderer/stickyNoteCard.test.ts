@@ -65,15 +65,15 @@ describe('StickyNoteCard：独立任务纸面（视觉 4.3）', () => {
     expect(wrapper.find('.note__body').text()).toContain('复习第一章')
 
     const attributes = wrapper.find('[data-task-attrs]').text()
-    expect(attributes).toContain('截止日期 · 12 月 15 日')
-    expect(attributes).toContain('预计工作量 · 2 小时')
+    expect(attributes).toContain('截止 · 12/15')
+    expect(attributes).toContain('预计 · 2 小时')
     expect(attributes).toContain('优先级 · 高')
-    expect(attributes).toContain('关联资源 · 0')
+    expect(wrapper.find('[data-attr=resources]').exists()).toBe(false)
   })
 
   it('任务纸面关联资源使用传入的真实计数', () => {
     const wrapper = mount(StickyNoteCard, { props: { item: TASK, resourceCount: 2 } })
-    expect(wrapper.find('[data-attr="resources"]').text()).toBe('关联资源 · 2')
+    expect(wrapper.find('[data-attr="resources"]').text()).toBe('资源 · 2')
   })
 
   it('普通便签使用浅黄 class 且不显示属性行', () => {
@@ -86,21 +86,25 @@ describe('StickyNoteCard：独立任务纸面（视觉 4.3）', () => {
     expect(wrapper.find('[data-task-expand]').exists()).toBe(false)
   })
 
-  it('未填的截止/预计/优先级显示未设置', () => {
+  it('未填属性时整块隐藏', () => {
     const wrapper = mount(StickyNoteCard, {
       props: { item: { ...TASK, dueDay: null, estimateMin: null, priority: 0 } },
     })
-    const attributes = wrapper.find('[data-task-attrs]').text()
-    expect(attributes).toContain('截止日期 · 未设置')
-    expect(attributes).toContain('预计工作量 · 未设置')
-    expect(attributes).toContain('优先级 · 未设置')
+    expect(wrapper.find('[data-task-attrs]').exists()).toBe(false)
+  })
+
+  it('只有资源时保留资源格', () => {
+    const item = { ...TASK, dueDay: null, priority: 0, estimateMin: null }
+    const wrapper = mount(StickyNoteCard, { props: { item, resourceCount: 1 } })
+    expect(wrapper.findAll('[data-attr]').map(cell => cell.attributes('data-attr'))).toEqual(['resources'])
+    expect(wrapper.get('[data-attr=resources]').text()).toBe('资源 · 1')
   })
 
   it('预计工作量 30 分钟按分钟显示', () => {
     const wrapper = mount(StickyNoteCard, {
       props: { item: { ...TASK, estimateMin: 30 } },
     })
-    expect(wrapper.find('[data-task-attrs]').text()).toContain('预计工作量 · 30 分钟')
+    expect(wrapper.find('[data-task-attrs]').text()).toContain('预计 · 30 分钟')
   })
 
   it('三角按钮发出 openDetail（详情面板由页面接线）', async () => {

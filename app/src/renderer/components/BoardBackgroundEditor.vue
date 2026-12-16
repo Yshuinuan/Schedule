@@ -70,7 +70,7 @@ function zoneStyle(zone: ZoneDto): Record<string, string> {
     top: `${zone.y * 100}%`,
     width: `${zone.w * 100}%`,
     height: `${zone.h * 100}%`,
-    background: zone.color,
+    '--zone-color': zone.color,
   }
 }
 
@@ -651,17 +651,27 @@ const selected = computed(() => store.selectedZone)
 .board-bg__edit-zone {
   position: absolute;
   overflow: hidden;
-  border: 1px solid rgba(52, 74, 68, 0.14);
-  border-radius: 8px;
-  opacity: 0.62;
+  border: 1px solid color-mix(in srgb, var(--zone-color) 77%, #30424748);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--zone-color) 10%, transparent);
 }
 
 .board-bg__zone-name {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-shadow: var(--glass-print);
   padding: 4px 8px;
-  color: rgba(38, 54, 48, 0.72);
-  font-family: var(--font-hand);
+  color: var(--color-ink);
+  font-weight: 600;
   font-size: var(--text-aux);
+}
+
+.board-bg__zone-name::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: color-mix(in srgb, var(--zone-color) 60%, var(--color-ink));
 }
 
 .board-bg__decor {
@@ -741,6 +751,7 @@ const selected = computed(() => store.selectedZone)
 
 .board-bg__canvas {
   position: absolute;
+  isolation: isolate;
   inset: 0;
   background: rgba(22, 32, 28, 0.06);
   cursor: crosshair;
@@ -750,7 +761,6 @@ const selected = computed(() => store.selectedZone)
 
 .board-bg__edit-zone {
   z-index: 1;
-  opacity: 0.9;
   cursor: move;
   pointer-events: auto;
   touch-action: none;
@@ -784,17 +794,23 @@ const selected = computed(() => store.selectedZone)
   position: absolute;
   top: 10px;
   right: 10px;
-  bottom: 10px;
+  bottom: var(--board-clearance);
   z-index: 2;
   display: flex;
   flex-direction: column;
   width: min(260px, calc(100% - 20px));
-  overflow: auto;
-  border: 1px solid var(--color-line);
-  border-radius: 10px;
-  background: var(--color-paper-white);
-  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-glass-fill);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-panel);
   pointer-events: auto;
+}
+
+.board-bg__header,
+.board-bg__footer {
+  flex: none;
 }
 
 .board-bg__header {
@@ -815,7 +831,7 @@ const selected = computed(() => store.selectedZone)
 
 .board-bg__tab {
   flex: 1;
-  min-height: 26px;
+  min-height: var(--hit-area-min);
   border: 1px solid var(--color-line);
   border-radius: 6px;
   background: transparent;
@@ -832,29 +848,35 @@ const selected = computed(() => store.selectedZone)
 }
 
 .board-bg__body {
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px 12px;
 }
 
+.board-bg__body > * {
+  flex-shrink: 0;
+}
+
 .board-bg__hint {
   margin: 0;
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.5;
 }
 
 .board-bg__error {
   margin: 0;
   color: var(--color-error);
-  font-size: 11px;
+  font-size: var(--text-aux);
 }
 
 .board-bg__notice {
   margin: 0;
   color: var(--color-accent);
-  font-size: 11px;
+  font-size: var(--text-aux);
 }
 
 .board-bg__warn {
@@ -864,7 +886,7 @@ const selected = computed(() => store.selectedZone)
   border-radius: 5px;
   background: rgba(243, 227, 195, 0.6);
   color: var(--color-ink);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.5;
 }
 
@@ -879,7 +901,7 @@ const selected = computed(() => store.selectedZone)
 .board-bg__section-title {
   margin: 0;
   color: var(--color-ink);
-  font-size: 11px;
+  font-size: var(--text-aux);
   font-weight: var(--font-weight-semibold);
 }
 
@@ -897,14 +919,14 @@ const selected = computed(() => store.selectedZone)
 .board-bg__input {
   min-width: 0;
   flex: 1;
-  min-height: 28px;
+  min-height: var(--hit-area-min);
   padding: 4px 7px;
   border: 1px solid var(--color-line);
   border-radius: 5px;
   background: var(--color-paper-white);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--text-aux);
 }
 
 .board-bg__colors {
@@ -957,7 +979,7 @@ const selected = computed(() => store.selectedZone)
   gap: 4px;
   overflow: hidden;
   color: var(--color-ink);
-  font-size: 11px;
+  font-size: var(--text-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -971,14 +993,14 @@ const selected = computed(() => store.selectedZone)
 }
 
 .board-bg__button {
-  min-height: 26px;
+  min-height: var(--hit-area-min);
   padding: 3px 8px;
   border: 1px solid var(--color-line);
   border-radius: 5px;
   background: transparent;
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--text-aux);
   cursor: pointer;
 }
 

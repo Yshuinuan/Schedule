@@ -13,6 +13,7 @@ import type {
   FixedEventDto,
   PlanBlockDto,
 } from '../../shared/api'
+import { createWeekScroll } from '../lib/weekScroll'
 import { todayOf } from '../../shared/date'
 import BlockOverlapNotice from '../components/BlockOverlapNotice.vue'
 import BlockPanel from '../components/BlockPanel.vue'
@@ -30,6 +31,7 @@ import {
   freeSegmentsForDay,
   headerDateLabel,
   monthCellSummary,
+  minuteAtOffset,
   moveBlockEdgeByDelta,
   overlapMarkers,
   shiftBlockByDelta,
@@ -72,8 +74,43 @@ const {
 } = storeToRefs(calendar)
 
 const HOURS = Array.from({ length: 24 }, (_, index) => index)
-/** 每小时在周视图里的像素高度（P2j 自定：44px → 整日轨 1056px，纵向滚动）。 */
-const HOUR_HEIGHT = 44
+/** 每小时在周视图里的像素高度（P2j 自定：60px → 整日轨 1440px，纵向滚动）。 */
+const HOUR_HEIGHT = 60
+const axis = ref<HTMLElement>()
+const positions = createWeekScroll()
+const visibleWeek = computed(() => props.active ? weekDates.value[0] : undefined)
+let displayedWeek: string | undefined
+
+function rememberScroll(): void {
+  if (displayedWeek && axis.value?.clientHeight) {
+    positions.save(displayedWeek, axis.value.scrollTop)
+  }
+}
+
+watch(visibleWeek, () => {
+  rememberScroll()
+  displayedWeek = undefined
+}, { flush: 'pre' })
+
+watch([visibleWeek, axis, loading], ([week, element, busy], _, onCleanup) => {
+  if (!week || !element || busy || displayedWeek === week) return
+  function restore(): void {
+    if (!element || !week || displayedWeek === week) return
+    const now = new Date()
+    const minute = weekDates.value.includes(todayOf(now)) ? now.getHours() * 60 + now.getMinutes() : null
+    const hour = element.querySelector('.cal-week__hour-label')?.getBoundingClientRect().height ?? 0
+    const top = positions.resolve(week, minute, element.clientHeight, hour)
+    if (top === null) return
+    element.scrollTop = top
+    displayedWeek = week
+  }
+  restore()
+  if (!displayedWeek && typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(restore)
+    observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  }
+}, { flush: 'post' })
 
 onMounted(() => {
   if (props.active) void calendar.load()
@@ -211,9 +248,7 @@ function selectionStyle(day: Day): Record<string, string> | null {
 }
 
 function minutesAt(event: PointerEvent, rect: DOMRect): number {
-  if (rect.height <= 0) return 0
-  const ratio = (event.clientY - rect.top) / rect.height
-  return Math.min(1440, Math.max(0, ratio * 1440))
+  return minuteAtOffset(event.clientY - rect.top, rect.height)
 }
 
 function onDayPointerDown(event: PointerEvent, day: Day): void {
@@ -501,7 +536,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
           </div>
         </div>
 
-        <div class="cal-week__scroll" data-calendar-time-axis>
+        <div ref="axis" class="cal-week__scroll" data-calendar-time-axis @scroll="rememberScroll">
           <div class="cal-week__hours">
             <div class="cal-week__gutter cal-week__gutter--hours">
               <span
@@ -513,11 +548,12 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
                 {{ hourLabel(hour) }}
               </span>
             </div>
-            <div class="cal-week__grid">
+            <div class="cal-week__grid" :style="{ '--hour-height': `${HOUR_HEIGHT}px` }">
               <div
                 v-for="cell in weekTimed"
                 :key="`day-${cell.day}`"
                 class="cal-week__day-col"
+                :class="{ 'is-today': cell.day === calendar.today }"
                 data-week-day
                 :data-day="cell.day"
                 :style="{ height: `${HOURS.length * HOUR_HEIGHT}px` }"
@@ -725,25 +761,17 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 .calendar__header {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-group);
   padding: 12px 22px 8px;
-}
-
-.calendar__brand {
-  margin: 0;
-  color: var(--color-muted);
-  font-family: var(--font-hand);
-  font-size: 15px;
-  letter-spacing: 1px;
-  transform: rotate(-1.4deg);
-  white-space: nowrap;
 }
 
 .calendar__period {
   margin: 0;
   color: var(--color-ink);
-  font-family: var(--font-hand);
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-shadow: var(--glass-print);
   font-size: var(--text-page-title);
   letter-spacing: 0.5px;
   white-space: nowrap;
@@ -785,7 +813,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 
 .cal-week__gutter {
   color: var(--color-muted);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 1.4;
 }
 
@@ -824,7 +852,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 
 .cal-week__day-weekday {
   color: var(--color-muted);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   white-space: nowrap;
 }
 
@@ -854,7 +882,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   border-radius: 4px;
   background: rgba(53, 101, 89, 0.1);
   color: var(--color-ink);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 16px;
   text-align: left;
   text-overflow: ellipsis;
@@ -872,7 +900,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   border: none;
   background: transparent;
   color: var(--color-error);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 15px;
   text-align: left;
   cursor: default;
@@ -898,6 +926,8 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 }
 
 .cal-week__scroll {
+  margin-bottom: var(--board-clearance);
+  scrollbar-width: thin;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -905,31 +935,46 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 
 .cal-week__hours {
   align-items: stretch;
+  box-shadow: inset 0 -1px var(--color-line);
+}
+
+.cal-week__gutter--hours::after {
+  position: absolute;
+  right: 4px;
+  bottom: 1px;
+  font: var(--text-aux) var(--font-mono);
+  content: '24:00';
 }
 
 .cal-week__gutter--hours {
+  position: relative;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--color-line-soft);
 }
 
 .cal-week__hour-label {
+  font-family: var(--font-mono);
   display: block;
   padding: 0 4px;
   color: var(--color-muted);
-  font-size: 10px;
+  font-size: var(--text-aux);
   line-height: 1;
   text-align: right;
-  transform: translateY(-5px);
+  padding-top: 3px;
   font-variant-numeric: tabular-nums;
 }
 
 .cal-week__grid {
-  --hour-height: 44px;
   display: grid;
   grid-column: 2 / -1;
   grid-row: 1;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.cal-week__day-col.is-today {
+  background-color: #4787830c;
+  box-shadow: inset 0 2px #b4c335;
 }
 
 .cal-week__day-col {
@@ -937,11 +982,11 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   border-left: 1px solid var(--color-line-soft);
   background-image: repeating-linear-gradient(
     to bottom,
-    rgba(48, 66, 71, 0.08) 0,
-    rgba(48, 66, 71, 0.08) 1px,
+    rgba(48, 66, 71, 0.16) 0,
+    rgba(48, 66, 71, 0.16) 1px,
     transparent 1px,
-    transparent var(--hour-height, 44px)
-  );
+    transparent var(--hour-height)
+  ), repeating-linear-gradient(to bottom, #3042470b 0 1px, transparent 1px calc(var(--hour-height) / 4));
 }
 
 .cal-week__event {
@@ -958,7 +1003,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   border-radius: 4px;
   background: rgba(53, 101, 89, 0.14);
   color: var(--color-ink);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 14px;
   text-align: left;
   cursor: pointer;
@@ -973,7 +1018,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 .cal-week__event-time {
   overflow: hidden;
   color: var(--color-muted);
-  font-size: 9.5px;
+  font-size: var(--text-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -993,7 +1038,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   border-radius: 4px;
   background: rgba(53, 101, 89, 0.08);
   color: var(--color-ink);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 14px;
   text-align: left;
   cursor: grab;
@@ -1023,7 +1068,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 .cal-week__block-time {
   overflow: hidden;
   color: var(--color-muted);
-  font-size: 9.5px;
+  font-size: var(--text-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1033,7 +1078,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   top: 2px;
   right: 4px;
   color: var(--color-accent);
-  font-size: 10px;
+  font-size: var(--text-aux);
 }
 
 .cal-week__block-handle {
@@ -1071,13 +1116,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   left: 0;
   right: 0;
   z-index: 0;
-  background-image: repeating-linear-gradient(
-    to bottom,
-    rgba(48, 66, 71, 0.045) 0,
-    rgba(48, 66, 71, 0.045) 1px,
-    transparent 1px,
-    transparent 7px
-  );
+
   pointer-events: none;
 }
 

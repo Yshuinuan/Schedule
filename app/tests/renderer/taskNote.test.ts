@@ -51,19 +51,18 @@ describe('独立任务纸面文案（视觉 4.3）', () => {
     })
     const attributes = taskAttributes(item, 2)
     expect(attributes.map((attribute) => `${attribute.label} · ${attribute.value}`)).toEqual([
-      '截止日期 · 12 月 15 日',
-      '预计工作量 · 2 小时',
+      '截止 · 12/15',
+      '预计 · 2 小时',
       '优先级 · 高',
-      '关联资源 · 2',
+      '资源 · 2',
     ])
   })
 
-  it('未填属性都显示未设置', () => {
+  it('未填属性不出现', () => {
     const item = makeItem({ kind: 'task', title: '任务', dueDay: null, priority: 0, estimateMin: null })
-    const text = taskAttributes(item)
-      .map((attribute) => `${attribute.label} · ${attribute.value}`)
-      .join('｜')
-    expect(text).toBe('截止日期 · 未设置｜预计工作量 · 未设置｜优先级 · 未设置｜关联资源 · 0')
+    expect(taskAttributes(item)).toEqual([])
+    expect(taskAttributes(item, NaN)).toEqual([])
+    expect(taskAttributes({ ...item, dueDay: '2027-01-01' }, 0, '2026-12-31')[0]?.value).toBe('2027/01/01')
   })
 
   it('优先级选项与 D-010 对齐', () => {

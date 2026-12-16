@@ -83,13 +83,23 @@ export interface TaskAttribute {
 }
 
 /** 纸面两行属性（视觉 4.3）：截止 · 预计 / 优先级 · 关联资源。 */
-export function taskAttributes(item: ItemDto, resourceCount = 0): TaskAttribute[] {
-  return [
-    { key: 'due', label: '截止日期', value: formatDueDay(item.dueDay) },
-    { key: 'estimate', label: '预计工作量', value: formatEstimateMin(item.estimateMin) },
-    { key: 'priority', label: '优先级', value: formatPriority(item.priority) },
-    { key: 'resources', label: '关联资源', value: String(Math.max(0, resourceCount)) },
-  ]
+export function taskAttributes(item: ItemDto, resourceCount = 0, boardDay?: Day): TaskAttribute[] {
+  const result: TaskAttribute[] = []
+  const due = item.dueDay
+  if (due && isValidDay(due)) {
+    const value = boardDay && due.slice(0, 4) !== boardDay.slice(0, 4)
+      ? due.replaceAll('-', '/')
+      : due.slice(5).replace('-', '/')
+    result.push({ key: 'due', label: '截止', value })
+  }
+  const estimate = formatEstimateMin(item.estimateMin)
+  if (estimate !== '未设置') result.push({ key: 'estimate', label: '预计', value: estimate })
+  const priority = formatPriority(item.priority)
+  if (priority !== '未设置') result.push({ key: 'priority', label: '优先级', value: priority })
+  if (Number.isInteger(resourceCount) && resourceCount > 0) {
+    result.push({ key: 'resources', label: '资源', value: String(resourceCount) })
+  }
+  return result
 }
 
 /** 新建面板里任务表单的原始输入（数字字段先按字符串保存，便于就地校验）。 */

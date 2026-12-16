@@ -63,7 +63,7 @@ const emit = defineEmits<{
 
 <style scoped>
 .tool-dock {
-  position: absolute;
+  position: fixed;
   bottom: var(--space-group);
   left: var(--space-group);
   z-index: 40;
@@ -74,7 +74,7 @@ const emit = defineEmits<{
   border-radius: var(--radius-panel);
   background: var(--color-glass-fill);
   box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(10px);
 }
 
 .tool-dock__button {

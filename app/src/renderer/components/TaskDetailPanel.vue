@@ -357,10 +357,6 @@ onUnmounted(() => {
               <dd>{{ formatDueDay(item.dueDay) }}</dd>
             </div>
             <div class="task-detail__meta-row">
-              <dt>预计工作量</dt>
-              <dd>{{ formatEstimateMin(item.estimateMin) }}</dd>
-            </div>
-            <div class="task-detail__meta-row">
               <dt>优先级</dt>
               <dd>{{ formatPriority(item.priority) }}</dd>
             </div>
@@ -755,16 +751,16 @@ onUnmounted(() => {
   position: absolute;
   top: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--board-clearance);
   z-index: 32;
   display: flex;
   flex-direction: column;
   width: min(380px, 92%);
-  border-left: 1px solid var(--color-glass-border);
-  border-radius: var(--radius-panel) 0 0 var(--radius-panel);
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--radius-panel);
   background: var(--color-glass-fill);
   box-shadow: -2px 0 12px rgba(48, 66, 71, 0.1);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(10px);
 }
 
 .task-detail__header {
@@ -794,7 +790,7 @@ onUnmounted(() => {
 .task-detail__archive-hint {
   margin: 6px 0;
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.6;
 }
 
@@ -824,7 +820,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   width: var(--hit-area-min);
-  height: 32px;
+  height: var(--hit-area-min);
   padding: 0;
   border: none;
   border-radius: 6px;
@@ -952,7 +948,7 @@ onUnmounted(() => {
 
 .task-detail__status-day {
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-aux);
 }
 
 .task-detail__meta {
@@ -1048,7 +1044,7 @@ onUnmounted(() => {
 .task-detail__block-time {
   color: var(--color-ink);
   font-family: 'Cascadia Mono', 'Consolas', monospace;
-  font-size: 11px;
+  font-size: var(--text-aux);
 }
 
 .task-detail__block-cross {
@@ -1073,7 +1069,7 @@ onUnmounted(() => {
 }
 
 .task-detail__schedule .task-detail__field {
-  margin-bottom: 0;
+  margin-bottom: var(--board-clearance);
 }
 
 .task-detail__schedule .task-detail__error,
@@ -1149,7 +1145,7 @@ onUnmounted(() => {
 
 .task-detail__input {
   width: 100%;
-  min-height: 32px;
+  min-height: var(--hit-area-min);
   padding: 5px 8px;
   border: 1px solid var(--color-line);
   border-radius: 6px;
@@ -1214,7 +1210,7 @@ onUnmounted(() => {
 .task-detail__hint {
   margin: 6px 0 0;
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.6;
 }
 

@@ -5,6 +5,7 @@ import {
   blockDurationMinutes,
   blockSegmentsByDay,
   buildSnappedBlockRange,
+  minuteAtOffset,
   diffLocalMinutes,
   formatMinutesLabel,
   formatOverlapText,
@@ -38,6 +39,13 @@ describe('块：15 分钟吸附与跨午夜', () => {
     expect(range.startLocal).toBe(`${DAY}T14:00`)
     expect(range.endLocal).toBe(`${DAY}T15:30`)
     expect(range.endMinutes - range.startMinutes).toBe(90)
+  })
+
+  it('分数像素落在刻度线时不多吸附一格，离开刻度后仍向外吸附', () => {
+    const range = buildSnappedBlockRange(DAY, minuteAtOffset(539.8, 1440), minuteAtOffset(585.4, 1440))
+    expect(range.startLocal).toBe(`${DAY}T09:00`)
+    expect(range.endLocal).toBe(`${DAY}T09:45`)
+    expect(buildSnappedBlockRange(DAY, 540, minuteAtOffset(586.4, 1440)).endMinutes).toBe(600)
   })
 
   it('拖选至少 15 分钟；跨午夜 23:50→23:58 落到次日 00:00', () => {

@@ -88,7 +88,7 @@ describe('NoteTray：框内条目标题与摘要（平铺区）', () => {
     const wrapper = mountTray({ items: [plain, task] })
     const items = wrapper.findAll('.note-tray__item')
     expect(items[0].find('[data-note-summary]').text()).toBe('（空白便签）')
-    expect(items[1].find('[data-note-summary]').text()).toBe('（无正文）')
+    expect(items[1].find('[data-note-summary]').exists()).toBe(false)
   })
 
   it('空框显示空状态提示', () => {

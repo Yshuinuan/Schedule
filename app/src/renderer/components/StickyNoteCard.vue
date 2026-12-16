@@ -2,7 +2,7 @@
 /**
  * 便签纸面：
  * - 普通便签：浅黄纸色，正文渲染 Markdown 子集；无完成态与详情入口。
- * - 独立任务 / 子任务：浅蓝纸色（视觉 4.3/4.4），标题 + 正文 + 两行属性；子任务额外
+ * - 独立任务浅蓝 / 子任务浅紫（视觉 4.3/4.4），标题 + 正文 + 两行属性；子任务额外
  *   在标题上方用小字弱化显示所属本名。按 `statusOnDay` 呈现当日状态：done → 划线 + 勾；
  *   cancelled → 整纸降透明 + 「已取消」标签。右上三角点开详情面板（由页面接线）。
  * `mode` 只影响纸张状态：board（板上）、tray（框内标题+摘要）、ghost（拖拽影子）。
@@ -22,6 +22,7 @@ interface Props {
   parentTitle?: string | null
   /** 事项关联资源数（真实计数；缺省 0）。 */
   resourceCount?: number
+  boardDay?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -51,7 +52,7 @@ const bodyEmpty = computed(() => bodyHtml.value.trim() === '')
 const title = computed(() => props.item?.title ?? '')
 const summary = computed(() => (props.item ? noteSummary(props.item.bodyMd, 60) : ''))
 const attributes = computed(() =>
-  props.item && isTaskLike.value ? taskAttributes(props.item, props.resourceCount ?? 0) : [],
+  props.item && isTaskLike.value ? taskAttributes(props.item, props.resourceCount, props.boardDay) : [],
 )
 const parentBookTitle = computed<string | null>(() => {
   if (!isChild.value) return null
@@ -89,11 +90,11 @@ function onOpenDetail(): void {
 
       <!-- 框内条目：任务显示任务名 + 正文首行摘要；普通便签显示正文首行摘要。 -->
       <template v-else-if="mode === 'tray'">
-        <p v-if="isTaskLike" class="note__title" data-note-title>
+        <p v-if="isTaskLike" class="note__title" :title="title" data-note-title>
           {{ title === '' ? '（未命名任务）' : title }}
         </p>
-        <p class="note__summary" data-note-summary>
-          {{ summary === '' ? (isTaskLike ? '（无正文）' : '（空白便签）') : summary }}
+        <p v-if="summary || !isTaskLike" class="note__summary" data-note-summary>
+          {{ summary === '' ? '（空白便签）' : summary }}
         </p>
       </template>
 
@@ -146,20 +147,21 @@ function onOpenDetail(): void {
         <p v-if="isChild && parentBookTitle !== null" class="note__parent-book" data-note-parent>
           {{ parentBookTitle }}
         </p>
-        <p v-if="isTaskLike" class="note__title" data-note-title>
+        <p v-if="isTaskLike" class="note__title" :title="title" data-note-title>
           {{ title === '' ? '（未命名任务）' : title }}
         </p>
         <div v-if="!bodyEmpty" class="note__body" v-html="bodyHtml"></div>
         <p v-else-if="!isTaskLike" class="note__placeholder">（空白便签）</p>
 
-        <div v-if="isTaskLike" class="note__attrs" data-task-attrs>
+        <div v-if="attributes.length" class="note__attrs" data-task-attrs>
           <span
             v-for="attribute in attributes"
             :key="attribute.key"
             class="note__attr"
             :data-attr="attribute.key"
+            :title="`${attribute.label} · ${attribute.value}`"
           >
-            {{ attribute.label }} · {{ attribute.value }}
+            <span class="note__key">{{ attribute.label }} · </span>{{ attribute.value }}
           </span>
         </div>
       </template>
@@ -179,16 +181,6 @@ function onOpenDetail(): void {
   height: auto;
 }
 
-.note--board,
-.note--ghost {
-  filter: drop-shadow(0 2px 5px rgba(48, 66, 71, 0.16)) drop-shadow(0 1px 1px rgba(48, 66, 71, 0.08));
-}
-
-.note--ghost {
-  filter: drop-shadow(0 8px 18px rgba(48, 66, 71, 0.24));
-  opacity: 0.95;
-}
-
 .note__paper {
   position: relative;
   width: 100%;
@@ -200,20 +192,35 @@ function onOpenDetail(): void {
   color: var(--color-ink);
   font-size: var(--text-body);
   line-height: var(--line-height-body);
-  /* 边缘轻微不规则：四个角半径不同 + 极小的四边形裁切。 */
-  clip-path: polygon(0 0.6%, 99.5% 0, 100% 99.4%, 0.4% 100%);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-line-soft);
+  box-shadow: var(--shadow-note);
+  container-type: inline-size;
 }
 
-/* 独立任务 / 子任务 / 重复任务纸色（视觉 4.3/4.4）：浅蓝 #E1EDF5。 */
+.note__body {
+  min-height: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.note__paper > :not(.note__body) {
+  flex-shrink: 0;
+}
+
+.note--ghost .note__paper {
+  box-shadow: 0 10px 18px #23373f40;
+}
+
+/* 独立任务与重复实例共享蓝纸。 */
 .note--task .note__paper,
-.note--child .note__paper,
 .note--repeat .note__paper {
   background: var(--color-task-blue);
 }
 
-/* 完成态（视觉 08 节）：保留纸色与位置，标题与正文划线。 */
-.note--done .note__title,
-.note--done .note__body {
+/* 完成态（视觉 08 节）：保留纸色与位置，标题划线。 */
+.note--done .note__title {
   text-decoration: line-through;
 }
 
@@ -222,8 +229,8 @@ function onOpenDetail(): void {
   opacity: 0.55;
 }
 
-.note--board .note__paper {
-  transform: rotate(var(--note-rotate));
+.note--child .note__paper {
+  background: var(--color-subtask-purple);
 }
 
 .note--tray .note__paper {
@@ -275,8 +282,8 @@ function onOpenDetail(): void {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: var(--hit-area-min);
+  height: var(--hit-area-min);
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -296,8 +303,10 @@ function onOpenDetail(): void {
 }
 
 .note__title {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   margin: 0 0 4px;
-  font-size: 15px;
+  font-size: var(--text-panel-title);
   font-weight: var(--font-weight-semibold);
   line-height: 1.35;
   overflow: hidden;
@@ -309,7 +318,7 @@ function onOpenDetail(): void {
 .note--task .note__title,
 .note--child .note__title,
 .note--repeat .note__title {
-  padding-right: 26px;
+  padding-right: 30px;
 }
 
 .note--task.note--done .note__title,
@@ -327,7 +336,7 @@ function onOpenDetail(): void {
 /* 重复任务规则标签：平面小标签，占一行（不绝对定位，避免遮挡正文首行）。 */
 .note__repeat {
   align-self: flex-start;
-  max-width: 100%;
+  max-width: calc(100% - 54px);
   margin: 0 0 4px;
   padding: 0 6px;
   overflow: hidden;
@@ -335,7 +344,7 @@ function onOpenDetail(): void {
   border-radius: 4px;
   background: rgba(53, 101, 89, 0.1);
   color: var(--color-accent);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -343,10 +352,11 @@ function onOpenDetail(): void {
 
 /* 子任务所属本名：小字弱化，单行省略。 */
 .note__parent-book {
+  padding-right: 36px;
   margin: 0 0 2px;
   overflow: hidden;
   color: rgba(48, 66, 71, 0.6);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -373,21 +383,43 @@ function onOpenDetail(): void {
 
 .note__attrs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto;
   column-gap: 4px;
-  row-gap: 1px;
-  margin-top: 6px;
+  margin-top: 9px;
   padding-top: 5px;
   border-top: 1px dashed rgba(48, 66, 71, 0.18);
   color: rgba(48, 66, 71, 0.72);
-  font-size: 10.5px;
-  line-height: 14px;
+  font-size: var(--text-aux);
+  line-height: 19px;
 }
+
+[data-attr="due"] { grid-area: 1 / 1; }
+[data-attr="estimate"] { grid-area: 1 / 2; }
+[data-attr="priority"] { grid-area: 2 / 1; }
+[data-attr="resources"] { grid-area: 2 / 2; }
 
 .note__attr {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@container (max-width: 194px) {
+  .note__key {
+    display: block;
+    color: var(--color-muted);
+    line-height: 14px;
+  }
+
+  .note__attrs {
+    margin-top: 6px;
+    padding-top: 3px;
+  }
+
+  .note__attr {
+    line-height: 16px;
+  }
 }
 
 .note__body :deep(h1),
@@ -407,7 +439,7 @@ function onOpenDetail(): void {
 }
 
 .note__body :deep(h3) {
-  font-size: 15px;
+  font-size: var(--text-panel-title);
 }
 
 .note__body :deep(p) {

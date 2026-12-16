@@ -458,6 +458,17 @@ export function snapLocalToStep(
   return dayMinutesToLocal(day, snapped)
 }
 
+/**
+ * 分数缩放时，指针与轨道上沿可能分别落在整数和分数像素。
+ * 只校正距刻度不足 1 CSS 像素的偏差，其余位置仍按方向向外吸附。
+ */
+export function minuteAtOffset(offset: number, height: number): number {
+  if (height <= 0) return 0
+  const minute = Math.min(1440, Math.max(0, offset / height * 1440))
+  const tick = snapMinutes(minute)
+  return Math.abs(tick - minute) * height / 1440 < 1 ? tick : minute
+}
+
 /** 拖选区间吸附：起点向下、终点向上，至少 15 分钟。 */
 export function buildSnappedBlockRange(
   day: Day,

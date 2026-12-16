@@ -276,18 +276,18 @@ onUnmounted(() => {
 .note-tray {
   position: absolute;
   top: 0;
-  bottom: 0;
+  bottom: var(--board-clearance);
   left: 0;
   z-index: 30;
   display: flex;
   flex-direction: column;
   width: var(--tray-width);
   max-width: 80%;
-  border-right: 1px solid var(--color-glass-border);
-  border-radius: 0 var(--radius-panel) var(--radius-panel) 0;
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--radius-panel);
   background: var(--color-glass-fill);
   box-shadow: 2px 0 12px rgba(48, 66, 71, 0.1);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(10px);
   opacity: 0;
   pointer-events: none;
   transform: translateX(-102%);
@@ -313,7 +313,7 @@ onUnmounted(() => {
 .note-tray__title {
   margin: 0;
   color: var(--color-ink);
-  font-family: var(--font-hand);
+  font-family: var(--font-display);
   font-size: var(--text-panel-title);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.5px;
