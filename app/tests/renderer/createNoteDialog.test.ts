@@ -35,6 +35,34 @@ function inputValue(wrapper: DialogWrapper, selector: string): string {
 }
 
 describe('CreateNoteDialog：类型选择与字段', () => {
+  it('回车创建当日便签，选词回车和 Ctrl+Enter 不提交', async () => {
+    const wrapper = mountDialog()
+    const field = wrapper.get('#create-dialog-body')
+    await field.setValue('第一行')
+    await wrapper.get('[data-place-today]').setValue(true)
+    await field.trigger('keydown', { key: 'Enter', isComposing: true })
+    await field.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(inputValue(wrapper, '#create-dialog-body')).toBe('第一行\n')
+    await field.setValue('第一行\n第二行')
+    await field.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('submit')).toEqual([[{ kind: 'plain', bodyMd: '第一行\n第二行', onBoard: true }]])
+    wrapper.unmount()
+  })
+
+  it('截止时间点不要求结束时间，支持 23:59', async () => {
+    const wrapper = mountDialog()
+    await wrapper.get('[data-note-type="event"]').trigger('click')
+    await wrapper.get('[data-event-start]').setValue('23:59')
+    await wrapper.get('#create-dialog-title').setValue('交稿')
+    await wrapper.get('[data-point-toggle]').setValue(true)
+    expect(wrapper.find('[data-event-end]').exists()).toBe(false)
+    await createButton(wrapper).trigger('click')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
+      kind: 'event', input: { isPoint: true, startLocal: '2026-12-10T23:59', endLocal: '2026-12-11T00:00' },
+    })
+    wrapper.unmount()
+  })
   it('默认是普通便签，正文为空时禁用创建并说明原因', () => {
     const wrapper = mountDialog()
     expect(wrapper.find('[data-note-type="plain"]').classes()).toContain('is-active')
@@ -306,6 +334,7 @@ describe('CreateNoteDialog：重复任务类型', () => {
     )
     expect(wrapper.find('[data-repeat-until-day]').exists()).toBe(true)
     expect(wrapper.find('[data-repeat-preview]').exists()).toBe(true)
+    expect(wrapper.get('.repeat-warning').text()).toContain('未设结束日期')
     // 重复任务没有「截止日期」字段（截止由结束日期表达）。
     expect(wrapper.find('#create-dialog-due').exists()).toBe(false)
     wrapper.unmount()
@@ -409,6 +438,10 @@ describe('CreateNoteDialog：日程类型（含日历页限定类型）', () => 
     expect(wrapper.find('[data-create-dialog-title]').text()).toBe('新建便签')
     const types = wrapper.findAll('[data-note-type]').map((button) => button.attributes('data-note-type'))
     expect(types).toEqual(['plain', 'task', 'book', 'repeat', 'event', 'eventSeries', 'document'])
+    const groups = wrapper.findAll('.create-group')
+    expect(groups[0]?.findAll('button').map(item => item.text())).toEqual(['普通便签'])
+    expect(groups[1]?.get('span').text()).toBe('任务')
+    expect(groups[1]?.findAll('button').map(item => item.text())).toEqual(['独立任务', '便签本', '重复任务'])
     expect(wrapper.find('[data-note-type="event"]').text()).toBe('日程')
     expect(wrapper.find('[data-note-type="eventSeries"]').text()).toBe('重复日程')
     expect(wrapper.find('[data-note-type="document"]').text()).toBe('Markdown 文档')

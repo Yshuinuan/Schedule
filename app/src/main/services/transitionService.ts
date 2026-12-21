@@ -119,16 +119,8 @@ export function createItemActivityService({
         if (!isTaskStatus(input.target)) {
           throwAppError('INVALID_INPUT', '目标状态不合法', false)
         }
-        if (item.kind !== 'task' && item.kind !== 'child' && item.kind !== 'repeat') {
-          throwAppError(
-            'INVALID_INPUT',
-            item.kind === 'plain'
-              ? '普通便签没有任务状态，不能完成或取消'
-              : item.kind === 'book'
-                ? '便签本请用整本确认完成，不能单独切换状态'
-                : '当前阶段只支持独立任务、子任务与重复实例的状态变更',
-            false,
-          )
+        if (item.kind === 'book') {
+          throwAppError('INVALID_INPUT', '便签本请用整本确认完成，不能单独切换状态', false)
         }
         if (item.version !== input.expectedVersion) {
           throwAppError('STALE_VERSION', '事项已被其他操作修改，请刷新后重试', false, item)

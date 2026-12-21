@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { BoardDataError } from '../../src/renderer/data/errors'
+import { useBoardStore } from '../../src/renderer/stores/board'
+import { useCalendarStore } from '../../src/renderer/stores/calendar'
+import { usePageStore } from '../../src/renderer/stores/page'
 import { useAiStore } from '../../src/renderer/stores/ai'
 import {
   FakeAiSource,
@@ -85,6 +88,24 @@ describe('ai store：加载/发送/重试', () => {
 })
 
 describe('ai store：计划确认/取消/STALE', () => {
+  it('确认后同步白板、当日日程和已打开的周历', async () => {
+    const { store, source } = setup()
+    source.stateResult = makeAiState({ plan: makeAiPlan() })
+    const board = useBoardStore()
+    const calendar = useCalendarStore()
+    board.currentDay = '2026-12-30'
+    usePageStore().goCalendar()
+    const day = vi.spyOn(calendar, 'loadBoardDay').mockResolvedValue()
+    const week = vi.spyOn(calendar, 'load').mockResolvedValue()
+    const snapshot = vi.spyOn(board, 'refreshBoardSnapshot').mockResolvedValue()
+    await store.load()
+    expect(day).not.toHaveBeenCalled()
+    expect(await store.confirmPlan()).toBe(true)
+    expect(day).toHaveBeenCalledWith('2026-12-30')
+    expect(week).toHaveBeenCalledOnce()
+    expect(snapshot).toHaveBeenCalledOnce()
+  })
+
   it('整体确认只传依赖已完成的 pending 步骤', async () => {
     const { store, source } = setup()
     const plan = makeAiPlan({

@@ -534,6 +534,22 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     db.items = db.items.filter((candidate) => candidate.id !== item.id)
   }
 
+  function trayForDay(day: Day): ItemDto[] {
+    assertDay(day)
+    const placed = new Set(
+      db.cards.map((card) => card.itemId),
+    )
+    const visible = db.items.filter(
+      (item) =>
+        !item.archived &&
+        item.kind !== 'book' &&
+        item.kind !== 'child' &&
+        item.kind !== 'repeat' &&
+        !placed.has(item.id),
+    )
+    return clone(sortTray(visible))
+  }
+
   function requireArchivedItem(itemId: string, action: string): ItemDto {
     const item = db.items.find((candidate) => candidate.id === itemId)
     if (!item) throw new Error('内容不存在，可能已被删除')
@@ -598,19 +614,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     },
 
     async listTray(day: Day): Promise<ItemDto[]> {
-      assertDay(day)
-      const placed = new Set(
-        db.cards.filter((card) => card.boardDay === day).map((card) => card.itemId),
-      )
-      const visible = db.items.filter(
-        (item) =>
-          !item.archived &&
-          item.kind !== 'book' &&
-          item.kind !== 'child' &&
-          item.kind !== 'repeat' &&
-          !placed.has(item.id),
-      )
-      return clone(sortTray(visible))
+      return trayForDay(day)
     },
 
     async getBoard(day: Day): Promise<BoardViewData> {
@@ -727,9 +731,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       const item = db.items.find((candidate) => candidate.id === input.itemId)
       if (!item) throw new Error('事项不存在，可能已被删除')
       if (item.kind === 'book') throw new Error('便签本只能整本确认完成，不能单独改状态')
-      if (item.kind !== 'task' && item.kind !== 'child' && item.kind !== 'repeat') {
-        throw new Error('当前阶段只支持独立任务、子任务与重复实例的状态变更')
-      }
+
       const effectiveDay = assertDay(input.effectiveDay)
       if (effectiveDay > readToday()) throw new Error('不能对未来日期标记完成或取消')
       if (!isTaskStatus(input.target)) throw new Error('目标状态不合法')
@@ -757,7 +759,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       // 与 P1d/P1g 对齐：重复实例 archived 恒为 false；其它事项 only done 归档，
       // cancelled 不改 archived（仍会出现在便签框）。
       if (item.kind === 'repeat') item.archived = false
-      else if (input.target === 'done') item.archived = true
+      else if (input.target === 'done' && item.kind === 'task') item.archived = true
       else if (input.target === 'pending') item.archived = false
       item.version += 1
       persist()
@@ -825,6 +827,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         throw new Error('截止日期不合法')
       }
       item.dueDay = input.dueDay
+      if (input.priority !== undefined) item.priority = input.priority
       item.version += 1
       persist()
       return clone(item)
@@ -1045,7 +1048,16 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     },
 
     async delete(input: DeleteInput): Promise<void> {
-      const item = requireArchivedItem(input.itemId, '删除')
+      const item = input.activeBookChildCount !== undefined
+        ? db.items.find(row => row.id === input.itemId && row.kind === 'book' && !row.archived)
+        : input.trayDay === undefined
+          ? requireArchivedItem(input.itemId, '删除')
+          : trayForDay(input.trayDay).find(row => row.id === input.itemId)
+      if (input.activeBookChildCount !== undefined && (input.trayDay !== undefined ||
+        db.items.filter(row => row.parentId === input.itemId).length !== input.activeBookChildCount)) {
+        throw new Error('便签本已变化，请核对后再删除')
+      }
+      if (!item) throw new Error('该便签已不在框内，请刷新后重试')
       if (item.version !== input.expectedVersion) {
         throw new Error('内容已在别处更新，请刷新后重试')
       }

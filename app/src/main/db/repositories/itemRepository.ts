@@ -137,9 +137,9 @@ export function insertTask(db: SqliteDatabase, params: InsertTaskParams): void {
 
 /**
  * 便签框读取：排除便签本与子任务（子任务只属于本内）、重复实例（只出现在板上）、
- * 已归档项，以及所选日期已在板上的事项。排序：tray_order, id（新收纳项排末）。
+ * 已归档项，以及任意日期已在板上的事项。排序：tray_order, id（新收纳项排末）。
  */
-export function listTrayItems(db: SqliteDatabase, day: Day): ItemDto[] {
+export function listTrayItems(db: SqliteDatabase): ItemDto[] {
   const rows = db
     .prepare(
       `SELECT ${ITEM_COLUMNS} FROM item
@@ -147,11 +147,11 @@ export function listTrayItems(db: SqliteDatabase, day: Day): ItemDto[] {
          AND archived = 0
          AND NOT EXISTS (
            SELECT 1 FROM board_card
-           WHERE board_card.board_day = @day AND board_card.item_id = item.id
+           WHERE board_card.item_id = item.id
          )
        ORDER BY tray_order ASC, id ASC`,
     )
-    .all({ day }) as ItemRow[]
+    .all() as ItemRow[]
   return rows.map(mapItemRow)
 }
 
@@ -345,6 +345,7 @@ export function updateItemState(db: SqliteDatabase, params: UpdateItemStateParam
 }
 
 export interface UpdateItemDeadlineParams {
+  readonly priority?: number
   readonly itemId: string
   readonly dueDay: Day | null
   readonly expectedVersion: number
@@ -359,10 +360,10 @@ export function updateItemDeadline(db: SqliteDatabase, params: UpdateItemDeadlin
   return db
     .prepare(
       `UPDATE item
-       SET due_day = @dueDay, version = version + 1
+       SET due_day = @dueDay, priority = COALESCE(@priority, priority), version = version + 1
        WHERE id = @itemId AND version = @expectedVersion`,
     )
-    .run(params).changes
+    .run({ ...params, priority: params.priority ?? null }).changes
 }
 
 export interface UpdateReturnedTaskInfoParams {

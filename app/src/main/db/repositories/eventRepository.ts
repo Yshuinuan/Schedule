@@ -16,6 +16,7 @@ interface FixedEventRow {
   readonly description: string
   readonly event_day: Day
   readonly all_day: number
+  readonly is_point: number
   readonly start_local: string | null
   readonly end_local: string | null
   readonly cancelled: number
@@ -24,7 +25,7 @@ interface FixedEventRow {
 
 const COLUMNS = `
   id, series_id, origin_day, title, description, event_day,
-  all_day, start_local, end_local, cancelled, version
+  is_point, all_day, start_local, end_local, cancelled, version
 `
 
 function mapFixedEventRow(row: FixedEventRow): FixedEventDto {
@@ -36,6 +37,7 @@ function mapFixedEventRow(row: FixedEventRow): FixedEventDto {
     description: row.description,
     eventDay: row.event_day,
     allDay: row.all_day === 1,
+    ...(row.is_point ? { isPoint: true } : {}),
     startLocal: row.start_local,
     endLocal: row.end_local,
     cancelled: row.cancelled === 1,
@@ -51,6 +53,7 @@ export interface InsertFixedEventParams {
   readonly description: string
   readonly eventDay: Day
   readonly allDay: boolean
+  readonly isPoint?: boolean
   readonly startLocal: string | null
   readonly endLocal: string | null
   readonly cancelled: boolean
@@ -65,10 +68,10 @@ export function insertFixedEvent(
   db.prepare(
     `INSERT INTO fixed_event
        (id, series_id, origin_day, title, description, event_day,
-        all_day, start_local, end_local, cancelled, version)
+        is_point, all_day, start_local, end_local, cancelled, version)
      VALUES
        (@id, @seriesId, @originDay, @title, @description, @eventDay,
-        @allDay, @startLocal, @endLocal, @cancelled, @version)`,
+        @isPoint, @allDay, @startLocal, @endLocal, @cancelled, @version)`,
   ).run({
     id: params.id,
     seriesId: params.seriesId,
@@ -77,6 +80,7 @@ export function insertFixedEvent(
     description: params.description,
     eventDay: params.eventDay,
     allDay: params.allDay ? 1 : 0,
+      isPoint: params.isPoint ? 1 : 0,
     startLocal: params.startLocal,
     endLocal: params.endLocal,
     cancelled: params.cancelled ? 1 : 0,
@@ -90,6 +94,7 @@ export function insertFixedEvent(
     description: params.description,
     eventDay: params.eventDay,
     allDay: params.allDay,
+    ...(params.isPoint ? { isPoint: true } : {}),
     startLocal: params.startLocal,
     endLocal: params.endLocal,
     cancelled: params.cancelled,
@@ -115,6 +120,7 @@ export interface UpdateFixedEventParams {
   readonly description: string
   readonly eventDay: Day
   readonly allDay: boolean
+  readonly isPoint?: boolean
   readonly startLocal: string | null
   readonly endLocal: string | null
   readonly expectedVersion: number
@@ -132,6 +138,7 @@ export function updateFixedEvent(
            title = @title,
            description = @description,
            event_day = @eventDay,
+           is_point = @isPoint,
            all_day = @allDay,
            start_local = @startLocal,
            end_local = @endLocal,
@@ -145,6 +152,7 @@ export function updateFixedEvent(
       description: params.description,
       eventDay: params.eventDay,
       allDay: params.allDay ? 1 : 0,
+      isPoint: params.isPoint ? 1 : 0,
       startLocal: params.startLocal,
       endLocal: params.endLocal,
       expectedVersion: params.expectedVersion,

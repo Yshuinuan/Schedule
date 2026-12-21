@@ -16,6 +16,9 @@ import {
 
 /** `resource.*` 通道：文件导入、网址添加、列表/检索、引用清单与删除。 */
 export function registerResourceHandlers(resourceService: ResourceService): void {
+  registerHandler(CHANNELS.resource.importDropped, z.array(z.string().min(1)).min(1).max(100), paths =>
+    resourceService.importFiles(paths),
+  )
   registerHandler(CHANNELS.resource.pickAndImport, z.void(), () =>
     resourceService.pickAndImport(),
   )

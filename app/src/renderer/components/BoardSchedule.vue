@@ -16,6 +16,11 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), { isToday: true })
+function period(row: BoardScheduleRow) {
+  if (row.allDay) return '全天与截止'
+  const h = Number(row.event?.startLocal?.slice(11, 13))
+  return h < 12 ? '上午' : h < 18 ? '下午' : '晚上'
+}
 const upcoming = computed(() => {
   const time = props.time
   if (!props.isToday || !time) return null
@@ -34,6 +39,7 @@ const emit = defineEmits<{
   <div class="board-schedule" data-board-schedule>
     <div class="board-schedule__heading">
       <span class="board-schedule__label">{{ isToday === false ? '当日日程' : '今日日程' }}</span>
+      <span class="agenda-code" aria-hidden="true">AGENDA</span>
       <span v-if="!loading && !error && rows.length" class="board-schedule__count">{{ String(rows.length).padStart(2, '0') }}</span>
     </div>
     <p v-if="loading" class="board-schedule__hint" data-board-schedule-loading>正在读取日程…</p>
@@ -48,7 +54,8 @@ const emit = defineEmits<{
       {{ isToday === false ? '当天没有安排的日程' : '今天没有安排的日程' }}
     </p>
     <ul v-else class="board-schedule__list">
-      <li v-for="row in rows" :key="row.key" class="board-schedule__item">
+      <li v-for="(row, index) in rows" :key="row.key" class="board-schedule__item">
+        <div v-if="!index || period(rows[index - 1]!) !== period(row)" class="period">{{ period(row) }}</div>
         <button
           v-if="row.kind === 'event' && row.event !== null"
           class="board-schedule__event"
@@ -84,117 +91,105 @@ const emit = defineEmits<{
 <style scoped>
 .board-schedule {
   position: absolute;
-  top: 22px;
-  left: 22px;
-  z-index: 0;
+  inset: clamp(24px, 5vh, 58px) auto auto var(--edge);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  width: clamp(230px, 23vw, 326px);
-  max-height: calc(100% - var(--board-clearance) - 24px);
+  gap: 12px;
+  width: clamp(220px, 22vw, 342px);
+  max-height: calc(100% - var(--board-clearance) - 6vh);
   pointer-events: none;
-}
-
-.board-schedule__label {
-  font: 600 var(--text-panel-title)/1.5 var(--font-display);
   color: var(--display-ink);
   text-shadow: var(--glass-print);
 }
-
 .board-schedule__heading {
-  display: flex;
-  align-items: center;
+  display:flex;
   gap: 10px;
-  margin: 0 6px;
+  align-items: baseline;
+  border-bottom: 1px solid #262d3266;
+  padding-bottom: 12px;
 }
-
-.board-schedule__heading::before {
-  content: '';
-  width: 5px;
-  height: 16px;
-  background: var(--display-ink);
-  box-shadow: 3px 0 var(--signal);
-}
-
-.board-schedule__heading::after {
-  flex: 1;
-  height: 5px;
-  background: linear-gradient(#30424742, #30424742) left center / 100% 1px no-repeat,
-    repeating-linear-gradient(115deg, #30424766 0 2px, transparent 2px 4px) right / 24px 5px no-repeat;
-  content: '';
-}
-
-.board-schedule__count {
-  font: 600 12px var(--font-mono);
-  color: #51666c;
-}
-
-.board-schedule__item + .board-schedule__item {
-  border-top: 1px solid var(--color-line-soft);
-}
-
-.board-schedule__event.is-next {
-  background: linear-gradient(102deg, #e3f53d63, #e3f53d10 86%, transparent 86%), linear-gradient(102deg, transparent 88%, #becf385c 88% 89%, transparent 89%);
-  box-shadow: inset 3px 0 #bdcd25;
-  font-weight: 600;
-}
-
-.board-schedule__hint {
-  margin: 0 4px;
-  color: var(--color-muted);
-}
-
+.board-schedule__label { font: 700 clamp(21px,1.7vw,26px)/1.25 var(--font-display); letter-spacing: .05em; }
+.agenda-code { color: #667078; font: 11px var(--font-mono); letter-spacing: .09em; }
+.board-schedule__count { margin-left: auto; font: 600 14px var(--font-mono); }
+.board-schedule__hint { margin: 5px 0; font-size:13px; color: #647075; }
 .board-schedule__list {
   margin: 0;
-  padding: 4px;
-  list-style: none;
+  padding: 0;
   overflow: hidden auto;
   scrollbar-width: thin;
+  list-style: none;
   pointer-events: auto;
   overscroll-behavior: contain;
 }
-
-.board-schedule__event,
-.board-schedule__deadline {
+.board-schedule__item { position: relative; padding-left: 20px; }
+.board-schedule__item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 5px;
+  height: 100%;
+  width: 1px;
+  background: #26313842;
+}
+.board-schedule__item:first-child::before { top: 17px; }
+.board-schedule__item:last-child::before { height: 17px; }
+.board-schedule__item:only-child::before { display: none; }
+.board-schedule__item::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 14px;
+  width: 7px;
+  height: 7px;
+  background: #f6f7f6;
+  border: 1px solid #596369;
+  transform: rotate(45deg);
+  pointer-events:none;
+}
+.board-schedule__item:has(.is-next)::after { background: var(--signal); border-color: #262d32; }
+.board-schedule__event, .board-schedule__deadline {
   display: grid;
-  grid-template-columns: 100px minmax(0, 1fr) auto;
-  align-items: baseline;
-  column-gap: 6px;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 2px 6px;
   width: 100%;
-  min-height: var(--hit-area-min);
-  padding: 11px 6px;
-  text-shadow: var(--glass-print);
-  border: none;
-  border-radius: 4px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
-  font-size: var(--text-body);
-  line-height: var(--line-height-body);
-  overflow-wrap: anywhere;
+  padding: 9px 10px 12px;
+  color: inherit;
+  font-size: 15px;
   text-align: left;
+  line-height: 1.42;
   cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: background-color .18s;
 }
-
-.board-schedule__event:hover,
-.board-schedule__deadline:hover {
-  background: var(--color-hover-fill);
+.board-schedule__item > button:focus-visible { outline-offset: -2px; }
+.board-schedule__item > button:hover { background-color: #fff; }
+.board-schedule__event.is-next {
+  font-weight: 700;
+  background-image: linear-gradient(106deg,#ffe22b87, #ffe22b38 88%, transparent 88%);
 }
-
 .board-schedule__time {
-  color: #526568;
-  font: 600 12px/22px var(--font-mono), var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  white-space: normal;
+  grid-column: 1 / -1;
+  color:#535f65;
+  font: 600 12px/17px var(--font-mono),var(--font-sans);
 }
-
-.board-schedule__deadline .board-schedule__time {
-  color: var(--color-error);
-}
-
-.board-schedule__deadline.is-done .board-schedule__deadline-text {
-  text-decoration: line-through;
-}
-
-.board-schedule__check {
-  color: var(--color-accent);
+.is-next .board-schedule__time { color:#21272b; }
+.board-schedule__deadline .board-schedule__time { color: var(--color-error); }
+.board-schedule__deadline.is-done .board-schedule__deadline-text { text-decoration: line-through; }
+.period { font-size:12px; font-weight:600; color:var(--color-muted); letter-spacing:.12em; margin:8px 0 3px; border-bottom:1px solid var(--color-line-soft); padding-bottom:3px; }
+/* 标记跟随条目而不是分段标题，小窗保留晚间日程的可见空间。 */
+.board-schedule__item:has(.period)::after { top:44px; }
+.board-schedule__item:first-child:has(.period)::before { top:47px; }
+.board-schedule__item:last-child:has(.period)::before { height:47px; }
+@media (max-height:760px) {
+  .board-schedule { top:20px; gap:7px; max-height:calc(100% - 24px); }
+  .board-schedule__heading { padding-bottom:7px; }
+  .board-schedule__item > button { padding:6px 9px; line-height:1.32; font-size:14px; gap:1px 5px; }
+  .period { line-height:17px; margin:4px 0 2px; padding-bottom:2px; font-size:11px; }
+  .board-schedule__item:has(.period)::after { top:33px; }
+  .board-schedule__item:first-child:has(.period)::before { top:36px; }
+  .board-schedule__item:last-child:has(.period)::before { height:36px; }
 }
 </style>

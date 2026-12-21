@@ -525,3 +525,20 @@ describe('TaskDetailPanel：期限、三项时长与任务端排期', () => {
     wrapper.unmount()
   })
 })
+
+it('白板分项浮窗只打开指定操作，独立复盘不要求填写时长', async () => {
+  const wrapper = mountPanel({})
+  await wrapper.setProps({ section: '状态' })
+  expect(wrapper.find('[data-record-submit]').exists()).toBe(false)
+  const partial = wrapper.findAll('button').find(b => b.text() === '部分完成')!
+  await partial.trigger('click')
+  expect(wrapper.emitted('transition')).toEqual([['in_progress']])
+  await wrapper.setProps({ section: '复盘' })
+  await wrapper.get('textarea[aria-label="总结或感想"]').setValue('顺利完成')
+  await wrapper.get('.reflection button').trigger('click')
+  expect(wrapper.emitted('record')?.[0]?.[0]).toMatchObject({ itemId: 'task-1', outcome: '顺利完成' })
+  await wrapper.setProps({ section: '优先级' })
+  await wrapper.findAll('button').find(b => b.text() === '高')!.trigger('click')
+  expect(wrapper.emitted('priority')).toEqual([[3]])
+  wrapper.unmount()
+})

@@ -38,7 +38,10 @@ export function registerItemHandlers(
   registerHandler(CHANNELS.item.restore, archiveItemCommandSchema, (input) =>
     archiveService.restore(input),
   )
-  registerHandler(CHANNELS.item.delete, archiveItemCommandSchema, (input) =>
+  registerHandler(CHANNELS.item.delete, archiveItemCommandSchema.extend({
+    trayDay: daySchema.optional(),
+    activeBookChildCount: z.number().int().nonnegative().optional(),
+  }), (input) =>
     archiveService.delete(input),
   )
   registerHandler(CHANNELS.item.updateDeadline, updateDeadlineSchema, (input) =>

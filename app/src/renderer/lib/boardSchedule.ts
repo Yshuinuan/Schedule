@@ -19,6 +19,7 @@ export interface BoardScheduleRow {
 function timeLabelOf(event: FixedEventDto): string {
   if (event.allDay || event.startLocal === null || event.endLocal === null) return '全天'
   const start = event.startLocal.slice(11, 16)
+  if (event.isPoint) return "◆ " + start
   const end = event.endLocal.slice(11, 16)
   const endDay = event.endLocal.slice(0, 10)
   if (endDay !== event.eventDay) return `${start} – ${endDay.slice(5).replace('-', '/')} ${end}`

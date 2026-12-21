@@ -1,6 +1,6 @@
 import { afterEach } from 'vitest'
 
-import type { AiAdapterInput, AiCompletion } from '../../../../src/main/services/ai/types'
+import type { AiAdapter, AiAdapterInput, AiCompletion } from '../../../../src/main/services/ai/types'
 import { createMockAdapter, type MockReply } from '../../../../src/main/services/ai/mockAdapter'
 import { createMemorySecretStore, type SecretStore } from '../../../../src/main/services/ai/secretStore'
 import { createAiService, type AiService } from '../../../../src/main/services/aiService'
@@ -46,6 +46,7 @@ export interface AiHarness {
 }
 
 export async function createAiHarness(options: {
+  readonly adapter?: AiAdapter
   readonly requireApiKey?: boolean
   readonly initialKey?: string | null
 } = {}): Promise<AiHarness> {
@@ -78,7 +79,7 @@ export async function createAiHarness(options: {
     clock: temp.clock,
     services: { items, activity, boards, calendar, blocks, documents, resources, eventNotes },
     secretStore: secrets,
-    getAdapter: () => adapter,
+    getAdapter: () => options.adapter ?? adapter,
     model: 'deepseek-chat',
     requireApiKey: options.requireApiKey ?? false,
   })

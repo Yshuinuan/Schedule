@@ -6,7 +6,7 @@
  */
 import type { TaskStatus } from '../../shared/api'
 
-export type TaskActionTarget = Extract<TaskStatus, 'done' | 'cancelled' | 'pending'>
+export type TaskActionTarget = Extract<TaskStatus, 'done' | 'cancelled' | 'pending' | 'in_progress'>
 
 export type TaskActionKind = 'complete' | 'undo' | 'cancel' | 'restore'
 
@@ -18,7 +18,7 @@ export interface TaskAction {
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   pending: '待处理',
-  in_progress: '进行中',
+  in_progress: '部分完成',
   done: '已完成',
   cancelled: '已取消',
 }

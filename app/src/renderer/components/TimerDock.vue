@@ -367,10 +367,21 @@ function onCaptionFocusOut(event: FocusEvent): void {
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
-  if (!settingsOpen.value) return
+  if (!settingsOpen.value || settingsSaving.value) return
   const target = event.target as Node | null
   if (target !== null && captionEl.value?.contains(target)) return
   closeSettings()
+}
+
+function dismissOnBlank(): boolean {
+  if (!expanded.value) return false
+  if (!settingsSaving.value) {
+    clearExpandTimer()
+    clearCollapseTimer()
+    closeSettings()
+    expanded.value = false
+  }
+  return true
 }
 
 function toggleVisible(): void {
@@ -420,6 +431,7 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  dismissOnBlank,
   /** 测试用：当前快照与显隐，便于断言事件覆盖。 */
   snapshot,
   visible,
@@ -442,6 +454,7 @@ defineExpose({
         <circle cx="10" cy="11" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4" />
         <path d="M10 7.4V11l2.4 1.5M7.4 3.2h5.2M10 3.2v1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
       </svg>
+      番茄钟
       <span v-if="runState === 'running'" class="timer-entry__dot" aria-hidden="true"></span>
     </button>
 
@@ -716,7 +729,7 @@ defineExpose({
 
 .timer-caption {
   position: fixed;
-  bottom: var(--space-group);
+  bottom: var(--dock-clearance);
   left: 50%;
   z-index: 55;
   display: flex;

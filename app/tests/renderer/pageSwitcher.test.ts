@@ -37,14 +37,37 @@ describe('PageSwitcher：白板 / 日历 / 资源库 / 设置', () => {
     wrapper.unmount()
   })
 
-  it('标签作为 tooltip 存在（白板/日历/资源库/设置）', () => {
+  it('导航包含四个中文标签', () => {
     const wrapper = mountSwitcher()
     const labels = wrapper.findAll('.page-switcher__label').map((label) => label.text())
     expect(labels).toEqual(['白板', '日历', '资源库', '设置'])
     wrapper.unmount()
   })
 
-  it('右齿轮进入独立设置页，点主页恢复原页', async () => {
+  it('收起侧栏仍有图标提示，重新打开保留两个独立偏好', async () => {
+    const keys = ['schedule.compact-navigation', 'schedule.plain-board']
+    keys.forEach(key => localStorage.removeItem(key))
+    try {
+      const wrapper = mountSwitcher()
+      usePageStore().plainBoard = true
+      await wrapper.get('.rail-fold').trigger('click')
+      expect(wrapper.get('.rail-fold').attributes('aria-expanded')).toBe('false')
+      expect(wrapper.get('[data-page-switch="calendar"]').attributes('title')).toBe('日历')
+      wrapper.unmount()
+
+      const next = mountSwitcher()
+      expect(usePageStore().compactNav).toBe(true)
+      expect(usePageStore().plainBoard).toBe(true)
+      await next.get('.rail-fold').trigger('click')
+      expect(next.get('.rail-fold').attributes('aria-expanded')).toBe('true')
+      expect(usePageStore().plainBoard).toBe(true)
+      next.unmount()
+    } finally {
+      keys.forEach(key => localStorage.removeItem(key))
+    }
+  })
+
+  it('侧栏齿轮进入设置页，能直接切到日历页', async () => {
     setActivePinia(createPinia())
     const page = usePageStore()
     const wrapper = mount(PageSwitcher)

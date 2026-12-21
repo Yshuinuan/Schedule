@@ -104,7 +104,7 @@ interface NormalizedTimes {
  * - 全天：必须无时分（忽略 undefined，显式非 null 值报错）；
  * - 非全天：必填、本地 `YYYY-MM-DDTHH:mm`、`endLocal > startLocal`、开始日期 = eventDay。
  */
-function normalizeTimes(
+export function normalizeEventTimes(
   allDay: boolean,
   startRaw: string | null | undefined,
   endRaw: string | null | undefined,
@@ -232,7 +232,7 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
       const title = normalizeTitle(input.title)
       const description = normalizeDescription(input.description)
       const allDay = normalizeAllDay(input.allDay)
-      const times = normalizeTimes(allDay, input.startLocal, input.endLocal, eventDay)
+      const times = normalizeEventTimes(allDay, input.startLocal, input.endLocal, eventDay)
 
       return withImmediateTransaction(db, () => {
         if (input.id === undefined) {
@@ -245,6 +245,7 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
             description,
             eventDay,
             allDay,
+            isPoint: !allDay && input.isPoint === true,
             startLocal: times.startLocal,
             endLocal: times.endLocal,
             cancelled: false,
@@ -273,6 +274,7 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
           description,
           eventDay,
           allDay,
+          isPoint: !allDay && input.isPoint === true,
           startLocal: times.startLocal,
           endLocal: times.endLocal,
           expectedVersion: existing.version,

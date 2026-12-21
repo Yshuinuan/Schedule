@@ -34,6 +34,7 @@ export interface BoardCardDto {
 }
 
 export interface BoardItemDto extends ItemDto {
+  workSummary?: { actualMin: number; workLogCount: number };
   statusOnDay: TaskStatus;                   // 该日生效状态：历史板显示“当天那次完成”，不是“现在已完成”
   statusChangeDay: Day | null;               // 决定该状态的变更发生在哪一天（可补记历史）；从未变更为 null
   parentTitle: string | null;                // 仅 kind==='child' 有值：所属便签本的名字；其它情况为 null
@@ -120,7 +121,7 @@ export interface MoveCardInput { cardId: string; x: number; y: number; expectedV
 export interface RemoveCardInput { day: Day; itemId: string }
 
 export interface RestoreInput { itemId: string; expectedVersion: number }
-export interface DeleteInput { itemId: string; expectedVersion: number }
+export interface DeleteInput { itemId: string; expectedVersion: number; trayDay?: Day; activeBookChildCount?: number }
 
 /**
  * 任务端改/清期限（`item.updateDeadline`）：只改 `due_day` 并 `version + 1`，
@@ -128,6 +129,7 @@ export interface DeleteInput { itemId: string; expectedVersion: number }
  * `dueDay = null` = 清除期限；允许补记过去日期（合法本地日期即可），非法 → `INVALID_INPUT`。
  */
 export interface UpdateDeadlineInput {
+  priority?: number;
   itemId: string;
   dueDay: Day | null;
   expectedVersion: number;
@@ -261,6 +263,7 @@ export interface SeriesDto {
  * `allDay = false` 时两者**必填**，本地时间 `YYYY-MM-DDTHH:mm`，且 `endLocal > startLocal`（半开区间，不含 endLocal 那一刻）。
  */
 export interface FixedEventDto {
+  isPoint?: boolean;
   id: string;
   seriesId: string | null;          // 来自重复日程时为 series.id；单次日程为 null
   originDay: Day;                   // 生成键里的原发生日（单次日程 = eventDay）
@@ -520,6 +523,7 @@ export interface ChatMessageDto {
   body: string;                      // Markdown 文本
   requestState: 'done' | 'failed' | 'pending';  // pending = 模型请求进行中（本轮同步调用，UI 可显示占位）
   createdAt: string;
+  retryText?: string;                // 旧回复没有实际计划时，供用户手动重发
   planId: string | null;             // 该条回复产生的计划；无计划为 null
 }
 
@@ -620,6 +624,7 @@ export interface DailyBriefDto {
 }
 
 export interface AiStateDto {
+  plans?: AiPlanDto[];              // 按创建顺序，历史计划仍可独立处理
   messages: ChatMessageDto[];        // 按 seq 升序
   plan: AiPlanDto | null;            // 当前会话里的计划（无则 null）
   memories: MemoryDto[];
@@ -646,6 +651,7 @@ export interface AiKeyStatusDto { configured: boolean; model: string | null }
  * - `allDay = false`：`startLocal/endLocal` 必填，本地 `YYYY-MM-DDTHH:mm`，且 `endLocal > startLocal`。
  */
 export interface SaveEventInput {
+  isPoint?: boolean;
   id?: string;
   eventDay: Day;
   title: string;                    // trim 后 1–200
@@ -750,8 +756,8 @@ export interface AppApi {
      */
     restore(input: RestoreInput): Promise<Result<RestoreResult>>;
     /**
-     * 永久删除归档项（不可撤销、无回收站）。
-     * - **仅 `archived=true` 的事项可删除**；活动项（archived=false）返回 `INVALID_INPUT`（防误删的最后一道闸）。
+     * 永久删除（不可撤销、无回收站）。
+     * - 默认仅允许归档项。显式提供 trayDay 时，仅允许该日便签框内的独立便签或任务。
      * - **级联删除**该事项的 `board_card`（所有日期）、`task_change`、`work_log`；
      *   `kind='book'` 时连带其全部子任务（及其卡片与记录）。
      * - `expectedVersion` 与服务端版本不符 → `STALE_VERSION`，`conflict` 带最新事项。

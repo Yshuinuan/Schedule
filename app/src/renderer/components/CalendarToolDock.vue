@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 日历左下悬浮工具组（视觉 02/06 节与 R19）：顺序固定为
- * 「新建 → 周/月 → 上一期 → 下一期 → 返回白板」，追加在全局「新建」之后。
+ * 「新建 → 周/月 → 上一期 → 下一期」，追加在全局「新建」之后。
  */
 import type { CalendarViewMode } from '../lib/calendar'
 
@@ -16,7 +16,6 @@ const emit = defineEmits<{
   toggleView: []
   prev: []
   next: []
-  back: []
 }>()
 </script>
 
@@ -36,7 +35,8 @@ const emit = defineEmits<{
       :aria-label="view === 'week' ? '切换到月视图' : '切换到周视图'"
       @click="emit('toggleView')"
     >
-      {{ view === 'week' ? '周' : '月' }}
+      {{ view === 'week' ? '周视图' : '月视图' }}
+      <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="M1 5h9L7 2m4 7H2l3 3" stroke="currentColor" fill="none"/></svg>
       <span class="calendar-dock__tip" aria-hidden="true">
         {{ view === 'week' ? '切换到月视图' : '切换到周视图' }}
       </span>
@@ -56,87 +56,5 @@ const emit = defineEmits<{
       <span class="calendar-dock__tip" aria-hidden="true">下一期</span>
     </button>
 
-    <button class="calendar-dock__button" data-calendar-back type="button" aria-label="返回白板" @click="emit('back')">
-      <svg class="calendar-dock__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M4.2 9.7 10 4.4l5.8 5.3M6 8.4v7.2h8V8.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
-      <span class="calendar-dock__tip" aria-hidden="true">返回白板</span>
-    </button>
   </div>
 </template>
-
-<style scoped>
-.calendar-dock {
-  position: fixed;
-  bottom: var(--space-group);
-  left: var(--space-group);
-  z-index: 40;
-  display: flex;
-  gap: 4px;
-  padding: 5px;
-  border: 1px solid var(--color-glass-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-glass-fill);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(10px);
-}
-
-.calendar-dock__button {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--hit-area-min);
-  height: var(--hit-area-min);
-  padding: 0;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--color-ink);
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
-}
-
-.calendar-dock__button:hover {
-  background: var(--color-hover-fill);
-}
-
-.calendar-dock__button--text {
-  font-size: var(--text-body);
-  font-weight: var(--font-weight-semibold);
-}
-
-.calendar-dock__icon {
-  width: var(--icon-size);
-  height: var(--icon-size);
-}
-
-.calendar-dock__tip {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  padding: 3px 8px;
-  border: 1px solid var(--color-glass-border);
-  border-radius: 6px;
-  background: var(--color-glass-fill);
-  box-shadow: var(--shadow-panel);
-  color: var(--color-ink);
-  font-size: var(--text-aux);
-  line-height: 1.5;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(-50%, 2px);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease;
-}
-
-.calendar-dock__button:hover .calendar-dock__tip,
-.calendar-dock__button:focus-visible .calendar-dock__tip {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-</style>

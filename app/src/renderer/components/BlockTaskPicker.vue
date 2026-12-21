@@ -106,7 +106,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="picker" data-block-picker @keydown="onKeydown">
-    <div class="picker__overlay" aria-hidden="true"></div>
+    <div class="picker__overlay" aria-hidden="true" @click.self.stop="!saving && emit('cancel')"></div>
     <section class="picker__panel" role="dialog" aria-modal="true" aria-labelledby="block-picker-heading">
       <header class="picker__header">
         <h2 id="block-picker-heading" class="picker__title" data-block-picker-title>安排时间块</h2>

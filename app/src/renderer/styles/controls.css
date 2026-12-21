@@ -1,0 +1,118 @@
+/* 页面工具跟随工作区的边缘，页面切换单独占用侧栏。 */
+.tool-dock, .calendar-dock {
+  position: fixed;
+  left: calc(var(--rail) + var(--edge));
+  bottom: var(--space-group);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-shell :is(.ai-entry,.timer-entry), .tool-dock__button, .calendar-dock__button {
+  --fill: #ffffffeb;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: auto;
+  height: 46px;
+  padding: 0 18px;
+  border: 1px solid #1f282c30;
+  border-radius: 3px;
+  background: var(--fill);
+  color: #23282b;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 2px 1px #19202708, 0 5px 14px -7px #19202742;
+  transition: background-color .16s, border-color .16s, transform .16s;
+  cursor: pointer;
+}
+.app-shell :is(.ai-entry,.timer-entry,.tool-dock__button,.calendar-dock__button):hover {
+  border-color: #141719;
+  transform: translateY(-2px);
+}
+.app-shell :is(.ai-entry,.timer-entry,.tool-dock__button,.calendar-dock__button):active { transform: none; }
+.app-shell :is(.ai-entry.is-open,.timer-entry.is-active,.tool-dock__button.is-active) {
+  color: white;
+  background: #22272a;
+}
+.app-shell .timer-entry__dot { background: #e98722; width: 6px; height: 6px; }
+.app-shell .timer-entry.is-active .timer-entry__dot { background: var(--signal); }
+.app-shell :is(.tool-dock,.calendar-dock) > button:first-child {
+  background: #1c2023;
+  color: white;
+  border: 0;
+  padding: 0 25px 0 19px;
+  font-size: 15px;
+  letter-spacing: 1px;
+  clip-path: polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);
+}
+.app-shell :is(.tool-dock,.calendar-dock) > button:first-child svg { color: var(--signal); }
+.app-shell :is(.tool-dock,.calendar-dock) > button:first-child:hover,
+.app-shell .tool-dock__button.is-drop-target {
+  color: #161a1c;
+  background: var(--signal);
+}
+.app-shell :is(.tool-dock,.calendar-dock) > button:first-child:hover svg { color: inherit; }
+.app-shell :is(.tool-dock,.calendar-dock) > button:first-child:focus-visible { outline-color:var(--signal); outline-offset:-4px; }
+.tray-number { color:#667176; font: 12px var(--font-mono); padding-left: 8px; border-left:1px solid #939a9d72; }
+.is-active .tray-number { color:inherit; }
+.tool-dock__icon, .calendar-dock__icon { width: 22px; height: 22px; }
+.calendar-dock__button:nth-child(n + 3) { width: 46px; padding: 0; }
+.calendar-dock__button:last-child { margin-left: -9px; }
+.calendar-dock__button:not(:first-child) .calendar-dock__tip {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  padding: 7px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: #202427;
+  color: white;
+  opacity: 0;
+  pointer-events: none;
+}
+.calendar-dock__button:is(:hover,:focus-visible) .calendar-dock__tip { opacity: 1; }
+.app-shell .timer-caption {
+  left: calc(50% + var(--rail) / 2);
+  border-radius: 3px;
+  background: #fffffff7;
+}
+.app-shell .board__feedback { bottom: var(--dock-clearance); }
+.app-shell .ai-panel { background: #fafbfafc; top: 40px; }
+.app-shell .timer-caption__progress-fill { background: #e6c116; }
+@media (max-width: 1120px) {
+  .app-shell :is(.ai-entry,.timer-entry), .tool-dock__button, .calendar-dock__button {
+    padding-inline: 13px;
+    gap: 7px;
+    height:42px;
+  }
+}
+
+/* 番茄钟占用工具之间的留白，鼠标移入才显示全套操作。 */
+.app-shell .timer-caption {
+  bottom: var(--space-group);
+  width: min(450px, calc(100vw - var(--rail) - 700px));
+  min-width: 170px;
+}
+.app-shell .timer-caption__controls, .app-shell .timer-settings {
+  align-self: center;
+  width: 480px;
+}
+.app-shell .timer-caption__controls.is-open, .app-shell .timer-settings {
+  background: #fafbfa;
+  box-shadow: 0 -2px 12px #1920271f;
+  border: 1px solid #2c363a25;
+  border-radius: 2px;
+}
+.app-shell .timer-caption__controls .timer-control:first-child {
+  background: #202427;
+  color: white;
+}
+.app-shell .timer-caption__bar { height: 43px; border-radius: 2px; }
+.app-shell .timer-caption__clock { font-size: 19px; }
+.app-shell .timer-caption__face { padding-right: 25px; }
+.app-shell .timer-caption__controls:not(.is-open) { padding-block:0; }
+.app-shell .timer-caption__controls.is-open { max-height:none; }
+.app-shell :is(.timer-control,.timer-icon-control) { border-radius: 2px; }

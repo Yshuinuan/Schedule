@@ -158,7 +158,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="event-dialog" data-event-dialog @keydown="onKeydown">
-    <div class="event-dialog__overlay" aria-hidden="true"></div>
+    <div class="event-dialog__overlay" aria-hidden="true" @click.self.stop="!saving && !linkedNotesSaving && emit('cancel')"></div>
     <section class="event-dialog__panel" role="dialog" aria-modal="true" aria-labelledby="event-dialog-heading">
       <header class="event-dialog__header">
         <h2 id="event-dialog-heading" class="event-dialog__title" data-event-dialog-title>
@@ -208,6 +208,7 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
       </div>
 
+      <label v-if="!form.allDay"><input v-model="form.isPoint" type="checkbox" /> 时间点（DDL）</label>
       <div v-if="!form.allDay" class="event-dialog__grid">
         <div class="event-dialog__field">
           <label class="event-dialog__label" for="event-dialog-start">开始时间</label>
@@ -222,7 +223,7 @@ function onKeydown(event: KeyboardEvent): void {
             {{ validation.startError }}
           </p>
         </div>
-        <div class="event-dialog__field">
+        <div v-if="!form.isPoint" class="event-dialog__field">
           <label class="event-dialog__label" for="event-dialog-end">结束时间</label>
           <input
             id="event-dialog-end"

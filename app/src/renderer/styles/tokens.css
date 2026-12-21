@@ -4,23 +4,23 @@
  */
 :root {
   /* 板面与纸张 */
-  --color-board-bg: #faf9f4;
-  --color-ink: #304247;
-  --color-note-yellow: #fff0bd;
-  --color-task-blue: #e1edf5;
-  --color-subtask-purple: #ebe4f4;
+  --color-board-bg: #f4f5f3;
+  --color-ink: #202427;
+  --color-note-yellow: #fff5c1;
+  --color-task-blue: #e2edf1;
+  --color-subtask-purple: #eae6f1;
   --color-paper-white: #ffffff;
 
   /* 强调与状态 */
-  --color-accent: #356559;
+  --color-accent: #283339;
   --color-error: #963f38;
 
   /* 字体与字号 */
   --font-sans: 'Microsoft YaHei', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
   --font-display: 'Bahnschrift', 'Segoe UI', 'Microsoft YaHei', sans-serif;
   --font-mono: 'Cascadia Mono', 'Consolas', monospace;
-  --signal: #e3f53d;
-  --display-ink: #21373c;
+  --signal: #ffe22b;
+  --display-ink: #15181b;
   --glass-print: 0 1px 0 #fff, 0 0 8px rgba(78, 159, 164, 0.15);
   --font-hand: 'KaiTi', 'STKaiti', 'Kaiti SC', 'FangSong', 'Microsoft YaHei', sans-serif;
   --text-page-title: 20px;
@@ -34,7 +34,7 @@
   --space-control: 8px;
   --space-group: 16px;
   --space-panel: 16px;
-  --radius-panel: 10px;
+  --radius-panel: 3px;
   --radius-note: 3px;
   --icon-size: 20px;
   --hit-area-min: 36px;
@@ -47,36 +47,15 @@
   --color-line: rgba(48, 66, 71, 0.16);
   --color-line-soft: rgba(48, 66, 71, 0.1);
   --color-muted: rgba(48, 66, 71, 0.64);
-  --color-glass-fill: rgba(255, 253, 246, 0.88);
+  --color-glass-fill: rgba(255, 255, 255, 0.91);
   --color-glass-border: rgba(48, 66, 71, 0.18);
   --color-hover-fill: rgba(53, 101, 89, 0.08);
-  --color-accent-soft: rgba(53, 101, 89, 0.14);
+  --color-accent-soft: rgba(38, 47, 51, 0.1);
   --color-overlay: rgba(48, 66, 71, 0.22);
   --shadow-note: 0 1px 1px #24383b18, 0 5px 6px -3px #24383b35;
-  --board-inset: 10px;
+  --board-inset: 0px;
   --dock-height: calc(var(--hit-area-min) + 12px);
   --tray-width: 300px;
-}
-
-/* 板面印字和刻度共用同一个对比度。 */
-.board__brand,
-.calendar__brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  color: var(--display-ink);
-  font: 600 15px/22px var(--font-display);
-  text-shadow: var(--glass-print);
-}
-
-.board__brand::before,
-.calendar__brand::before {
-  width: 24px;
-  height: 18px;
-  background: linear-gradient(90deg, var(--display-ink) 28%, transparent 28% 36%, var(--display-ink) 36% 64%, transparent 64% 72%, var(--signal) 72%);
-  transform: skewX(-22deg);
-  content: '';
 }
 
 .note__paper::before,

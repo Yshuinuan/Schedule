@@ -1,12 +1,9 @@
 <script setup lang="ts">
-/**
- * 白板左下工具组：顺序固定为「新建」「便签框」（视觉 02 节）。
- * 20 px 图形、≥36 px 点击区、玻璃面板、悬停/聚焦显示名称；「便签框」按钮同时是
- * 板内便签的收纳落点（`data-tray-drop-target`）。
- */
+/** 便签框同时是从白板拖回时的落点。 */
 interface Props {
   trayActive: boolean
   trayHighlight: boolean
+  trayCount?: number
 }
 
 defineProps<Props>()
@@ -34,111 +31,17 @@ const emit = defineEmits<{
     <button
       class="tool-dock__button"
       :class="{ 'is-active': trayActive, 'is-drop-target': trayHighlight }"
+      :aria-expanded="trayActive"
       data-tray-drop-target
       type="button"
       aria-label="便签框"
       @click="emit('toggleTray')"
     >
-      <svg class="tool-dock__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path
-          d="M4.4 6.4 10 3.6l5.6 2.8v7.2L10 16.4l-5.6-2.8z"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linejoin="round"
-        />
-        <path
-          d="M4.5 6.5 10 9.3l5.5-2.8M10 9.3v7"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
+      <svg class="tool-dock__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <path d="M2 13 6 4h12l4 9v7H2zm0 0h6l1.5 3h5l1.5-3h6M8 8h8"/>
       </svg>
       <span class="tool-dock__tip" aria-hidden="true">便签框</span>
+      <span v-if="trayCount" class="tray-number">{{ String(trayCount).padStart(2, '0') }}</span>
     </button>
   </div>
 </template>
-
-<style scoped>
-.tool-dock {
-  position: fixed;
-  bottom: var(--space-group);
-  left: var(--space-group);
-  z-index: 40;
-  display: flex;
-  gap: 4px;
-  padding: 5px;
-  border: 1px solid var(--color-glass-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-glass-fill);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(10px);
-}
-
-.tool-dock__button {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--hit-area-min);
-  height: var(--hit-area-min);
-  padding: 0;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--color-ink);
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
-}
-
-.tool-dock__button:hover {
-  background: var(--color-hover-fill);
-}
-
-.tool-dock__button.is-active {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
-.tool-dock__button.is-drop-target {
-  background: var(--color-accent-soft);
-  outline: 2px solid var(--color-accent);
-  outline-offset: -2px;
-}
-
-.tool-dock__icon {
-  width: var(--icon-size);
-  height: var(--icon-size);
-}
-
-.tool-dock__tip {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  padding: 3px 8px;
-  border: 1px solid var(--color-glass-border);
-  border-radius: 6px;
-  background: var(--color-glass-fill);
-  box-shadow: var(--shadow-panel);
-  color: var(--color-ink);
-  font-size: var(--text-aux);
-  line-height: 1.5;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(-50%, 2px);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease;
-}
-
-.tool-dock__button:hover .tool-dock__tip,
-.tool-dock__button:focus-visible .tool-dock__tip {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-</style>

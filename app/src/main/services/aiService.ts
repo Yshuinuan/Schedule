@@ -27,7 +27,7 @@ import {
   findAiStepById,
   findAiStepOp,
   findDailyBriefRow,
-  findLatestAiPlan,
+  listAiPlans,
   findMemoryById,
   findMemoryCandidateById,
   insertAiMessage,
@@ -45,6 +45,7 @@ import {
   upsertDailyBrief,
 } from '../db/repositories/aiRepository'
 import type { Clock } from './clock'
+import { isDsml } from './ai/deepseekCalls'
 import type { AiAdapter, AiChatMessage, AiToolCall, WritePreview } from './ai/types'
 import {
   AI_TOOL_DEFINITIONS,
@@ -80,12 +81,21 @@ import type { ItemActivityService } from './transitionService'
  * - clearSession 只清会话（消息/计划/步骤/操作记录），不碰业务表、memory、daily_brief。
  */
 
+const previewClaim = /已生成\s*\d+\s*步待确认操作|确认后才会写库/
+const legacyError = /此前的工具调用格式异常，未执行。/g
+
+function cleanReply(text: string): string {
+  return text.replace(legacyError, '').trim()
+}
+
 const MAX_USER_TEXT_LENGTH = 4000
 export const DEFAULT_AI_MODEL = 'deepseek-chat'
 
 export const AI_SYSTEM_PROMPT = [
   '你是本地日程记录软件里的 AI 助手。',
   '只使用提供的工具；查询类工具可以直接调用，写操作会生成待用户确认的计划。',
+  '请求操作时用原生工具调用，不在正文输出工具标记或参数。未确认前不要声称已保存。日期或时段不明确时先询问。',
+  '仅处理最后一条用户请求。历史操作只作上下文，不重复创建。不要模拟系统提示、操作预览或确认状态。',
   '回答简洁、中文；不要编造工具结果。',
 ].join('\n')
 
@@ -188,11 +198,44 @@ export function createAiService({
     return getAdapter()
   }
 
-  function historyMessages(): AiChatMessage[] {
-    return listAiMessages(db).map((message) => ({
-      role: message.role,
-      content: message.body,
-    }))
+  // 以真实计划关联为准。历史异常仅修正展示，不重写原始消息或自动执行。
+  function conversation(plans: AiPlanDto[]) {
+    const byMessage = new Map(plans.map(plan => [plan.messageId, plan]))
+    const messages = listAiMessages(db)
+    return messages.map((message, index) => {
+      if (message.role === 'user') return message
+      const plan = byMessage.get(message.id)
+      if (plan) return { ...message, planId: plan.id, body: previewClaim.test(message.body) || message.body === '操作明细见下方卡片。' ? '' : message.body }
+      if (isDsml(message.body) || previewClaim.test(message.body)) {
+        const prior = messages[index - 1]
+        const retryText = prior?.role === 'user' && !prior.planId ? prior.body : undefined
+        return { ...message, body: '这条回复没有生成有效操作，未写入。', retryText }
+      }
+      return { ...message, body: cleanReply(message.body) }
+    })
+  }
+
+  function historyMessages(current: ChatMessageDto): AiChatMessage[] {
+    const plans = listAiPlans(db)
+    const byMessage = new Map(plans.map(plan => [plan.messageId, plan]))
+    const messages = listAiMessages(db).filter(row => row.seq <= current.seq)
+    const history: AiChatMessage[] = []
+    for (const [index, message] of messages.entries()) {
+      if (message.id !== current.id && message.requestState !== 'done') continue
+      const plan = byMessage.get(message.id)
+      if (plan) {
+        const labels = { done: '已执行', cancelled: '已取消', pending: '待确认', partial: '部分处理' }
+        history.push({ role: 'assistant', content: labels[plan.state] + '：' + plan.steps.map(step => step.argsPreview).join('、') })
+        continue
+      }
+      if (message.role === 'assistant' && (isDsml(message.body) || previewClaim.test(message.body))) {
+        if (messages[index - 1]?.role === 'user' && history.at(-1)?.role === 'user') history.pop()
+        continue
+      }
+      const content = message.role === 'assistant' ? cleanReply(message.body) : message.body
+      if (content) history.push({ role: message.role, content })
+    }
+    return history
   }
 
   async function completeWithSanitization(messages: AiChatMessage[], tools = AI_TOOL_DEFINITIONS) {
@@ -200,7 +243,7 @@ export function createAiService({
       return await currentAdapter().complete({
         messages,
         tools,
-        systemPrompt: AI_SYSTEM_PROMPT,
+        systemPrompt: AI_SYSTEM_PROMPT + '\n本地今天是 ' + clock.today() + '。',
       })
     } catch (error) {
       throw sanitizedException(new AppErrorException(sanitizeError(error)))
@@ -229,29 +272,30 @@ export function createAiService({
     for (const call of validated) {
       if (QUERY_TOOL_NAMES.has(call.name)) {
         const result = executeQueryTool(call.name, call.arguments, ctx)
-        querySummaries.push(summarizeToolResult(call.name, result))
+        querySummaries.push(summarizeToolResult(call.name, result, ctx.today))
       } else if (WRITE_TOOL_NAMES.has(call.name)) {
         const built = buildWritePreview(call.name, call.arguments, ctx)
         writes.push({ call, ...built })
       }
     }
 
-    const lines = [completion.text.trim(), ...querySummaries].filter((line) => line.length > 0)
-    if (writes.length > 0) {
-      lines.push(`已生成 ${writes.length} 步待确认操作，确认后才会写库。`)
+    const reply = cleanReply(completion.text)
+    if (!writes.length && (previewClaim.test(reply) || (!reply && !querySummaries.length))) {
+      throwAppError('API_FAILED', '模型没有返回有效操作，未写入。请重试。', false)
     }
-    const assistant = insertAiMessage(db, {
-      id: randomUUID(),
-      role: 'assistant',
-      body: lines.join('\n\n'),
-      requestState: 'done',
-      createdAt: clock.now().toISOString(),
-    })
+    const lines = writes.length ? querySummaries : [reply, ...querySummaries].filter(Boolean)
+    return withImmediateTransaction(db, () => {
+      const assistant = insertAiMessage(db, {
+        id: randomUUID(),
+        role: 'assistant',
+        body: lines.join('\n\n') || '操作明细见下方卡片。',
+        requestState: 'done',
+        createdAt: clock.now().toISOString(),
+      })
 
-    let plan: AiPlanDto | null = null
-    if (writes.length > 0) {
-      const planId = randomUUID()
-      withImmediateTransaction(db, () => {
+      let plan: AiPlanDto | null = null
+      if (writes.length > 0) {
+        const planId = randomUUID()
         insertAiPlan(db, { id: planId, messageId: assistant.id, state: 'pending', createdAt: clock.now().toISOString() })
         writes.forEach((write, index) => {
           insertAiStep(db, {
@@ -266,11 +310,11 @@ export function createAiService({
             createdAt: clock.now().toISOString(),
           })
         })
-      })
-      plan = findAiPlanById(db, planId)
-    }
-    void userMessage
-    return { replies: [assistant], plan }
+        plan = findAiPlanById(db, planId)
+      }
+      updateAiMessageState(db, userMessage.id, 'done', plan?.id ?? null)
+      return { replies: [assistant], plan }
+    })
   }
 
   function stableArgs(args: Record<string, unknown>): string {
@@ -348,9 +392,11 @@ export function createAiService({
 
   return {
     state() {
+      const plans = listAiPlans(db)
       return {
-        messages: listAiMessages(db),
-        plan: findLatestAiPlan(db),
+        messages: conversation(plans),
+        plans,
+        plan: plans.at(-1) ?? null,
         memories: listMemories(db),
         candidates: listPendingMemoryCandidates(db),
       }
@@ -370,9 +416,8 @@ export function createAiService({
         createdAt: clock.now().toISOString(),
       })
       try {
-        const completion = await completeWithSanitization(historyMessages())
+        const completion = await completeWithSanitization(historyMessages(userMessage))
         const { replies, plan } = applyCompletion(userMessage, completion)
-        updateAiMessageState(db, userMessage.id, 'done', plan?.id ?? null)
         const updatedUser = findAiMessageById(db, userMessage.id) ?? userMessage
         return { userMessage: updatedUser, replies, plan }
       } catch (error) {
@@ -484,12 +529,9 @@ export function createAiService({
       await requireApiKeyIfNeeded()
       updateAiMessageState(db, message.id, 'pending', null)
       try {
-        const history = listAiMessages(db)
-          .filter((item) => item.seq <= message.seq || item.role === 'assistant')
-          .map((item) => ({ role: item.role, content: item.body }))
+        const history = historyMessages(message)
         const completion = await completeWithSanitization(history)
-        const { replies, plan } = applyCompletion(message, completion)
-        updateAiMessageState(db, message.id, 'done', plan?.id ?? null)
+        const { replies } = applyCompletion(message, completion)
         return { replies }
       } catch (error) {
         updateAiMessageState(db, message.id, 'failed', null)

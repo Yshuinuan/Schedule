@@ -32,7 +32,7 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   close: []
   startDrag: [child: ItemDto, event: PointerEvent]
-  openDetail: [child: ItemDto]
+  openDetail: [child: ItemDto, event?: MouseEvent, mode?: string]
   addChild: [title: string]
   confirm: [confirmedRemaining: number]
   restore: []
@@ -49,7 +49,7 @@ const bookDeleteConfirmOpen = ref(false)
 const bookDeleteConfirmText = computed(() => formatArchiveDeleteConfirm(props.book.childCount))
 
 watch(
-  () => props.book.id,
+  () => [props.book.id, props.book.childCount, props.book.version] as const,
   () => {
     bookDeleteConfirmOpen.value = false
   },
@@ -147,11 +147,12 @@ function closeConfirm(): void {
 
     <p v-if="readonly" class="book-view__readonly" data-book-readonly>已归档 · 只读</p>
 
-    <div v-if="readonly" class="book-view__archive" data-book-archive-actions>
-      <p class="book-view__archive-hint">恢复后本会回到便签框；删除会连同全部子任务永久移除。</p>
+    <div class="book-view__archive" :data-book-archive-actions="readonly || undefined">
+      <p v-if="readonly" class="book-view__archive-hint">恢复后本会回到便签框；删除会连同全部子任务永久移除。</p>
       <div class="book-view__archive-buttons">
         <button
           class="book-view__archive-button"
+          v-if="readonly"
           data-book-restore
           type="button"
           :disabled="saving"
@@ -166,7 +167,7 @@ function closeConfirm(): void {
           :disabled="saving"
           @click="bookDeleteConfirmOpen = true"
         >
-          删除
+          删除整本
         </button>
       </div>
       <div v-if="bookDeleteConfirmOpen" class="book-view__confirm-box" data-book-delete-confirm>
@@ -237,7 +238,8 @@ function closeConfirm(): void {
             :item="front"
             mode="board"
             :parent-title="book.title"
-            @open-detail="emit('openDetail', $event)"
+            @open-detail="(child, event) => emit('openDetail', child, event)"
+            @action="(mode, _, child) => emit('openDetail', child, undefined, mode)"
           />
         </div>
       </div>

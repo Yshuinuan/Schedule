@@ -54,6 +54,8 @@ const DEFAULT_TYPES_INLINE: NoteType[] = [
 ]
 
 interface Props {
+  initialType?: NoteType
+  placeHere?: boolean
   saving: boolean
   /** 当前板日：重复任务起始日 / 新建日程的默认日期。 */
   boardDay: Day
@@ -73,6 +75,15 @@ const emit = defineEmits<{
   submit: [payload: CreateNotePayload]
 }>()
 
+const groups: { label: string; types: NoteType[] }[] = [
+  { label: '便签', types: ['plain'] },
+  { label: '任务', types: ['task', 'book', 'repeat'] },
+  { label: '日历', types: ['event', 'eventSeries'] },
+  { label: '文档', types: ['document'] },
+]
+const visibleGroups = computed(() => groups.map(group => ({
+  label: group.label, types: group.types.filter(key => typeOptions.value.includes(key)),
+})).filter(group => group.types.length))
 const typeOptions = computed<NoteType[]>(() =>
   props.allowedTypes.length > 0 ? props.allowedTypes : DEFAULT_TYPES_INLINE,
 )
@@ -81,10 +92,11 @@ const dialogTitle = computed(() => {
   if (type.value === 'event') return '新建日程'
   if (type.value === 'eventSeries') return '新建重复日程'
   if (type.value === 'document') return '新建文档'
-  return '新建便签'
+  return type.value === 'plain' ? '新建便签' : '新建' + NOTE_TYPE_LABELS[type.value]
 })
 
-const type = ref<NoteType>(typeOptions.value[0] ?? 'plain')
+const onBoard = ref(props.placeHere ?? false)
+const type = ref<NoteType>(props.initialType ?? typeOptions.value[0] ?? 'plain')
 const body = ref('')
 const title = ref('')
 const dueDay = ref('')
@@ -105,6 +117,7 @@ const untilDay = ref('')
 // 日程表单（名称复用 title；全天时隐藏时分）。
 const eventDay = ref<Day>(props.boardDay)
 const allDay = ref(false)
+const isPoint = ref(false)
 const startTime = ref('09:00')
 const endTime = ref('10:00')
 
@@ -145,6 +158,7 @@ const eventForm = computed(() =>
     title: title.value,
     eventDay: eventDay.value,
     allDay: allDay.value,
+    isPoint: isPoint.value,
     startTime: startTime.value,
     endTime: endTime.value,
   }),
@@ -247,7 +261,8 @@ function initEventSeriesDefaults(): void {
 }
 
 onMounted(() => {
-  bodyInput.value?.focus()
+  if (type.value === 'plain') bodyInput.value?.focus()
+  else titleInput.value?.focus()
 })
 
 watch(type, async (next) => {
@@ -278,16 +293,16 @@ function setEstimate(value: number): void {
 }
 
 function submit(): void {
-  if (!canCreate.value) return
+  if (!canCreate.value || props.saving) return
   if (type.value === 'plain') {
     if (bodyEmpty.value) return
-    emit('submit', { kind: 'plain', bodyMd: body.value })
+    emit('submit', { kind: 'plain', bodyMd: body.value, ...(onBoard.value ? { onBoard: true } : {}) })
     return
   }
   if (type.value === 'task') {
     const result = taskForm.value
     if (result.input === null) return
-    emit('submit', { kind: 'task', input: result.input })
+    emit('submit', { kind: 'task', input: result.input, ...(onBoard.value ? { onBoard: true } : {}) })
     return
   }
   if (type.value === 'repeat') {
@@ -318,21 +333,31 @@ function submit(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('cancel')
     return
   }
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault()
-    submit()
+  if (event.key !== 'Enter') return
+  if (event.repeat) { event.preventDefault(); return }
+  const el = event.target
+  if (el instanceof HTMLButtonElement || el instanceof HTMLSelectElement) return
+  event.preventDefault()
+  if (event.ctrlKey || event.metaKey) {
+    if (el instanceof HTMLTextAreaElement) {
+      el.setRangeText('\n', el.selectionStart, el.selectionEnd, 'end')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    return
   }
+  submit()
 }
 </script>
 
 <template>
   <div class="create-dialog" @keydown="onKeydown">
-    <div class="create-dialog__overlay" aria-hidden="true"></div>
+    <div class="create-dialog__overlay" aria-hidden="true" @click.self.stop="!saving && emit('cancel')"></div>
     <section
       class="create-dialog__panel"
       role="dialog"
@@ -343,523 +368,535 @@ function onKeydown(event: KeyboardEvent): void {
         <h2 id="create-dialog-heading" class="create-dialog__title" data-create-dialog-title>
           {{ dialogTitle }}
         </h2>
+        <span class="create-dialog__keys">Ctrl + Enter 换行</span>
       </header>
 
       <div class="create-dialog__types" role="group" aria-label="新建类型">
-        <button
-          v-for="option in typeOptions"
-          :key="option"
-          class="create-dialog__type-option"
-          :class="{ 'is-active': type === option }"
-          :data-note-type="option"
-          type="button"
-          :aria-pressed="type === option"
-          @click="switchType(option)"
-        >
-          {{ NOTE_TYPE_LABELS[option] }}
-        </button>
+        <div v-for="group in visibleGroups" :key="group.label" class="create-group">
+          <span>{{ group.label }}</span>
+          <button
+            v-for="option in group.types"
+            :key="option"
+            class="create-dialog__type-option"
+            :class="{ 'is-active': type === option }"
+            :data-note-type="option"
+            type="button"
+            :aria-pressed="type === option"
+            @click="switchType(option)"
+          >
+            {{ NOTE_TYPE_LABELS[option] }}
+          </button>
+        </div>
       </div>
 
-      <template v-if="type === 'plain'">
-        <div class="create-dialog__field">
-          <label class="create-dialog__label" for="create-dialog-body">正文</label>
-          <textarea
-            id="create-dialog-body"
-            ref="bodyInput"
-            v-model="body"
-            class="create-dialog__input"
-            rows="6"
-            placeholder="写点什么…（支持 # 标题、**粗体**、*斜体*、- 列表、~~删除线~~）"
-          ></textarea>
-        </div>
-      </template>
-
-      <template v-else-if="type === 'document'">
-        <div class="create-dialog__field">
-          <div class="create-dialog__label-row">
-            <label class="create-dialog__label" for="create-dialog-doc-title">标题（可选）</label>
-            <span class="create-dialog__counter">{{ title.length }}/200</span>
-          </div>
-          <input
-            id="create-dialog-doc-title"
-            ref="titleInput"
-            v-model="title"
-            class="create-dialog__input create-dialog__input--single"
-            data-doc-title
-            type="text"
-            maxlength="200"
-            placeholder="例如：概率论复习提纲"
-          />
-        </div>
-        <div class="create-dialog__field">
-          <label class="create-dialog__label" for="create-dialog-doc-body">正文（Markdown）</label>
-          <textarea
-            id="create-dialog-doc-body"
-            ref="bodyInput"
-            v-model="body"
-            class="create-dialog__input create-dialog__input--doc"
-            data-doc-body
-            rows="12"
-            placeholder="# 标题&#10;&#10;- 列表项"
-          ></textarea>
-        </div>
-      </template>
-
-      <template v-else-if="type === 'event'">
-        <div class="create-dialog__field">
-          <div class="create-dialog__label-row">
-            <label class="create-dialog__label" for="create-dialog-title">名称</label>
-            <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
-          </div>
-          <input
-            id="create-dialog-title"
-            ref="titleInput"
-            v-model="title"
-            class="create-dialog__input create-dialog__input--single"
-            type="text"
-            maxlength="200"
-            placeholder="例如：组会 / 健身"
-          />
-          <p v-if="eventForm.titleError" class="create-dialog__field-error" data-field-error="title">
-            {{ eventForm.titleError }}
-          </p>
-        </div>
-
-        <div class="create-dialog__grid">
+      <div class="create-dialog__fields">
+        <template v-if="type === 'plain'">
           <div class="create-dialog__field">
-            <label class="create-dialog__label" for="create-dialog-event-day">日期</label>
-            <input
-              id="create-dialog-event-day"
-              v-model="eventDay"
-              class="create-dialog__input create-dialog__input--single"
-              data-event-day
-              type="date"
-            />
-            <p v-if="eventForm.dayError" class="create-dialog__field-error" data-field-error="day">
-              {{ eventForm.dayError }}
-            </p>
-          </div>
-          <div class="create-dialog__field">
-            <span class="create-dialog__label">全天</span>
-            <label class="create-dialog__checkbox">
-              <input v-model="allDay" data-event-allday type="checkbox" />
-              <span>{{ allDay ? '全天日程' : '定时日程' }}</span>
-            </label>
-          </div>
-        </div>
-
-        <div v-if="!allDay" class="create-dialog__grid">
-          <div class="create-dialog__field">
-            <label class="create-dialog__label" for="create-dialog-event-start">开始时间</label>
-            <input
-              id="create-dialog-event-start"
-              v-model="startTime"
-              class="create-dialog__input create-dialog__input--single"
-              data-event-start
-              type="time"
-            />
-            <p v-if="eventForm.startError" class="create-dialog__field-error" data-field-error="start">
-              {{ eventForm.startError }}
-            </p>
-          </div>
-          <div class="create-dialog__field">
-            <label class="create-dialog__label" for="create-dialog-event-end">结束时间</label>
-            <input
-              id="create-dialog-event-end"
-              v-model="endTime"
-              class="create-dialog__input create-dialog__input--single"
-              data-event-end
-              type="time"
-            />
-            <p v-if="eventForm.endError" class="create-dialog__field-error" data-field-error="end">
-              {{ eventForm.endError }}
-            </p>
-          </div>
-        </div>
-        <p v-else class="create-dialog__hint">全天日程只占当天全天行，没有起止时间。</p>
-      </template>
-
-      <template v-else>
-        <div class="create-dialog__field">
-          <div class="create-dialog__label-row">
-            <label class="create-dialog__label" for="create-dialog-title">
-              {{ type === 'book' ? '本名' : type === 'eventSeries' ? '名称' : '任务名' }}
-            </label>
-            <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
-          </div>
-          <input
-            id="create-dialog-title"
-            ref="titleInput"
-            v-model="title"
-            class="create-dialog__input create-dialog__input--single"
-            type="text"
-            maxlength="200"
-            :placeholder="
-              type === 'book'
-                ? '例如：数学复习'
-                : type === 'eventSeries'
-                  ? '例如：每周组会 / 健身'
-                  : '例如：整理 Java 笔试错题'
-            "
-          />
-          <p v-if="titleError" class="create-dialog__field-error" data-field-error="title">
-            {{ titleError }}
-          </p>
-        </div>
-
-        <div class="create-dialog__field">
-          <label
-            class="create-dialog__label"
-            :for="
-              type === 'task'
-                ? 'create-dialog-task-body'
-                : type === 'book'
-                  ? 'create-dialog-book-body'
-                  : type === 'eventSeries'
-                    ? 'create-dialog-event-series-body'
-                    : 'create-dialog-repeat-body'
-            "
-          >
-            {{ type === 'book' ? '说明（可选）' : type === 'eventSeries' ? '描述（可选）' : '正文（可选）' }}
-          </label>
-          <textarea
-            :id="
-              type === 'task'
-                ? 'create-dialog-task-body'
-                : type === 'book'
-                  ? 'create-dialog-book-body'
-                  : type === 'eventSeries'
-                    ? 'create-dialog-event-series-body'
-                    : 'create-dialog-repeat-body'
-            "
-            ref="bodyInput"
-            v-model="body"
-            class="create-dialog__input"
-            rows="3"
-            placeholder="补充说明…（支持 Markdown 子集）"
-          ></textarea>
-        </div>
-
-        <template v-if="type === 'book'">
-          <div class="create-dialog__field">
-            <div class="create-dialog__label-row">
-              <label class="create-dialog__label" for="create-dialog-quick-list">
-                快速列表（一行一个子任务名，最多 50 项）
-              </label>
-              <span class="create-dialog__counter">{{ quickCount }}/50</span>
-            </div>
+            <label class="create-dialog__label" for="create-dialog-body">正文</label>
             <textarea
-              id="create-dialog-quick-list"
-              v-model="quickList"
+              id="create-dialog-body"
+              ref="bodyInput"
+              v-model="body"
               class="create-dialog__input"
-              rows="4"
-              placeholder="整理笔记&#10;做第一章习题&#10;复习错题"
+              rows="6"
+              placeholder="写下要记的事…"
             ></textarea>
-            <p
-              v-if="bookForm.quickListError"
-              class="create-dialog__field-error"
-              data-field-error="quickList"
-            >
-              {{ bookForm.quickListError }}
-            </p>
           </div>
         </template>
 
-        <template v-if="type === 'eventSeries'">
+        <template v-else-if="type === 'document'">
+          <div class="create-dialog__field">
+            <div class="create-dialog__label-row">
+              <label class="create-dialog__label" for="create-dialog-doc-title">标题（可选）</label>
+              <span class="create-dialog__counter">{{ title.length }}/200</span>
+            </div>
+            <input
+              id="create-dialog-doc-title"
+              ref="titleInput"
+              v-model="title"
+              class="create-dialog__input create-dialog__input--single"
+              data-doc-title
+              type="text"
+              maxlength="200"
+              placeholder="例如：概率论复习提纲"
+            />
+          </div>
+          <div class="create-dialog__field">
+            <label class="create-dialog__label" for="create-dialog-doc-body">正文（Markdown）</label>
+            <textarea
+              id="create-dialog-doc-body"
+              ref="bodyInput"
+              v-model="body"
+              class="create-dialog__input create-dialog__input--doc"
+              data-doc-body
+              rows="12"
+              placeholder="# 标题&#10;&#10;- 列表项"
+            ></textarea>
+          </div>
+        </template>
+
+        <template v-else-if="type === 'event'">
+          <div class="create-dialog__field">
+            <div class="create-dialog__label-row">
+              <label class="create-dialog__label" for="create-dialog-title">名称</label>
+              <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
+            </div>
+            <input
+              id="create-dialog-title"
+              ref="titleInput"
+              v-model="title"
+              class="create-dialog__input create-dialog__input--single"
+              type="text"
+              maxlength="200"
+              placeholder="例如：组会 / 健身"
+            />
+            <p v-if="eventForm.titleError" class="create-dialog__field-error" data-field-error="title">
+              {{ eventForm.titleError }}
+            </p>
+          </div>
+
           <div class="create-dialog__grid">
+            <div class="create-dialog__field">
+              <label class="create-dialog__label" for="create-dialog-event-day">日期</label>
+              <input
+                id="create-dialog-event-day"
+                v-model="eventDay"
+                class="create-dialog__input create-dialog__input--single"
+                data-event-day
+                type="date"
+              />
+              <p v-if="eventForm.dayError" class="create-dialog__field-error" data-field-error="day">
+                {{ eventForm.dayError }}
+              </p>
+            </div>
             <div class="create-dialog__field">
               <span class="create-dialog__label">全天</span>
               <label class="create-dialog__checkbox">
-                <input v-model="allDay" data-series-allday type="checkbox" />
-                <span>{{ allDay ? '全天重复日程' : '定时重复日程' }}</span>
+                <input v-model="allDay" data-event-allday type="checkbox" />
+                <span>{{ allDay ? '全天日程' : '定时日程' }}</span>
               </label>
             </div>
           </div>
+
+          <label v-if="!allDay" class="create-dialog__checkbox"><input v-model="isPoint" data-point-toggle type="checkbox" /> 时间点（DDL）</label>
           <div v-if="!allDay" class="create-dialog__grid">
             <div class="create-dialog__field">
-              <label class="create-dialog__label" for="create-dialog-series-start">开始时刻</label>
+              <label class="create-dialog__label" for="create-dialog-event-start">{{ isPoint ? '时间点' : '开始时间' }}</label>
               <input
-                id="create-dialog-series-start"
+                id="create-dialog-event-start"
                 v-model="startTime"
                 class="create-dialog__input create-dialog__input--single"
-                data-series-start
+                data-event-start
                 type="time"
               />
-              <p
-                v-if="eventSeriesForm.startTimeError"
-                class="create-dialog__field-error"
-                data-field-error="seriesStart"
-              >
-                {{ eventSeriesForm.startTimeError }}
+              <p v-if="eventForm.startError" class="create-dialog__field-error" data-field-error="start">
+                {{ eventForm.startError }}
               </p>
             </div>
-            <div class="create-dialog__field">
-              <label class="create-dialog__label" for="create-dialog-series-end">结束时刻</label>
+            <div v-if="!isPoint" class="create-dialog__field">
+              <label class="create-dialog__label" for="create-dialog-event-end">结束时间</label>
               <input
-                id="create-dialog-series-end"
+                id="create-dialog-event-end"
                 v-model="endTime"
                 class="create-dialog__input create-dialog__input--single"
-                data-series-end
+                data-event-end
                 type="time"
               />
-              <p
-                v-if="eventSeriesForm.endTimeError"
-                class="create-dialog__field-error"
-                data-field-error="seriesEnd"
-              >
-                {{ eventSeriesForm.endTimeError }}
+              <p v-if="eventForm.endError" class="create-dialog__field-error" data-field-error="end">
+                {{ eventForm.endError }}
               </p>
             </div>
           </div>
-          <p v-else class="create-dialog__hint">全天重复日程没有起止时刻，只占当天全天行。</p>
+          <p v-else class="create-dialog__hint">全天日程只占当天全天行，没有起止时间。</p>
         </template>
 
-        <template v-if="type === 'repeat' || type === 'eventSeries'">
+        <template v-else>
           <div class="create-dialog__field">
-            <span class="create-dialog__label">重复规则</span>
-            <div class="create-dialog__frequency" role="group" aria-label="重复频率">
-              <button
-                class="create-dialog__frequency-option"
-                :class="{ 'is-active': frequency === 'daily' }"
-                data-repeat-frequency="daily"
-                type="button"
-                @click="frequency = 'daily'"
-              >
-                每日
-              </button>
-              <button
-                class="create-dialog__frequency-option"
-                :class="{ 'is-active': frequency === 'weekly' }"
-                data-repeat-frequency="weekly"
-                type="button"
-                @click="frequency = 'weekly'"
-              >
-                每周
-              </button>
-            </div>
-            <div class="create-dialog__interval">
-              <span class="create-dialog__interval-prefix">每</span>
-              <input
-                id="create-dialog-interval"
-                v-model="intervalN"
-                class="create-dialog__input create-dialog__input--single create-dialog__input--compact"
-                data-repeat-interval
-                type="number"
-                min="1"
-                max="30"
-                step="1"
-              />
-              <span class="create-dialog__interval-unit">
-                {{ frequency === 'daily' ? '天' : '周' }}
-              </span>
-            </div>
-            <p
-              v-if="ruleForm.intervalError"
-              class="create-dialog__field-error"
-              data-field-error="interval"
-            >
-              {{ ruleForm.intervalError }}
-            </p>
-          </div>
-
-          <div v-if="frequency === 'weekly'" class="create-dialog__field">
-            <span class="create-dialog__label">星期（可多选）</span>
-            <div class="create-dialog__weekdays" role="group" aria-label="星期">
-              <button
-                v-for="option in WEEKDAY_OPTIONS"
-                :key="option.value"
-                class="create-dialog__weekday"
-                :class="{ 'is-active': weekdays.includes(option.value) }"
-                :data-weekday="option.value"
-                type="button"
-                :aria-pressed="weekdays.includes(option.value)"
-                @click="toggleWeekday(option.value)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-            <p
-              v-if="ruleForm.weekdaysError"
-              class="create-dialog__field-error"
-              data-field-error="weekdays"
-            >
-              {{ ruleForm.weekdaysError }}
-            </p>
-          </div>
-
-          <div class="create-dialog__grid">
-            <div class="create-dialog__field">
-              <label class="create-dialog__label" for="create-dialog-start-day">起始日</label>
-              <input
-                id="create-dialog-start-day"
-                v-model="startDay"
-                class="create-dialog__input create-dialog__input--single"
-                data-repeat-start-day
-                type="date"
-              />
-              <p
-                v-if="ruleForm.startDayError"
-                class="create-dialog__field-error"
-                data-field-error="startDay"
-              >
-                {{ ruleForm.startDayError }}
-              </p>
-            </div>
-            <div class="create-dialog__field">
-              <label class="create-dialog__label" for="create-dialog-until-day">
-                结束日期（可选）
+            <div class="create-dialog__label-row">
+              <label class="create-dialog__label" for="create-dialog-title">
+                {{ type === 'book' ? '本名' : type === 'eventSeries' ? '名称' : '任务名' }}
               </label>
-              <input
-                id="create-dialog-until-day"
-                v-model="untilDay"
-                class="create-dialog__input create-dialog__input--single"
-                data-repeat-until-day
-                type="date"
-              />
+              <span class="create-dialog__counter">{{ title.length }}/{{ TASK_TITLE_MAX }}</span>
+            </div>
+            <input
+              id="create-dialog-title"
+              ref="titleInput"
+              v-model="title"
+              class="create-dialog__input create-dialog__input--single"
+              type="text"
+              maxlength="200"
+              :placeholder="
+                type === 'book'
+                  ? '例如：数学复习'
+                  : type === 'eventSeries'
+                    ? '例如：每周组会 / 健身'
+                    : '例如：整理 Java 笔试错题'
+              "
+            />
+            <p v-if="titleError" class="create-dialog__field-error" data-field-error="title">
+              {{ titleError }}
+            </p>
+          </div>
+
+          <div class="create-dialog__field">
+            <label
+              class="create-dialog__label"
+              :for="
+                type === 'task'
+                  ? 'create-dialog-task-body'
+                  : type === 'book'
+                    ? 'create-dialog-book-body'
+                    : type === 'eventSeries'
+                      ? 'create-dialog-event-series-body'
+                      : 'create-dialog-repeat-body'
+              "
+            >
+              {{ type === 'book' ? '说明（可选）' : type === 'eventSeries' ? '描述（可选）' : '正文（可选）' }}
+            </label>
+            <textarea
+              :id="
+                type === 'task'
+                  ? 'create-dialog-task-body'
+                  : type === 'book'
+                    ? 'create-dialog-book-body'
+                    : type === 'eventSeries'
+                      ? 'create-dialog-event-series-body'
+                      : 'create-dialog-repeat-body'
+              "
+              ref="bodyInput"
+              v-model="body"
+              class="create-dialog__input"
+              rows="3"
+              placeholder="补充说明…（支持 Markdown 子集）"
+            ></textarea>
+          </div>
+
+          <template v-if="type === 'book'">
+            <div class="create-dialog__field">
+              <div class="create-dialog__label-row">
+                <label class="create-dialog__label" for="create-dialog-quick-list">
+                  快速列表（一行一个子任务名，最多 50 项）
+                </label>
+                <span class="create-dialog__counter">{{ quickCount }}/50</span>
+              </div>
+              <textarea
+                id="create-dialog-quick-list"
+                v-model="quickList"
+                class="create-dialog__input"
+                rows="4"
+                placeholder="整理笔记&#10;做第一章习题&#10;复习错题"
+              ></textarea>
               <p
-                v-if="ruleForm.untilDayError"
+                v-if="bookForm.quickListError"
                 class="create-dialog__field-error"
-                data-field-error="untilDay"
+                data-field-error="quickList"
               >
-                {{ ruleForm.untilDayError }}
+                {{ bookForm.quickListError }}
               </p>
             </div>
-          </div>
-        </template>
+          </template>
 
-        <button
-          v-if="type !== 'eventSeries'"
-          class="create-dialog__more"
-          data-more-toggle
-          type="button"
-          :aria-expanded="moreOpen"
-          @click="moreOpen = !moreOpen"
-        >
-          <span>{{ moreOpen ? '收起属性' : '更多属性' }}</span>
-          <span v-if="!moreOpen && hasTaskAttributes" class="create-dialog__more-badge">已设置</span>
-          <svg class="create-dialog__chevron" :class="{ 'is-open': moreOpen }" viewBox="0 0 12 12" aria-hidden="true">
-            <path
-              d="M2.5 4.5 6 8l3.5-3.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
-
-        <div v-if="moreOpen && type !== 'eventSeries'" class="create-dialog__more-panel">
-          <div :class="type === 'task' || type === 'repeat' ? 'create-dialog__grid' : ''">
-            <template v-if="type !== 'repeat'">
+          <template v-if="type === 'eventSeries'">
+            <div class="create-dialog__grid">
               <div class="create-dialog__field">
-                <label class="create-dialog__label" for="create-dialog-due">截止日期</label>
-                <div class="create-dialog__inline">
-                  <input
-                    id="create-dialog-due"
-                    v-model="dueDay"
-                    class="create-dialog__input create-dialog__input--single"
-                    type="date"
-                  />
-                  <button
-                    v-if="dueDay !== ''"
-                    class="create-dialog__clear"
-                    data-clear-due
-                    type="button"
-                    @click="dueDay = ''"
-                  >
-                    清空
-                  </button>
-                </div>
+                <span class="create-dialog__label">全天</span>
+                <label class="create-dialog__checkbox">
+                  <input v-model="allDay" data-series-allday type="checkbox" />
+                  <span>{{ allDay ? '全天重复日程' : '定时重复日程' }}</span>
+                </label>
+              </div>
+            </div>
+            <div v-if="!allDay" class="create-dialog__grid">
+              <div class="create-dialog__field">
+                <label class="create-dialog__label" for="create-dialog-series-start">开始时刻</label>
+                <input
+                  id="create-dialog-series-start"
+                  v-model="startTime"
+                  class="create-dialog__input create-dialog__input--single"
+                  data-series-start
+                  type="time"
+                />
                 <p
-                  v-if="dueDayError"
+                  v-if="eventSeriesForm.startTimeError"
                   class="create-dialog__field-error"
-                  data-field-error="dueDay"
+                  data-field-error="seriesStart"
                 >
-                  {{ dueDayError }}
+                  {{ eventSeriesForm.startTimeError }}
                 </p>
               </div>
-            </template>
-
-            <div v-if="type === 'task' || type === 'repeat'" class="create-dialog__field">
-              <label class="create-dialog__label" for="create-dialog-estimate">
-                预计工作量（分钟）
-              </label>
-              <input
-                id="create-dialog-estimate"
-                v-model="estimateMin"
-                class="create-dialog__input create-dialog__input--single"
-                type="number"
-                :min="ESTIMATE_MIN_MIN"
-                :max="ESTIMATE_MIN_MAX"
-                step="1"
-                placeholder="未设置"
-              />
-              <div class="create-dialog__quick" role="group" aria-label="预计工作量快捷值">
-                <button
-                  v-for="minutes in [30, 60, 90, 120]"
-                  :key="minutes"
-                  class="create-dialog__quick-button"
-                  :class="{ 'is-active': String(estimateMin) === String(minutes) }"
-                  :data-quick-estimate="minutes"
-                  type="button"
-                  @click="setEstimate(minutes)"
+              <div class="create-dialog__field">
+                <label class="create-dialog__label" for="create-dialog-series-end">结束时刻</label>
+                <input
+                  id="create-dialog-series-end"
+                  v-model="endTime"
+                  class="create-dialog__input create-dialog__input--single"
+                  data-series-end
+                  type="time"
+                />
+                <p
+                  v-if="eventSeriesForm.endTimeError"
+                  class="create-dialog__field-error"
+                  data-field-error="seriesEnd"
                 >
-                  {{ minutes }}
+                  {{ eventSeriesForm.endTimeError }}
+                </p>
+              </div>
+            </div>
+            <p v-else class="create-dialog__hint">全天重复日程没有起止时刻，只占当天全天行。</p>
+          </template>
+
+          <template v-if="type === 'repeat' || type === 'eventSeries'">
+            <div class="create-dialog__field">
+              <span class="create-dialog__label">重复规则</span>
+              <div class="create-dialog__frequency" role="group" aria-label="重复频率">
+                <button
+                  class="create-dialog__frequency-option"
+                  :class="{ 'is-active': frequency === 'daily' }"
+                  data-repeat-frequency="daily"
+                  type="button"
+                  @click="frequency = 'daily'"
+                >
+                  每日
+                </button>
+                <button
+                  class="create-dialog__frequency-option"
+                  :class="{ 'is-active': frequency === 'weekly' }"
+                  data-repeat-frequency="weekly"
+                  type="button"
+                  @click="frequency = 'weekly'"
+                >
+                  每周
+                </button>
+              </div>
+              <div class="create-dialog__interval">
+                <span class="create-dialog__interval-prefix">每</span>
+                <input
+                  id="create-dialog-interval"
+                  v-model="intervalN"
+                  class="create-dialog__input create-dialog__input--single create-dialog__input--compact"
+                  data-repeat-interval
+                  type="number"
+                  min="1"
+                  max="30"
+                  step="1"
+                />
+                <span class="create-dialog__interval-unit">
+                  {{ frequency === 'daily' ? '天' : '周' }}
+                </span>
+              </div>
+              <p
+                v-if="ruleForm.intervalError"
+                class="create-dialog__field-error"
+                data-field-error="interval"
+              >
+                {{ ruleForm.intervalError }}
+              </p>
+            </div>
+
+            <div v-if="frequency === 'weekly'" class="create-dialog__field">
+              <span class="create-dialog__label">星期（可多选）</span>
+              <div class="create-dialog__weekdays" role="group" aria-label="星期">
+                <button
+                  v-for="option in WEEKDAY_OPTIONS"
+                  :key="option.value"
+                  class="create-dialog__weekday"
+                  :class="{ 'is-active': weekdays.includes(option.value) }"
+                  :data-weekday="option.value"
+                  type="button"
+                  :aria-pressed="weekdays.includes(option.value)"
+                  @click="toggleWeekday(option.value)"
+                >
+                  {{ option.label }}
                 </button>
               </div>
               <p
-                v-if="estimateError"
+                v-if="ruleForm.weekdaysError"
                 class="create-dialog__field-error"
-                data-field-error="estimateMin"
+                data-field-error="weekdays"
               >
-                {{ estimateError }}
+                {{ ruleForm.weekdaysError }}
               </p>
             </div>
-          </div>
 
-          <div class="create-dialog__field">
-            <span class="create-dialog__label">优先级</span>
-            <div class="create-dialog__priority" role="group" aria-label="优先级">
-              <button
-                v-for="option in PRIORITY_OPTIONS"
-                :key="option.value"
-                class="create-dialog__priority-option"
-                :class="{ 'is-active': priority === option.value }"
-                :data-priority="option.value"
-                type="button"
-                @click="setPriority(option.value)"
-              >
-                {{ option.label }}
-              </button>
+            <div class="create-dialog__grid">
+              <div class="create-dialog__field">
+                <label class="create-dialog__label" for="create-dialog-start-day">起始日</label>
+                <input
+                  id="create-dialog-start-day"
+                  v-model="startDay"
+                  class="create-dialog__input create-dialog__input--single"
+                  data-repeat-start-day
+                  type="date"
+                />
+                <p
+                  v-if="ruleForm.startDayError"
+                  class="create-dialog__field-error"
+                  data-field-error="startDay"
+                >
+                  {{ ruleForm.startDayError }}
+                </p>
+              </div>
+              <div class="create-dialog__field">
+                <label class="create-dialog__label" for="create-dialog-until-day">
+                  结束日期（可选）
+                </label>
+                <input
+                  id="create-dialog-until-day"
+                  v-model="untilDay"
+                  class="create-dialog__input create-dialog__input--single"
+                  data-repeat-until-day
+                  type="date"
+                />
+                <p
+                  v-if="ruleForm.untilDayError"
+                  class="create-dialog__field-error"
+                  data-field-error="untilDay"
+                >
+                  {{ ruleForm.untilDayError }}
+                </p>
+              </div>
+            </div>
+          </template>
+
+          <button
+            v-if="type !== 'eventSeries'"
+            class="create-dialog__more"
+            data-more-toggle
+            type="button"
+            :aria-expanded="moreOpen"
+            @click="moreOpen = !moreOpen"
+          >
+            <span>{{ moreOpen ? '收起属性' : '更多属性' }}</span>
+            <span v-if="!moreOpen && hasTaskAttributes" class="create-dialog__more-badge">已设置</span>
+            <svg class="create-dialog__chevron" :class="{ 'is-open': moreOpen }" viewBox="0 0 12 12" aria-hidden="true">
+              <path
+                d="M2.5 4.5 6 8l3.5-3.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <div v-if="moreOpen && type !== 'eventSeries'" class="create-dialog__more-panel">
+            <div :class="type === 'task' || type === 'repeat' ? 'create-dialog__grid' : ''">
+              <template v-if="type !== 'repeat'">
+                <div class="create-dialog__field">
+                  <label class="create-dialog__label" for="create-dialog-due">截止日期</label>
+                  <div class="create-dialog__inline">
+                    <input
+                      id="create-dialog-due"
+                      v-model="dueDay"
+                      class="create-dialog__input create-dialog__input--single"
+                      type="date"
+                    />
+                    <button
+                      v-if="dueDay !== ''"
+                      class="create-dialog__clear"
+                      data-clear-due
+                      type="button"
+                      @click="dueDay = ''"
+                    >
+                      清空
+                    </button>
+                  </div>
+                  <p
+                    v-if="dueDayError"
+                    class="create-dialog__field-error"
+                    data-field-error="dueDay"
+                  >
+                    {{ dueDayError }}
+                  </p>
+                </div>
+              </template>
+
+              <div v-if="type === 'task' || type === 'repeat'" class="create-dialog__field">
+                <label class="create-dialog__label" for="create-dialog-estimate">
+                  预计工作量（分钟）
+                </label>
+                <input
+                  id="create-dialog-estimate"
+                  v-model="estimateMin"
+                  class="create-dialog__input create-dialog__input--single"
+                  type="number"
+                  :min="ESTIMATE_MIN_MIN"
+                  :max="ESTIMATE_MIN_MAX"
+                  step="1"
+                  placeholder="未设置"
+                />
+                <div class="create-dialog__quick" role="group" aria-label="预计工作量快捷值">
+                  <button
+                    v-for="minutes in [30, 60, 90, 120]"
+                    :key="minutes"
+                    class="create-dialog__quick-button"
+                    :class="{ 'is-active': String(estimateMin) === String(minutes) }"
+                    :data-quick-estimate="minutes"
+                    type="button"
+                    @click="setEstimate(minutes)"
+                  >
+                    {{ minutes }}
+                  </button>
+                </div>
+                <p
+                  v-if="estimateError"
+                  class="create-dialog__field-error"
+                  data-field-error="estimateMin"
+                >
+                  {{ estimateError }}
+                </p>
+              </div>
+            </div>
+
+            <div class="create-dialog__field">
+              <span class="create-dialog__label">优先级</span>
+              <div class="create-dialog__priority" role="group" aria-label="优先级">
+                <button
+                  v-for="option in PRIORITY_OPTIONS"
+                  :key="option.value"
+                  class="create-dialog__priority-option"
+                  :class="{ 'is-active': priority === option.value }"
+                  :data-priority="option.value"
+                  type="button"
+                  @click="setPriority(option.value)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      </template>
-
-      <p
-        v-if="type === 'repeat' || type === 'eventSeries'"
-        class="create-dialog__preview"
-        data-repeat-preview
-      >
-        <span class="create-dialog__preview-label">规则预览</span>
-        <span class="create-dialog__preview-text">{{ shownRepeatPreview }}</span>
-      </p>
-
-      <p v-if="error !== null" class="create-dialog__field-error" data-create-error>
-        {{ error }}
-      </p>
-
-      <p class="create-dialog__hint" :class="{ 'is-warning': !canCreate && !saving }">
-        <template v-if="saving">正在创建…</template>
-        <template v-else-if="type === 'plain' && bodyEmpty">正文不能为空，填写内容后才能创建。</template>
-        <template v-else-if="titleError !== null">
-          填写{{ type === 'book' ? '本名' : type === 'event' || type === 'eventSeries' ? '名称' : '任务名' }}后才能创建。
         </template>
-        <template v-else>Ctrl + Enter 也可以创建。</template>
-      </p>
+
+        <p
+          v-if="type === 'repeat' || type === 'eventSeries'"
+          class="create-dialog__preview"
+          data-repeat-preview
+        >
+          <span class="create-dialog__preview-label">规则预览</span>
+          <span class="create-dialog__preview-text">{{ shownRepeatPreview }}</span>
+        </p>
+        <p v-if="(type === 'repeat' || type === 'eventSeries') && !untilDay" class="repeat-warning">
+          未设结束日期，{{ type === 'repeat' ? '每个符合规则的日期都会在白板生成任务。' : '日历将持续生成日程。' }}
+        </p>
+
+        <p v-if="error !== null" class="create-dialog__field-error" data-create-error>
+          {{ error }}
+        </p>
+      </div>
 
       <footer class="create-dialog__footer">
+        <label v-if="type === 'plain' || type === 'task'" class="create-dialog__checkbox place-today" title="直接放到当前日期的白板上">
+          <input v-model="onBoard" data-place-today type="checkbox" /> 当日
+        </label>
+        <p class="create-dialog__hint" :class="{ 'is-warning': !canCreate && !saving }">
+          <template v-if="saving">正在创建…</template>
+          <template v-else-if="type === 'plain' && bodyEmpty">正文不能为空，填写内容后才能创建。</template>
+          <template v-else-if="titleError !== null">
+            填写{{ type === 'book' ? '本名' : type === 'event' || type === 'eventSeries' ? '名称' : '任务名' }}后才能创建。
+          </template>
+          <template v-else-if="type === 'plain'">支持 Markdown 格式</template>
+        </p>
         <button class="create-dialog__button" type="button" @click="emit('cancel')">取消</button>
         <button
           class="create-dialog__button create-dialog__button--primary"
@@ -867,7 +904,7 @@ function onKeydown(event: KeyboardEvent): void {
           :disabled="!canCreate"
           @click="submit"
         >
-          创建
+          创建 <small class="enter-key">Enter ↵</small>
         </button>
       </footer>
     </section>
@@ -894,67 +931,84 @@ function onKeydown(event: KeyboardEvent): void {
 
 .create-dialog__panel {
   position: relative;
-  width: min(480px, 100%);
-  max-height: calc(100vh - 48px);
-  overflow-y: auto;
-  padding: var(--space-panel);
-  border: 1px solid var(--color-glass-border);
-  border-radius: var(--radius-panel);
-  background: rgba(255, 253, 246, 0.96);
-  box-shadow: 0 10px 32px rgba(48, 66, 71, 0.2);
-}
-
-.create-dialog__header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-control);
-  margin-bottom: var(--space-control);
-}
-
-.create-dialog__title {
-  margin: 0;
-  font-size: var(--text-panel-title);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1.4;
-}
-
-.create-dialog__types {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
-  gap: 3px;
-  margin-bottom: var(--space-group);
-  padding: 3px;
+  grid-template-columns: 168px minmax(0,1fr);
+  grid-template-rows: auto minmax(0,1fr) auto;
+  width: min(760px,100%);
+  height: min(554px,calc(100vh - 66px));
+  background: #fbfcfb;
+  border-top: 3px solid var(--color-ink);
+  box-shadow: 0 18px 58px #0c141d36;
+  overflow: hidden;
+}
+.create-dialog__header {
+  grid-column: 1 / -1;
+  display:flex;
+  align-items:center;
+  gap: 12px;
+  padding: 17px 24px;
+  border-bottom: 1px solid var(--color-line);
+}
+.create-dialog__header::before {
+  width: 8px;
+  height: 20px;
+  content: '';
+  background: var(--signal);
+  transform: skewX(-15deg);
+}
+.create-dialog__keys {
+  margin-left: auto;
+  padding: 3px 8px;
+  font: 12px var(--font-mono);
+  color: #606a70;
   border: 1px solid var(--color-line);
-  border-radius: 8px;
-  background: var(--color-board-bg);
+  border-radius: 3px;
 }
-
+.create-dialog__title { margin: 0; font-size: 20px; }
+.create-dialog__types {
+  grid-row: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 15px 12px;
+  background: #eff1f0;
+  border-right: 1px solid var(--color-line-soft);
+  overflow-y:auto;
+  scrollbar-width: thin;
+}
+.create-group { display:grid; gap: 2px; }
+.create-group > span { padding: 0 12px 3px; font-size: 11px; color: #667077; letter-spacing: .08em; }
 .create-dialog__type-option {
-  min-height: 34px;
-  padding: 0 4px;
-  border: none;
-  border-radius: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
   background: transparent;
-  color: var(--color-muted);
-  font-size: 12.5px;
-  white-space: nowrap;
+  text-align: left;
+  font-size: 13px;
   cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
 }
-
-.create-dialog__type-option:hover {
-  background: var(--color-hover-fill);
-}
-
+.create-dialog__type-option:hover { background: #fff; }
 .create-dialog__type-option.is-active {
-  background: var(--color-paper-white);
-  color: var(--color-ink);
-  font-weight: var(--font-weight-semibold);
-  box-shadow: 0 1px 2px rgba(48, 66, 71, 0.12);
+  color: white;
+  font-weight: 600;
+  background: var(--color-ink);
+  box-shadow: inset 3px 0 var(--signal);
 }
-
+.create-dialog__fields { overflow-y:auto; scrollbar-width:thin; padding: 22px 26px; }
+.create-dialog__fields:has(#create-dialog-body) > .create-dialog__field {
+  display:flex;
+  flex-direction: column;
+  height: 100%;
+  margin:0;
+}
+#create-dialog-body {
+  flex:1;
+  resize:none;
+  padding: 14px;
+  background: repeating-linear-gradient(to bottom,transparent 0 27px,#22292e11 27px 28px) 0 10px/100% 28px,#fff;
+  font-size: 16px;
+  line-height: 28px;
+}
 .create-dialog__field {
   margin-bottom: var(--space-control);
 }
@@ -1280,9 +1334,11 @@ function onKeydown(event: KeyboardEvent): void {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-control);
-  margin-top: var(--space-panel);
+  padding: 14px 24px;
+  align-items: center;
+  border-top: 1px solid var(--color-line-soft);
 }
-
+.create-dialog__footer .create-dialog__hint { margin: 0 auto 0 0; color:#5a656a; }
 .create-dialog__button {
   min-height: var(--hit-area-min);
   padding: 0 16px;
@@ -1314,4 +1370,7 @@ function onKeydown(event: KeyboardEvent): void {
   cursor: not-allowed;
   opacity: 0.42;
 }
+.place-today { white-space:nowrap; cursor:pointer; }
+.place-today input { accent-color:#22272a; }
+.enter-key { font:600 11px var(--font-mono); border:1px solid currentColor; border-radius:2px; padding:1px 4px; opacity:.78; margin-left:4px; }
 </style>

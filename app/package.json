@@ -50,6 +50,7 @@
     "zod": "4.6.7"
   },
   "dependencies": {
+    "astronomy-engine": "2.1.19",
     "better-sqlite3": "13.2.0"
   }
 }

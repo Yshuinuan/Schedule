@@ -32,8 +32,8 @@ describe('shared/date 纯函数', () => {
 })
 
 describe('IPC 通道', () => {
-  it('通道名唯一且与 AppApi 的 86 个方法一一对应、顺序一致', () => {
-    expect(ALL_CHANNELS).toHaveLength(86)
+  it('通道名唯一且与 AppApi 的 86 个方法和文件拖入通道一一对应、顺序一致', () => {
+    expect(ALL_CHANNELS).toHaveLength(87)
     expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
     expect(ALL_CHANNELS).toEqual([
       'app.today',
@@ -76,6 +76,7 @@ describe('IPC 通道', () => {
       'document.detail',
       'document.archive',
       'resource.pickAndImport',
+      'resource.importDropped',
       'resource.addUrl',
       'resource.list',
       'resource.search',

@@ -91,6 +91,27 @@ describe('AiPanel：面板骨架与消息', () => {
     wrapper.unmount()
   })
 
+  it('连续两张卡各自保留，点击较早的卡片只确认对应计划', async () => {
+    const source = new FakeAiSource()
+    const first = makeAiPlan({ id: 'first', messageId: 'a', steps: [makeAiStep({ id: 'one', ordinal: 0 })] })
+    const second = makeAiPlan({ id: 'second', messageId: 'b', steps: [makeAiStep({ id: 'two', ordinal: 0 })] })
+    source.stateResult = makeAiState({
+      plans: [first, second], plan: second,
+      messages: [makeChatMessage({ id: 'a', role: 'assistant', seq: 1 }), makeChatMessage({ id: 'b', role: 'assistant', seq: 2 })],
+    })
+    source.confirmImpl = async () => ({ ...first, state: 'done', steps: [{ ...first.steps[0], state: 'done' }] })
+    const wrapper = await mountPanel(source)
+    expect(wrapper.findAll('[data-ai-plan]')).toHaveLength(2)
+    expect(wrapper.get('.ai-step__ordinal').text()).toBe('1')
+    await wrapper.get('[data-plan-id="first"] [data-ai-plan-confirm]').trigger('click')
+    await flush()
+    expect(source.lastConfirmInput).toEqual({ planId: 'first', stepIds: ['one'] })
+    expect(wrapper.get('[data-plan-id="first"] [data-ai-step-state]').text()).toBe('已完成')
+    expect(wrapper.find('[data-plan-id="first"] [data-ai-plan-confirm]').exists()).toBe(false)
+    expect(wrapper.get('[data-plan-id="second"] [data-ai-step-state]').text()).toBe('待确认')
+    wrapper.unmount()
+  })
+
   it('计划卡内嵌；STALE 显示重新预览且不自动写', async () => {
     const source = new FakeAiSource()
     const plan = makeAiPlan({
@@ -111,16 +132,24 @@ describe('AiPanel：面板骨架与消息', () => {
     source.stateResult = makeAiState({
       messages: [
         makeChatMessage({
-          id: 'assistant-plan',
+          id: 'user-request',
+          role: 'user',
           seq: 1,
           planId: plan.id,
+          body: '标记完成',
+        }),
+        makeChatMessage({
+          id: 'assistant-plan',
+          role: 'assistant',
+          seq: 2,
+          planId: null,
           body: '需要你确认：',
         }),
       ],
       plan,
     })
     const wrapper = await mountPanel(source)
-    expect(wrapper.find('[data-ai-plan]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-ai-plan]')).toHaveLength(1)
     expect(wrapper.find('[data-ai-step-change]').text()).toContain('待处理')
     await wrapper.find('[data-ai-plan-confirm]').trigger('click')
     await flush()

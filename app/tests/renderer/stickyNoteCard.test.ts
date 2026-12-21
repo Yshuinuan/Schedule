@@ -84,6 +84,8 @@ describe('StickyNoteCard：独立任务纸面（视觉 4.3）', () => {
     expect(note.attributes('data-item-kind')).toBe('plain')
     expect(wrapper.find('[data-task-attrs]').exists()).toBe(false)
     expect(wrapper.find('[data-task-expand]').exists()).toBe(false)
+    expect(wrapper.find('[data-status-circle]').exists()).toBe(false)
+    expect(wrapper.find('.paper-progress').exists()).toBe(false)
   })
 
   it('未填属性时整块隐藏', () => {

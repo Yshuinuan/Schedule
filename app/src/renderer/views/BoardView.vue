@@ -5,10 +5,15 @@
  * 数据一律经 `data/index.ts` 注入的 `BoardDataSource`；本页不出现 IPC / `window.api`。
  * 板卡坐标是相对画布的比例，渲染时换算成百分比，因此窗口缩放不需要重算数据。
  */
+import { useResourcesStore } from '../stores/resources'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import type { BoardCardDto, Day, FixedEventDto, ItemDto, WorkLogInput } from '../../shared/api'
+import { usePageStore } from '../stores/page'
+import { skyAtMinute } from '../lib/landscape'
+import { lunarPhase, shanghaiMidnight, shanghaiTime, solarWindow } from '../lib/shanghaiSky'
+import BoardLandscape from '../components/BoardLandscape.vue'
 import BoardBackgroundEditor from '../components/BoardBackgroundEditor.vue'
 import BoardSchedule from '../components/BoardSchedule.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
@@ -17,6 +22,7 @@ import DocumentCard from '../components/DocumentCard.vue'
 import DocumentDialog from '../components/DocumentDialog.vue'
 import NoteTray from '../components/NoteTray.vue'
 import StickyNoteCard from '../components/StickyNoteCard.vue'
+import TaskMenu from '../components/TaskMenu.vue'
 import TaskDetailPanel from '../components/TaskDetailPanel.vue'
 import ToolDock from '../components/ToolDock.vue'
 import { useCardDrag } from '../composables/useCardDrag'
@@ -37,6 +43,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), { active: true })
 
+const page = usePageStore()
 const store = useBoardStore()
 const calendar = useCalendarStore()
 const {
@@ -77,12 +84,24 @@ onMounted(() => {
 })
 
 const clock = ref(new Date())
+const minute = computed(() => Math.floor(clock.value.getTime() / 60000))
+const midnight = computed(() => shanghaiMidnight(minute.value))
+const solar = computed(() => solarWindow(midnight.value))
+const light = computed(() => skyAtMinute(minute.value, solar.value))
+const moon = computed(() => lunarPhase(minute.value))
 const clockLabel = computed(() => clock.value.toTimeString().slice(0, 5))
 let clockTick: ReturnType<typeof setInterval>
+function syncClock() { clock.value = new Date() }
 onMounted(() => {
-  clockTick = setInterval(() => { clock.value = new Date() }, 15000)
+  clockTick = setInterval(syncClock, 15000)
+  window.addEventListener('focus', syncClock)
+  document.addEventListener('visibilitychange', syncClock)
 })
-onUnmounted(() => clearInterval(clockTick))
+onUnmounted(() => {
+  clearInterval(clockTick)
+  window.removeEventListener('focus', syncClock)
+  document.removeEventListener('visibilitychange', syncClock)
+})
 
 const dateLabel = computed(() => (currentDay.value === '' ? '' : formatBoardDate(currentDay.value)))
 const dialogSaving = computed(() => saving.value || calendar.saving)
@@ -119,7 +138,7 @@ function onScheduleEvent(event: FixedEventDto): void {
 }
 
 function onScheduleDeadline(itemId: string): void {
-  void store.openDetail(itemId)
+  onOpenDetail(itemId, "期限")
 }
 
 /* ------------------------- 详情：期限与任务端排期 ------------------------- */
@@ -272,14 +291,46 @@ function onCanvasContextMenu(event: MouseEvent): void {
     return
   }
   event.preventDefault()
-  backgroundMenu.value = { x: event.clientX, y: event.clientY }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  anchor.value = { x: Math.max(0, Math.min(.785, (event.clientX - rect.left) / rect.width)),
+    y: Math.max(0, Math.min(.76, (event.clientY - rect.top) / rect.height)) }
+  backgroundMenu.value = { x: Math.max(0, Math.min(window.innerWidth - 192, event.clientX)), y: Math.max(0, Math.min(window.innerHeight - 168, event.clientY)) }
 }
 
+const anchor = ref<{ x: number; y: number }>()
+const initialType = ref<'plain' | 'task' | 'event'>()
+function startCreate(kind?: 'plain' | 'task' | 'event') {
+  initialType.value = kind
+  if (!kind) anchor.value = undefined
+  backgroundMenu.value = null
+  store.openCreate()
+}
+async function importHere() {
+  backgroundMenu.value = null
+  const resources = useResourcesStore()
+  await resources.importFiles()
+  window.dispatchEvent(new CustomEvent('resource-import', { detail: resources.error || resources.notice || '已处理' }))
+}
 function openBackgroundEditor(): void {
   backgroundMenu.value = null
   if (currentDay.value === '') return
   void background.openEdit(currentDay.value, store.today)
 }
+
+function dismissOnBlank(): void {
+  // 右键菜单由窗口的 click 监听关闭，不让同一次点击继续关闭下层面板。
+  if (taskMenu.value) { taskMenu.value = undefined; return }
+  if (backgroundMenu.value || store.dragState) return
+  // 背景编辑时整块画布是操作区，空白点击用于取消选中，不能触发保存。
+  if (background.editOpen) return
+  if (store.detailOpen) {
+    if (!store.detailSaving && !scheduleSaving.value) store.closeDetail()
+  } else if (store.showTray && !store.saving && !store.bookSaving) {
+    store.closeTray()
+  }
+}
+
+defineExpose({ dismissOnBlank })
 
 function closeBackgroundMenu(): void {
   backgroundMenu.value = null
@@ -332,22 +383,81 @@ function onTrayDragStart(item: ItemDto, event: PointerEvent): void {
   drag.startTrayDrag(item, event)
 }
 
-function onOpenDetail(itemId: string): void {
-  void store.openDetail(itemId)
+const taskMenu = ref<{ item: ItemDto; anchor: HTMLElement; point?: { x: number; y: number } }>()
+const panelAnchor = ref<Record<string, string>>({})
+function positionPanel(element?: HTMLElement) {
+  const card = element?.closest('.board__card-slot')
+  const canvas = card?.parentElement
+  if (!card || !canvas) {
+    panelAnchor.value = {}
+    return
+  }
+  const r = card.getBoundingClientRect()
+  const c = canvas.getBoundingClientRect()
+  const x = r.right - c.left + 10
+  panelAnchor.value = {
+    '--panel-x': (x + 350 <= c.width ? x : r.left - c.left - 360) + 'px',
+    '--panel-y': r.top - c.top + 'px',
+  }
+}
+function showTaskMenu(item: ItemDto, event: MouseEvent) {
+  if (item.kind === 'plain' || store.detailSaving || scheduleSaving.value) return
+  if (store.bookReadonly && (event.currentTarget as HTMLElement)?.closest('.note-tray')) {
+    void store.openDetail(item.id, { readonly: true })
+    return
+  }
+  const trigger = event.currentTarget
+  if (!(trigger instanceof HTMLElement)) return
+  if (taskMenu.value?.anchor === trigger && event.type !== 'contextmenu') {
+    taskMenu.value = undefined
+    return
+  }
+  if (store.detailOpen) store.closeDetail()
+  backgroundMenu.value = null
+  taskMenu.value = {
+    item, anchor: trigger,
+    point: event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : undefined,
+  }
+}
+function pickTaskOption(mode: string) {
+  const menu = taskMenu.value
+  if (!menu) return
+  taskMenu.value = undefined
+  onOpenDetail(menu.item.id, mode, menu.anchor)
+}
+watch([currentDay, () => props.active, createOpen, () => store.trayOpen], () => { taskMenu.value = undefined })
+const { detailSection: section } = storeToRefs(store)
+watch(() => props.active, () => { panelAnchor.value = {} })
+function selectSection(mode: string) {
+  section.value = mode
+  if (mode === '关联资源') void store.loadResourceOptions()
+}
+function onOpenDetail(itemId: string, mode: string, trigger?: HTMLElement): void {
+  taskMenu.value = undefined
+  positionPanel(trigger)
+  void store.openDetail(itemId, { section: mode })
+  if (mode === '关联资源') void store.loadResourceOptions()
 }
 
 async function onTransitionTask(target: TaskActionTarget): Promise<void> {
-  if (await store.transitionTask(target)) await refreshBoardSchedule()
+  const id = store.detailItemId
+  if (await store.transitionTask(target)) {
+    if (store.detailItemId === id) selectSection(target === 'done' ? '完成总结' : target === 'in_progress' ? '记录投入' : '状态')
+    await refreshBoardSchedule()
+  }
 }
 
 async function onRecordWork(input: WorkLogInput): Promise<void> {
-  await store.recordWork(input)
+  if (await store.recordWork(input) && store.detailItemId === input.itemId) store.closeDetail()
 }
 
 async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
+  const position = 'onBoard' in payload && payload.onBoard
+    ? anchor.value ?? { x: .29 + (store.cards.length % 3) * .225, y: .12 + (Math.floor(store.cards.length / 3) % 3) * .26 }
+    : undefined
   let created: boolean
-  if (payload.kind === 'plain') created = await store.createPlainNote(payload.bodyMd)
-  else if (payload.kind === 'task') created = await store.createTask(payload.input)
+  if (payload.kind === 'plain') created = await store.createPlainNote(payload.bodyMd, position)
+  else if (payload.kind === 'task') created = await store.createTask(payload.input, position)
   else if (payload.kind === 'repeat') created = await store.createRepeat(payload.input)
   else if (payload.kind === 'event') {
     created = await calendar.saveEvent(payload.input)
@@ -357,6 +467,7 @@ async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
   else created = await store.createBook(payload.input)
   // 失败时保留面板与已填内容，原因由对应 store 的错误就地显示。
   if (created) {
+    initialType.value = undefined
     store.closeCreate()
     if (payload.kind !== 'plain' && payload.kind !== 'document') await refreshBoardSchedule()
   }
@@ -378,9 +489,10 @@ async function onConfirmBook(confirmedRemaining: number): Promise<void> {
   if (await store.confirmBookDone(confirmedRemaining)) await refreshBoardSchedule()
 }
 
-function onOpenTrayDetail(item: ItemDto): void {
-  // 归档本内子任务的详情也保持只读。
-  void store.openDetail(item.id, { readonly: store.bookReadonly })
+function onOpenTrayDetail(item: ItemDto, event?: MouseEvent, mode?: string): void {
+  if (event && !store.bookReadonly) return showTaskMenu(item, event)
+  panelAnchor.value = {}
+  void store.openDetail(item.id, { readonly: store.bookReadonly, section: mode })
 }
 
 function onSwitchTrayTab(tab: 'notes' | 'archived'): void {
@@ -415,6 +527,10 @@ async function onRestoreArchivedItem(): Promise<void> {
   if (await store.restoreArchivedItem()) await refreshBoardSchedule()
 }
 
+async function onDeleteTrayItem(item: ItemDto): Promise<void> {
+  if (await store.deleteTrayItem(item)) await refreshBoardSchedule()
+}
+
 async function onDeleteArchivedItem(): Promise<void> {
   if (await store.deleteArchivedItem()) await refreshBoardSchedule()
 }
@@ -440,7 +556,7 @@ function onNext(): void {
   <main class="board-page">
     <section class="board" aria-label="每日白板">
       <header class="board__header">
-        <p class="board__brand">日程白板</p>
+        <p class="board__brand mast-title">日程白板<span aria-hidden="true">DAILY BOARD</span></p>
         <DateNavigator
           :label="dateLabel"
           :can-prev="canGoPrevious"
@@ -448,17 +564,38 @@ function onNext(): void {
           @prev="onPrev"
           @next="onNext"
         />
-        <time class="board__header-tail" aria-label="本地时间">{{ clockLabel }}</time>
-        <div class="board__divider" aria-hidden="true">
-          <svg viewBox="0 0 1000 10" preserveAspectRatio="none">
-            <path
-              d="M0 5 C120 3.4 180 6.3 300 5 S 480 3.3 600 5.1 S 820 6.5 1000 4.7 C820 7.6 720 7 600 6.5 S400 5 300 6.4 S120 5.5 0 5Z"
-            />
-          </svg>
+        <div class="board__header-tail" tabindex="0" aria-describedby="sky-report">
+          <time aria-label="本地时间" :datetime="clockLabel">
+            <span aria-hidden="true" class="clock-bars">
+              <i v-for="bar in 24" :key="bar" :class="{ filled: bar <= clock.getHours(), now: bar === clock.getHours() + 1 }"></i>
+            </span>{{ clockLabel }}
+          </time>
+          <div id="sky-report" class="sky-report" role="tooltip">
+            <div class="sky-report__location">上海 <span>UTC+8</span></div>
+            <div class="sky-report__sun">
+              <span>日出 <b>{{ shanghaiTime(solar.sunrise) }}</b></span>
+              <span>日落 <b>{{ shanghaiTime(solar.sunset) }}</b></span>
+            </div>
+            <div class="sky-report__moon">
+              <svg width="29" height="29" viewBox="-84 -84 168 168" aria-hidden="true">
+                <circle r="82" fill="#4d647e" stroke="#92a4b7" stroke-width="3"/>
+                <path :d="moon.path" fill="#e9f6ff"/>
+              </svg>
+              {{ moon.name }}
+              <span>照亮 {{ (moon.fraction * 100).toFixed(1) }}%</span>
+            </div>
+          </div>
         </div>
       </header>
 
       <div class="board__canvas" data-board-canvas @contextmenu="onCanvasContextMenu">
+        <BoardLandscape
+          v-if="currentDay && !page.plainBoard && !background.editOpen"
+          :day="currentDay"
+          :light="light"
+          :moon-path="moon.path"
+          :class="{ 'is-subtle': cards.length >= 5 || background.zones.length || background.decorEntries.length }"
+        />
         <BoardSchedule
           :key="currentDay"
           :is-today="currentDay === todayOf(clock)"
@@ -471,9 +608,14 @@ function onNext(): void {
         />
 
         <BoardBackgroundEditor :day="currentDay" :active="active" />
-        <p v-if="ready && cards.length === 0" class="board__empty">
-          把便签框里的便签拖到板面上
-        </p>
+        <button v-if="ready && !cards.length && !background.editOpen && !background.zones.length && !background.decorEntries.length"
+          class="board__empty" type="button" data-create-first @click="startCreate()">
+          <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" fill="none" stroke="currentColor">
+            <path d="M2 10V2h8m16 0h8v8M2 26v8h8m16 0h8v-8"/>
+            <path d="M10 18h16m-8-8v16" stroke-width="2"/>
+          </svg>
+          新建便签
+        </button>
 
         <div
           v-for="card in cards"
@@ -487,9 +629,13 @@ function onNext(): void {
             v-if="card.itemId !== null"
             :item="store.itemFor(card.itemId)"
             :resource-count="store.resourceCountFor(card.itemId)"
+            :resource-names="store.resourceLabels[card.itemId]"
+            :minutes="store.workByItem[card.itemId]?.actualMin"
+            :entries="store.workByItem[card.itemId]?.workLogCount"
+            @action="(mode, trigger) => onOpenDetail(card.itemId!, mode, trigger)"
             :board-day="currentDay"
             mode="board"
-            @open-detail="onOpenDetail(card.itemId)"
+            @open-detail="showTaskMenu"
           />
           <DocumentCard
             v-else
@@ -522,6 +668,9 @@ function onNext(): void {
           :book-loading="store.bookLoading"
           :book-saving="store.bookSaving"
           :book-error="store.bookError"
+          :saving="store.saving"
+          :day="store.currentDay"
+          @delete-item="onDeleteTrayItem"
           @start-drag="onTrayDragStart"
           @open-detail="onOpenTrayDetail"
           @close="store.closeTray()"
@@ -538,6 +687,13 @@ function onNext(): void {
 
         <TaskDetailPanel
           v-if="store.detailOpen"
+          :key="store.detailItemId"
+          :style="store.detailReadonly ? {} : panelAnchor"
+          :section="section"
+          :choices="store.availableResources"
+          @pick="selectSection"
+          @link="store.linkResource"
+          @priority="store.updateDeadline(store.detailItem?.dueDay ?? null, $event)"
           :loading="store.detailLoading"
           :saving="store.detailSaving"
           :error="store.detailError"
@@ -569,10 +725,16 @@ function onNext(): void {
         />
       </div>
 
+      <button v-if="!background.editOpen" class="board-wall" data-background-edit type="button" @click="openBackgroundEditor">
+        <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M2 3h16v14H2zM2 14l5-5 4 4 2-2 5 5"/><circle cx="13" cy="7" r="1.25"/>
+        </svg>背景
+      </button>
       <ToolDock
+        :tray-count="store.trayEntries.length"
         :tray-active="store.trayOpen"
         :tray-highlight="dragState?.overTray === true"
-        @create="store.openCreate()"
+        @create="startCreate()"
         @toggle-tray="store.toggleTray()"
       />
 
@@ -589,10 +751,12 @@ function onNext(): void {
 
       <CreateNoteDialog
         v-if="createOpen"
+        :initial-type="initialType"
+        :place-here="!!initialType"
         :saving="dialogSaving"
         :board-day="store.currentDay"
         :error="dialogError"
-        @cancel="store.closeCreate()"
+        @cancel="store.closeCreate(); initialType = undefined"
         @submit="onSubmitCreate"
       />
 
@@ -621,15 +785,21 @@ function onNext(): void {
         @archive="onDocumentArchive"
       />
 
+      <TaskMenu v-if="taskMenu" :key="taskMenu.item.id" v-bind="taskMenu"
+        :resources="store.resourceCountFor(taskMenu.item.id)"
+        :entries="store.workByItem[taskMenu.item.id]?.workLogCount ?? 0"
+        @pick="pickTaskOption" @close="taskMenu = undefined" />
+
       <div
         v-if="backgroundMenu !== null"
         class="board__context-menu"
         data-board-context-menu
         :style="{ left: `${backgroundMenu.x}px`, top: `${backgroundMenu.y}px` }"
       >
-        <button class="board__context-item" data-background-edit type="button" @click="openBackgroundEditor">
-          编辑背景
-        </button>
+        <button class="board__context-item" @click="startCreate('plain')">在此新建便签</button>
+        <button class="board__context-item" @click="startCreate('task')">在此新建任务</button>
+        <button class="board__context-item" @click="startCreate('event')">新建日程</button>
+        <button class="board__context-item" @click="importHere">导入资源</button>
       </div>
 
       <div v-if="documentOpen && documentLoading" class="board__doc-loading" data-doc-loading>
@@ -660,28 +830,71 @@ function onNext(): void {
 .board__header {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
-  align-items: center;
   gap: var(--space-group);
-  padding: 12px 22px 0;
-  background: linear-gradient(115deg, #c6e1df36 0 14%, transparent 14% 14.4%, #8badb22b 14.4% 14.7%, transparent 14.7%) 0 0 / 100% 58px no-repeat;
 }
 
 .board__header-tail {
+  position: relative;
   justify-self: end;
+  -webkit-app-region: no-drag;
+}
+.board__header-tail time {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 600 21px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--display-ink);
+}
+.sky-report {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 12px);
+  right: 0;
+  display: none;
+  width: 240px;
+  padding: 14px 16px;
+  background: #fcfdfc;
+  border: 1px solid #19232529;
+  border-top: 3px solid #20262a;
+  box-shadow: 0 6px 20px #16243220;
+  font-size: 13px;
+  color: #20262a;
+  pointer-events: none;
+}
+.board__header-tail:is(:hover, :focus-visible) .sky-report { display: block; }
+.sky-report__location, .sky-report__sun, .sky-report__moon {
   display: flex;
   align-items: center;
   gap: 9px;
-  font: 600 17px/1 var(--font-mono);
-  color: var(--display-ink);
-  text-shadow: var(--glass-print);
 }
-
-.board__header-tail::before {
-  width: 35px;
-  height: 10px;
+.sky-report__location { font-weight: 700; }
+.sky-report__location::before {
   content: '';
-  background: repeating-linear-gradient(90deg, #668384 0 1px, transparent 1px 5px);
+  width: 5px;
+  height: 13px;
+  transform: skew(-15deg);
+  background: var(--signal);
 }
+.sky-report__location span, .sky-report__moon span {
+  margin-left: auto;
+  font: 12px var(--font-mono);
+  color: #4a5963;
+}
+.sky-report__sun { justify-content: space-between; margin: 14px 0; }
+.sky-report__sun b { font: 700 16px var(--font-mono); }
+.sky-report__moon { border-top: 1px solid #19232520; padding-top: 11px; }
+.clock-bars {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  gap: 2px;
+}
+.clock-bars i { width: 2px; height: 10px; background: #c9cfd0; }
+.clock-bars i:nth-child(6n + 1) { height: 16px; }
+.clock-bars .filled { background: currentColor; }
+.clock-bars .now { height: 18px; background: #e9b000; }
+@media (max-width: 1170px) { .clock-bars { display: none; } }
 
 /* 日历入口：白板右上角（产品/视觉未指定入口，P2j 自定的最小页面切换落点）。 */
 /* 文档全文窗加载态：只占一行提示，不改变板面布局。 */
@@ -700,25 +913,8 @@ function onNext(): void {
   transform: translate(-50%, -50%);
 }
 
-.board__divider {
-  grid-column: 1 / -1;
-  height: 10px;
-  margin-top: 4px;
-  color: var(--color-ink);
-  opacity: 0.45;
-}
-
-.board__divider svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.board__divider path {
-  fill: currentColor;
-}
-
 .board__canvas {
+  margin-bottom: var(--dock-clearance);
   position: relative;
   flex: 1;
   min-height: 0;
@@ -726,14 +922,21 @@ function onNext(): void {
 
 .board__empty {
   position: absolute;
-  top: 50%;
+  top: 33%;
   left: 50%;
-  margin: 0;
-  color: var(--color-muted);
-  font-size: var(--text-body);
-  pointer-events: none;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 16px;
+  background: transparent;
+  border: 0;
+  font-weight: 600;
+  color: #647075;
+  cursor: pointer;
   transform: translate(-50%, -50%);
 }
+.board__empty:hover { color: var(--color-ink); }
+.board__empty:hover svg { background: var(--signal); }
 
 .board__card-slot {
   position: absolute;
@@ -775,20 +978,21 @@ function onNext(): void {
 .board__context-menu {
   position: fixed;
   z-index: 70;
-  min-width: 120px;
-  padding: 4px;
-  border: 1px solid var(--color-line);
-  border-radius: 7px;
+  width: 180px;
+  padding: 5px;
+  border: 1px solid #24313838;
+  border-top: 3px solid #222629;
+  border-radius: 2px;
   background: var(--color-paper-white);
   box-shadow: var(--shadow-dialog);
 }
 
 .board__context-item {
   width: 100%;
-  min-height: 28px;
-  padding: 4px 8px;
+  min-height: 35px;
+  padding: 4px 10px;
   border: none;
-  border-radius: 5px;
+  border-radius: 1px;
   background: transparent;
   color: var(--color-ink);
   font-family: var(--font-sans);
@@ -797,8 +1001,11 @@ function onNext(): void {
   cursor: pointer;
 }
 
-.board__context-item:hover {
-  background: var(--color-line-soft);
+.board__context-item::before { content:'+'; font: bold 15px var(--font-mono); margin-right:10px; }
+.board__context-item:last-child::before { content:'↗'; }
+.board__context-item:hover { background:#202427; color:white; }
+.board__context-item:hover::before {
+  color:var(--signal);
 }
 
 .board__feedback {  position: absolute;
@@ -850,4 +1057,12 @@ function onNext(): void {
   left: 0;
   will-change: transform;
 }
+.board-wall {
+  position:fixed; bottom:var(--space-group); right:calc(var(--edge) + var(--dock-width, 240px) + 8px);
+  z-index:40; display:flex; align-items:center; gap:7px; height:46px; padding:0 14px;
+  border:1px solid #1f282c30; border-radius:3px; background:#ffffffeb; cursor:pointer;
+  font-size:14px; font-weight:600; box-shadow:0 2px 1px #19202708,0 5px 14px -7px #19202742;
+}
+.board-wall:hover { border-color:#222629; transform:translateY(-2px); }
+@media (max-width:1120px) { .board-wall { height:42px; padding:0 10px; } }
 </style>

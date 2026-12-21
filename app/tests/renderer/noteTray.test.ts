@@ -82,6 +82,21 @@ describe('NoteTray：框内条目标题与摘要（平铺区）', () => {
     expect(items[1].find('.note').classes()).toContain('note--task')
   })
 
+  it('展开全文并确认删除，取消不删除且操作不触发拖动', async () => {
+    const item = makeItem({ kind: 'task', title: '报告', bodyMd: '第一行\n第二行', dueDay: '2026-12-22' })
+    const tray = mountTray({ items: [item] })
+    await tray.get('[data-tray-view]').trigger('click')
+    expect(tray.get('[data-tray-content]').text()).toContain('第二行')
+    expect(tray.get('[data-tray-content]').text()).toContain('2026-12-22')
+    await tray.get('[data-tray-delete]').trigger('click')
+    await tray.get('[data-tray-cancel]').trigger('click')
+    expect(tray.emitted('deleteItem')).toBeUndefined()
+    await tray.get('[data-tray-delete]').trigger('click')
+    await tray.get('[data-tray-confirm]').trigger('click')
+    expect(tray.emitted('deleteItem')).toEqual([[item]])
+    expect(tray.emitted('startDrag')).toBeUndefined()
+  })
+
   it('正文为空时给出占位摘要', () => {
     const plain = makeItem({ id: 'plain-2', kind: 'plain', bodyMd: '   ' })
     const task = makeItem({ id: 'task-2', kind: 'task', title: '空正文任务', bodyMd: '' })

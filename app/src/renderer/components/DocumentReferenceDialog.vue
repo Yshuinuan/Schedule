@@ -37,7 +37,7 @@ function confirm(): void {
 
 <template>
   <div class="doc-ref" data-document-reference-dialog>
-    <div class="doc-ref__overlay" aria-hidden="true"></div>
+    <div class="doc-ref__overlay" aria-hidden="true" @click.self.stop="!saving && emit('cancel')"></div>
     <section class="doc-ref__panel" role="dialog" aria-modal="true" aria-labelledby="doc-ref-title">
       <h2 id="doc-ref-title" class="doc-ref__title" data-document-reference-title>{{ title }}</h2>
       <p class="doc-ref__hint">{{ hint }}</p>

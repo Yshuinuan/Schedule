@@ -1,6 +1,7 @@
 /** 白板背景编辑状态：分区本地暂存、一次保存、预设应用。 */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { fitDecor, fitBackgroundRect, type BackgroundRect } from '../lib/backgroundGeometry'
 
 import type {
   Day,
@@ -27,12 +28,7 @@ export type BackgroundTab = 'decor' | 'zone'
 
 let localSeq = 0
 
-export interface ZoneRect {
-  x: number
-  y: number
-  w: number
-  h: number
-}
+export type ZoneRect = BackgroundRect
 
 export const useBackgroundStore = defineStore('background', () => {
   let source: BackgroundDataSource | null = null
@@ -113,111 +109,88 @@ export const useBackgroundStore = defineStore('background', () => {
     }
   }
 
-  /** 进入背景编辑：此时才拉分区（一次）；切日时重新拉。 */
-  async function openEdit(nextDay: Day, todayDay: Day = nextDay): Promise<void> {
+  // 编辑操作一直用新数组替换内容。保留最近一次读取或写入成功的数组，取消时立即复原。
+  let savedZones: ZoneDto[] = []
+  let savedDecor: DecorEntryDto[] = []
+  let displayedDay: Day = ''
+  let readVersion = 0
+
+  async function readBackground(targetDay: Day): Promise<void> {
     if (!source) return
-    resetTransient()
-    day.value = nextDay
+    const version = ++readVersion
+    if (displayedDay !== targetDay) {
+      displayedDay = targetDay
+      savedZones = []
+      savedDecor = []
+    }
+    zones.value = savedZones
+    decorEntries.value = savedDecor
+    loading.value = true
+    decorLoading.value = true
+    const [zoneResult, decorResult] = await Promise.allSettled([
+      source.zones(targetDay),
+      decorSource?.list(targetDay) ?? Promise.resolve([]),
+    ])
+    if (version !== readVersion) return
+    loading.value = false
+    decorLoading.value = false
+    if (zoneResult.status === 'fulfilled') {
+      savedZones = zoneResult.value
+      zones.value = savedZones
+    } else if (editOpen.value) {
+      error.value = String(zoneResult.reason)
+    }
+    if (decorResult.status === 'fulfilled') {
+      savedDecor = decorResult.value.filter(entry => entry.url.startsWith('asset://'))
+      decorEntries.value = savedDecor
+    } else if (editOpen.value) {
+      decorError.value = String(decorResult.reason)
+    }
+  }
+
+  async function openEdit(nextDay: Day, todayDay: Day = nextDay): Promise<void> {
+    if (!source || saving.value) return
     today.value = todayDay
     editOpen.value = true
-    loading.value = true
-    dirty.value = false
-    zones.value = []
-    decorEntries.value = []
-    decorDirty.value = false
-    try {
-      zones.value = await source.zones(nextDay)
-    } catch (caught) {
-      error.value = caught instanceof Error ? caught.message : String(caught)
-    } finally {
-      loading.value = false
-    }
-    await loadDecor(nextDay)
-    void loadPresets()
+    await loadForDay(nextDay)
+    if (editOpen.value) void loadPresets()
   }
 
-  /** 拉某日生效装饰（历史日只读；今天可编辑）。 */
-  async function loadDecor(targetDay: Day): Promise<void> {
-    if (!decorSource) return
-    decorLoading.value = true
-    decorError.value = null
-    try {
-      const list = await decorSource.list(targetDay)
-      // 只接受 asset:// 图片协议，绝不把 file:// 交给 <img>。
-      decorEntries.value = list.filter((entry) => entry.url.startsWith('asset://'))
-      decorSelectedId.value = null
-    } catch (caught) {
-      decorError.value = caught instanceof Error ? caught.message : String(caught)
-    } finally {
-      decorLoading.value = false
-    }
-  }
-
-  /** 非编辑态的展示读取：只更新背景层，不进入编辑/不改 dirty。 */
   async function loadDisplay(targetDay: Day): Promise<void> {
-    if (!source || editOpen.value) return
-    try {
-      zones.value = await source.zones(targetDay)
-    } catch {
-      // 展示读取失败不阻塞白板；进入编辑时会再次读取并显示错误。
-    }
-    if (decorSource) {
-      try {
-        decorEntries.value = (await decorSource.list(targetDay)).filter((entry) =>
-          entry.url.startsWith('asset://'),
-        )
-      } catch {
-        decorEntries.value = []
-      }
-    }
+    if (!editOpen.value) await readBackground(targetDay)
   }
 
-  /** 切日重拉该日分区；未保存改动会被丢弃（切换前 UI 提示）。 */
   async function loadForDay(nextDay: Day): Promise<void> {
-    if (!source) return
+    resetTransient()
     day.value = nextDay
-    loading.value = true
-    error.value = null
-    selectedId.value = null
-    try {
-      zones.value = await source.zones(nextDay)
-      dirty.value = false
-    } catch (caught) {
-      error.value = caught instanceof Error ? caught.message : String(caught)
-    } finally {
-      loading.value = false
-    }
-    await loadDecor(nextDay)
+    dirty.value = false
+    decorDirty.value = false
+    await readBackground(nextDay)
   }
 
-  /** 一次保存整天分区；失败保留本地改动与编辑态。 */
   async function save(): Promise<boolean> {
-    if (!source || day.value === '') return false
+    if (!source || day.value === '' || loading.value || saving.value) return false
     saving.value = true
     error.value = null
     try {
-      zones.value = await source.replaceZones(day.value, toZoneInput(zones.value))
-      dirty.value = false
-      notice.value = '背景已保存'
+      if (dirty.value) {
+        savedZones = await source.replaceZones(day.value, toZoneInput(zones.value))
+        zones.value = savedZones
+        dirty.value = false
+        notice.value = '分区已保存'
+      }
+      return !decorDirty.value || await saveDecor()
     } catch (caught) {
       error.value = caught instanceof Error ? caught.message : String(caught)
-      saving.value = false
       return false
+    } finally {
+      saving.value = false
     }
-    let decorOk = true
-    if (decorSource !== null && decorEditable.value && decorDirty.value) {
-      decorOk = await saveDecor()
-    }
-    saving.value = false
-    return decorOk
   }
 
-  /** 完成：有改动先保存，失败则留在编辑态。 */
   async function finishEdit(): Promise<boolean> {
-    if (dirty.value || decorDirty.value) {
-      const ok = await save()
-      if (!ok) return false
-    }
+    if (saving.value || loading.value || presetSaving.value) return false
+    if ((dirty.value || decorDirty.value) && !(await save())) return false
     editOpen.value = false
     selectedId.value = null
     decorSelectedId.value = null
@@ -225,17 +198,13 @@ export const useBackgroundStore = defineStore('background', () => {
   }
 
   function cancelEdit(): void {
+    if (saving.value || decorSaving.value || presetSaving.value) return
     editOpen.value = false
-    zones.value = []
-    decorEntries.value = []
+    zones.value = savedZones
+    decorEntries.value = savedDecor
     dirty.value = false
     decorDirty.value = false
-    selectedId.value = null
-    decorSelectedId.value = null
-    error.value = null
-    notice.value = null
-    decorError.value = null
-    decorNotice.value = null
+    resetTransient()
   }
 
   /* ----------------------------- 装饰（D2） ----------------------------- */
@@ -270,11 +239,7 @@ export const useBackgroundStore = defineStore('background', () => {
     if (index < 0) return
     const current = decorEntries.value[index]
     if (!current) return
-    const next = { ...current, ...patch }
-    next.x = Math.min(Math.max(next.x, 0), 1 - 0.05)
-    next.y = Math.min(Math.max(next.y, 0), 1 - 0.05)
-    next.w = Math.min(Math.max(next.w, 0.05), 1 - next.x)
-    next.h = Math.min(Math.max(next.h, 0.05), 1 - next.y)
+    const next = { ...current, ...fitDecor(current, patch) }
     decorEntries.value = decorEntries.value.map((entry) =>
       entry.decorId === decorId ? next : entry,
     )
@@ -325,7 +290,8 @@ export const useBackgroundStore = defineStore('background', () => {
         w: entry.w,
         h: entry.h,
       }))
-      decorEntries.value = await decorSource.saveToday(inputs)
+      savedDecor = await decorSource.saveToday(inputs)
+      decorEntries.value = savedDecor
       decorDirty.value = false
       decorNotice.value = '装饰已保存（今天及以后生效）'
       return true
@@ -369,19 +335,7 @@ export const useBackgroundStore = defineStore('background', () => {
     if (index < 0) return
     const current = zones.value[index]
     if (!current) return
-    const next: ZoneDto = {
-      ...current,
-      ...patch,
-      x: patch.x ?? current.x,
-      y: patch.y ?? current.y,
-      w: patch.w ?? current.w,
-      h: patch.h ?? current.h,
-    }
-    // 分区坐标/尺寸夹紧在板内；不涉及任何便签坐标。
-    next.x = Math.min(Math.max(next.x, 0), 1 - 0.05)
-    next.y = Math.min(Math.max(next.y, 0), 1 - 0.05)
-    next.w = Math.min(Math.max(next.w, 0.05), 1 - next.x)
-    next.h = Math.min(Math.max(next.h, 0.05), 1 - next.y)
+    const next = { ...current, ...patch, ...fitBackgroundRect(current, patch) }
     zones.value = zones.value.map((zone) => (zone.id === id ? next : zone))
     dirty.value = true
   }
@@ -428,23 +382,21 @@ export const useBackgroundStore = defineStore('background', () => {
     }
   }
 
-  /** 应用到当前日：服务端只替换该日分区，便签位置不变。 */
-  async function applyPreset(presetId: string): Promise<boolean> {
-    if (!source || day.value === '') return false
-    presetSaving.value = true
-    presetError.value = null
-    try {
-      zones.value = await source.applyPreset(presetId, day.value)
-      dirty.value = false
-      selectedId.value = null
-      notice.value = '预设已应用到当天'
-      return true
-    } catch (caught) {
-      presetError.value = caught instanceof Error ? caught.message : String(caught)
+  /** 预设先预览，点击完成才替换当天的分区。 */
+  function applyPreset(presetId: string): boolean {
+    const preset = presets.value.find(row => row.id === presetId)
+    if (!preset) {
+      presetError.value = '预设不存在'
       return false
-    } finally {
-      presetSaving.value = false
     }
+    presetError.value = null
+    zones.value = preset.zones.map((zone, zOrder) => ({
+      ...zone, id: 'local-zone-' + ++localSeq, day: day.value, zOrder,
+    }))
+    dirty.value = true
+    selectedId.value = null
+    notice.value = '正在预览预设，点击“完成”后应用到当天'
+    return true
   }
 
   async function removePreset(id: string): Promise<boolean> {
@@ -514,7 +466,6 @@ export const useBackgroundStore = defineStore('background', () => {
     setDecorSource,
     openEdit,
     loadDisplay,
-    loadDecor,
     loadForDay,
     loadPresets,
     save,

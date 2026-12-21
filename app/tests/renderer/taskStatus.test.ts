@@ -11,7 +11,7 @@ import {
 describe('任务状态文案', () => {
   it('0/1/2/3 语义的状态中文', () => {
     expect(statusLabel('pending')).toBe('待处理')
-    expect(statusLabel('in_progress')).toBe('进行中')
+    expect(statusLabel('in_progress')).toBe('部分完成')
     expect(statusLabel('done')).toBe('已完成')
     expect(statusLabel('cancelled')).toBe('已取消')
   })

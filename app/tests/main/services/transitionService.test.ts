@@ -211,18 +211,13 @@ describe('item.transition', () => {
     expect(activity.detail(task.id).changes).toHaveLength(0)
   })
 
-  it('普通便签 transition → INVALID_INPUT', () => {
+  it('普通便签支持部分完成，保留原记录', () => {
     const note = items.createPlainNote({ bodyMd: '只是记录' })
-    const error = captureAppError(() =>
-      activity.transition({
-        itemId: note.id,
-        target: 'done',
-        effectiveDay: TEST_DAY,
-        expectedVersion: note.version,
-      }),
-    )
-    expect(error.code).toBe('INVALID_INPUT')
-    expect(error.message).toContain('普通便签')
+    const result = activity.transition({
+      itemId: note.id, target: 'in_progress', effectiveDay: TEST_DAY, expectedVersion: note.version,
+    })
+    expect(result.item.status).toBe('in_progress')
+    expect(result.item.bodyMd).toBe(note.bodyMd)
   })
 
   it('事项不存在 → INVALID_INPUT', () => {

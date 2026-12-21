@@ -27,8 +27,8 @@ export type NoteType =
 
 /** 新建面板提交给页面的载荷：七条创建路径不混用。 */
 export type CreateNotePayload =
-  | { kind: 'plain'; bodyMd: string }
-  | { kind: 'task'; input: CreateTaskInput }
+  | { kind: 'plain'; bodyMd: string; onBoard?: boolean }
+  | { kind: 'task'; input: CreateTaskInput; onBoard?: boolean }
   | { kind: 'book'; input: CreateBookInput }
   | { kind: 'repeat'; input: CreateRepeatInput }
   | { kind: 'event'; input: SaveEventInput }

@@ -177,7 +177,7 @@ export function listOverlappingEvents(
   const rows = db
     .prepare(
       `SELECT id, title, start_local, end_local FROM fixed_event
-       WHERE cancelled = 0
+       WHERE is_point = 0 AND cancelled = 0
          AND all_day = 0
          AND start_local < @endLocal
          AND end_local > @startLocal

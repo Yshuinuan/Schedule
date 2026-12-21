@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 import type {
   AiKeyStatusDto,
@@ -53,6 +53,44 @@ function invoke<TData>(channel: Channel): Promise<Result<TData>> {
 
 function invokeWithInput<TData, TInput>(channel: Channel, input: TInput): Promise<Result<TData>> {
   return ipcRenderer.invoke(channel, input) as Promise<Result<TData>>
+}
+
+// 只接受系统拖入的文件。渲染页不获得本机路径，也没有传任意路径的 API。
+interface FileDrop {
+  readonly isTrusted: boolean
+  readonly dataTransfer: { types: readonly string[]; files: ArrayLike<File>; dropEffect: string } | null
+  preventDefault(): void
+}
+declare const window: {
+  addEventListener(name: 'dragover' | 'drop', fn: (event: FileDrop) => void, capture: boolean): void
+  dispatchEvent(event: CustomEvent<string>): boolean
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('dragover', event => {
+    if (event.dataTransfer?.types.includes('Files')) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    }
+  }, true)
+  window.addEventListener('drop', async event => {
+    const transfer = event.dataTransfer
+    if (!event.isTrusted || !transfer?.types.includes('Files')) return
+    event.preventDefault()
+    const notify = (detail: string) => window.dispatchEvent(new CustomEvent('resource-import', { detail }))
+    const paths = Array.from(transfer.files, file => webUtils.getPathForFile(file)).filter(Boolean)
+    if (!paths.length) return
+    notify('正在导入资源…')
+    let added = 0, duplicates = 0, failed = 0
+    for (const path of paths) {
+      try {
+        const result = await invokeWithInput<ImportedResourceDto[], string[]>(CHANNELS.resource.importDropped, [path])
+        if (!result.ok || !result.data.length) failed++
+        else if (result.data[0]?.deduped) duplicates++
+        else added++
+      } catch { failed++ }
+    }
+    notify('资源库 · 已导入 ' + added + ' 项' + (duplicates ? '，重复 ' + duplicates : '') + (failed ? '，失败 ' + failed : ''))
+  }, true)
 }
 
 const api: WindowApi = {

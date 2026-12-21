@@ -218,8 +218,8 @@ export function createItemService({ db, clock }: ItemServiceDeps): ItemService {
       })
     },
 
-    listTray(day) {
-      return listTrayItems(db, day)
+    listTray() {
+      return listTrayItems(db)
     },
 
     updateDeadline(input) {
@@ -236,6 +236,7 @@ export function createItemService({ db, clock }: ItemServiceDeps): ItemService {
       }
       return withImmediateTransaction(db, () => {
         const changes = updateItemDeadline(db, {
+          priority: input.priority,
           itemId: input.itemId,
           dueDay: input.dueDay,
           expectedVersion: input.expectedVersion,

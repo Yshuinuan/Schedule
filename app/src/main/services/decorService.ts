@@ -238,11 +238,11 @@ function normalizeDecorRect(raw: DecorInput): { x: number; y: number; w: number;
   if (raw.w <= 0 || raw.h <= 0) {
     throwAppError('INVALID_INPUT', '装饰宽高必须大于 0', false)
   }
-  const w = round6(Math.min(raw.w, 1))
-  const h = round6(Math.min(raw.h, 1))
+  const w = round6(Math.min(raw.w, 3))
+  const h = round6(Math.min(raw.h, 3))
   return {
-    x: round6(Math.min(Math.max(raw.x, 0), 1 - w)),
-    y: round6(Math.min(Math.max(raw.y, 0), 1 - h)),
+    x: round6(Math.min(Math.max(raw.x, Math.min(w / 2, .035) - w), 1 - Math.min(w / 2, .035))),
+    y: round6(Math.min(Math.max(raw.y, Math.min(h / 2, .035) - h), 1 - Math.min(h / 2, .035))),
     w,
     h,
   }

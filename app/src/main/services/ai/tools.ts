@@ -5,6 +5,8 @@ import { z } from 'zod'
 
 import type {
   AiToolName,
+  BoardSnapshotDto,
+  CalendarRangeDto,
   Day,
   FixedEventDto,
   ItemDto,
@@ -19,7 +21,8 @@ import { findItemById } from '../../db/repositories/itemRepository'
 import { findPlanBlockById } from '../../db/repositories/planBlockRepository'
 import { findResourceById } from '../../db/repositories/resourceRepository'
 import type { BoardService } from '../boardService'
-import type { CalendarService } from '../calendarService'
+import { isValidDay } from '../../../shared/date'
+import { normalizeEventTimes, type CalendarService } from '../calendarService'
 import type { DocumentService } from '../documentService'
 import type { EventNoteService } from '../eventNoteService'
 import type { ItemService } from '../itemService'
@@ -54,7 +57,7 @@ export interface AiToolContext {
   }
 }
 
-const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期必须是 YYYY-MM-DD')
+const daySchema = z.string().refine(isValidDay, '日期必须是合法的 YYYY-MM-DD')
 
 const boardGetArgs = z.object({ day: daySchema.optional() })
 const calendarRangeArgs = z.object({ startDay: daySchema.optional(), endDay: daySchema.optional() })
@@ -247,7 +250,7 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
   },
   {
     name: 'calendar.saveEvent',
-    description: '新建固定日程或修改/改期已有日程（需确认）。',
+    description: '新建固定日程或修改已有日程，需用户确认。eventDay 格式 YYYY-MM-DD。定时日程必须提供 startLocal 和 endLocal，格式 YYYY-MM-DDTHH:mm。全天日程省略这两个字段。',
     parameters: {
       type: 'object',
       required: ['eventDay', 'title', 'allDay'],
@@ -353,7 +356,15 @@ export function validateToolCall(call: AiToolCall): AiToolCall {
       false,
     )
   }
-  return { callId: call.callId, name: call.name, arguments: parsed.data as Record<string, unknown> }
+  const args = parsed.data as Record<string, unknown>
+  if (call.name === 'calendar.saveEvent') {
+    const event = args as unknown as SaveEventInput
+    const local = (value?: string | null) =>
+      value && /^\d{2}:\d{2}$/.test(value) ? event.eventDay + 'T' + value : value
+    const times = normalizeEventTimes(event.allDay, local(event.startLocal), local(event.endLocal), event.eventDay)
+    return { ...call, arguments: { ...args, ...times } }
+  }
+  return { ...call, arguments: args }
 }
 
 /** 稳定序列化（键排序）——用于 args_json 与幂等载荷哈希，同一调用永远得到同一哈希。 */
@@ -509,11 +520,14 @@ export function buildWritePreview(
     case 'calendar.saveEvent': {
       const eventId = typeof args.id === 'string' ? args.id : null
       const existing = eventId === null ? null : requireEvent(ctx, eventId)
+      const when = args.allDay
+        ? String(args.eventDay) + ' 全天'
+        : String(args.startLocal).replace('T', ' ') + ' 至 ' + String(args.endLocal).replace('T', ' ')
       return {
         argsPreview:
           existing === null
-            ? `新建日程「${String(args.title)}」（${String(args.eventDay)}）`
-            : `修改日程「${existing.title}」→「${String(args.title)}」（${String(args.eventDay)}）`,
+            ? `新建日程「${String(args.title)}」（${when}）`
+            : `修改日程「${existing.title}」→「${String(args.title)}」（${when}）`,
         preview: {
           tool: name,
           targetItemId: null,
@@ -739,19 +753,22 @@ export function executeWriteTool(
 }
 
 /** 把查询结果压缩成一段人类可读回填文本（附在助手回复后）。 */
-export function summarizeToolResult(name: AiToolName, result: unknown): string {
+export function summarizeToolResult(name: AiToolName, result: unknown, today: Day): string {
   if (name === 'board.get') {
-    const snapshot = result as { items?: Array<{ title?: string }>; cards?: unknown[] }
+    const snapshot = result as BoardSnapshotDto
+    const label = snapshot.day === today ? '今天' : snapshot.day + ' '
     const titles = (snapshot.items ?? []).map((item) => item.title ?? '未命名')
-    return `今天板上有 ${snapshot.cards?.length ?? 0} 张卡${titles.length > 0 ? `：${titles.join('、')}` : ''}。`
+    return `${label}板上有 ${snapshot.cards?.length ?? 0} 张卡${titles.length > 0 ? `：${titles.join('、')}` : ''}。`
   }
   if (name === 'item.listTray') {
     const items = result as Array<{ title?: string }>
     return `便签框里有 ${items.length} 项${items.length > 0 ? `：${items.map((item) => item.title ?? '未命名').join('、')}` : ''}。`
   }
   if (name === 'calendar.range') {
-    const range = result as { events?: unknown[]; deadlines?: unknown[]; blocks?: unknown[] }
-    return `区间内有 ${range.events?.length ?? 0} 个日程、${range.deadlines?.length ?? 0} 个截止、${range.blocks?.length ?? 0} 个时间块。`
+    const range = result as CalendarRangeDto
+    const period = range.startDay === range.endDay ? range.startDay : range.startDay + ' 至 ' + range.endDay
+    const events = range.events.filter(event => !event.cancelled)
+    return `${period} 有 ${events.length} 个日程、${range.deadlines.length} 个截止、${range.blocks.length} 个时间块。`
   }
   if (name === 'resource.search') {
     const hits = result as Array<{ resource?: { name?: string } }>

@@ -17,6 +17,9 @@ import type {
   MemoryCandidateDto,
   MemoryDto,
 } from '../../shared/api'
+import { useBoardStore } from './board'
+import { useCalendarStore } from './calendar'
+import { usePageStore } from './page'
 import { aiDataSource } from '../data'
 import type { AiDataSource } from '../data/AiDataSource'
 import { isBoardDataError } from '../data/errors'
@@ -39,6 +42,13 @@ export const useAiStore = defineStore('ai', () => {
   const error = ref<string | null>(null)
   const messages = ref<ChatMessageDto[]>([])
   const plan = ref<AiPlanDto | null>(null)
+  const plans = ref<AiPlanDto[]>([])
+  const actionPlanId = ref<string | null>(null)
+
+  function updatePlan(updated: AiPlanDto): void {
+    plans.value = [...plans.value.filter(row => row.id !== updated.id), updated]
+    if (!plan.value || plan.value.id === updated.id) plan.value = updated
+  }
   const memories = ref<MemoryDto[]>([])
   const candidates = ref<MemoryCandidateDto[]>([])
   const brief = ref<DailyBriefDto | null>(null)
@@ -71,6 +81,7 @@ export const useAiStore = defineStore('ai', () => {
     const next: AiStateDto = await source.state()
     messages.value = next.messages
     plan.value = next.plan
+    plans.value = next.plans ?? (next.plan ? [next.plan] : [])
     memories.value = next.memories
     candidates.value = next.candidates
   }
@@ -117,6 +128,7 @@ export const useAiStore = defineStore('ai', () => {
   async function sendMessage(text: string): Promise<boolean> {
     const trimmed = text.trim()
     if (trimmed === '' || sending.value) return false
+    error.value = null
     sending.value = true
     pendingText.value = trimmed
     lastSentText.value = trimmed
@@ -126,7 +138,10 @@ export const useAiStore = defineStore('ai', () => {
     try {
       const result = await source.send({ text: trimmed })
       await refreshState()
-      if (result.plan !== null) plan.value = result.plan
+      if (result.plan !== null) {
+        plan.value = result.plan
+        updatePlan(result.plan)
+      }
       return true
     } catch (caught) {
       error.value = mapAiError(caught)
@@ -157,19 +172,46 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
-  async function confirmPlan(stepIds?: string[]): Promise<boolean> {
-    const current = plan.value
+  // 已经提交的步骤不能因界面刷新失败而被当成写入失败。
+  async function refreshAfterWrite(): Promise<void> {
+    const board = useBoardStore()
+    const calendar = useCalendarStore()
+    const reads: Promise<void>[] = []
+    if (board.currentDay) {
+      reads.push(board.refreshBoardSnapshot(), calendar.loadBoardDay(board.currentDay))
+    }
+    if (usePageStore().currentPage === 'calendar') reads.push(calendar.load())
+    const results = await Promise.allSettled(reads)
+    if (results.some(result => result.status === 'rejected')) {
+      error.value = '操作已执行，刷新页面失败，请切换页面重试'
+    }
+  }
+
+  async function confirmPlan(stepIds?: string[], target = plan.value): Promise<boolean> {
+    const current = target
     if (current === null || planBusy.value) return false
-    const ids = stepIds ?? readyIds.value
+    actionPlanId.value = current.id
+    const ids = stepIds ?? readyStepIds(current)
     if (ids.length === 0) return false
     planBusy.value = true
     planError.value = null
     planStale.value = false
     planStaleMessage.value = null
     try {
-      plan.value = await source.confirm({ planId: current.id, stepIds: ids })
+      updatePlan(await source.confirm({ planId: current.id, stepIds: ids }))
+      await refreshAfterWrite()
       return true
     } catch (caught) {
+      // 批量确认中其他步骤可能已提交，按数据库结果更新，不自动重试。
+      try {
+        const next = await source.state()
+        const actual = next.plans?.find(row => row.id === current.id) ?? next.plan
+        if (actual?.id === current.id) {
+          updatePlan(actual)
+          if (actual.steps.some(step => step.state === 'done' &&
+            !current.steps.some(old => old.id === step.id && old.state === 'done'))) await refreshAfterWrite()
+        }
+      } catch { /* 保留原始错误 */ }
       if (isBoardDataError(caught) && caught.code === 'STALE_VERSION') {
         // 目标已被改动：保留旧卡、提示重新预览，不自动强写。
         planStale.value = true
@@ -188,7 +230,9 @@ export const useAiStore = defineStore('ai', () => {
     planBusy.value = true
     planError.value = null
     try {
-      plan.value = await source.cancelStep({ stepId })
+      actionPlanId.value = plans.value.find(row => row.steps.some(step => step.id === stepId))?.id ?? null
+      planStale.value = false
+      updatePlan(await source.cancelStep({ stepId }))
     } catch (caught) {
       planError.value = mapAiError(caught)
     } finally {
@@ -202,7 +246,9 @@ export const useAiStore = defineStore('ai', () => {
     planError.value = null
     planStale.value = false
     try {
-      plan.value = await source.retryStep({ stepId })
+      actionPlanId.value = plans.value.find(row => row.steps.some(step => step.id === stepId))?.id ?? null
+      updatePlan(await source.retryStep({ stepId }))
+      await refreshAfterWrite()
     } catch (caught) {
       if (isBoardDataError(caught) && caught.code === 'STALE_VERSION') {
         planStale.value = true
@@ -231,6 +277,7 @@ export const useAiStore = defineStore('ai', () => {
       await source.clearSession()
       messages.value = []
       plan.value = null
+      plans.value = []
       planError.value = null
       planStale.value = false
       planStaleMessage.value = null
@@ -358,6 +405,8 @@ export const useAiStore = defineStore('ai', () => {
     error,
     messages,
     plan,
+    plans,
+    actionPlanId,
     memories,
     candidates,
     brief,

@@ -182,6 +182,19 @@ describe('item.restore：恢复归档项', () => {
 })
 
 describe('item.delete：永久级联删除', () => {
+  it('仅显式允许删除指定日期框中的活动便签，校验版本并排除已上板事项', () => {
+    const note = items.createPlainNote({ bodyMd: '便签全文' })
+    const task = items.createTask({ title: '任务' })
+    const input = { itemId: note.id, expectedVersion: note.version, trayDay: TEST_DAY }
+    expect(captureAppError(() => archive.delete({ ...input, expectedVersion: 100 })).code).toBe('STALE_VERSION')
+    boards.place({ day: TEST_DAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    expect(captureAppError(() => archive.delete({ ...input, itemId: task.id })).code).toBe('INVALID_INPUT')
+    archive.delete(input)
+    expect(items.listTray(TEST_DAY).some(row => row.id === note.id)).toBe(false)
+    expect(captureAppError(() => archive.delete({ ...input, itemId: task.id, trayDay: TEST_DAY_PREV })).code).toBe('INVALID_INPUT')
+    expect(items.listTray(TEST_DAY_PREV)).toHaveLength(0)
+  })
+
   it('删除已归档任务：多日卡片、状态事件（含自引用撤销链）、投入全部清空', () => {
     const task = items.createTask({ title: '要删掉的归档任务' })
     const olderDay = '2026-12-08'
@@ -236,6 +249,17 @@ describe('item.delete：永久级联删除', () => {
     expect(captureAppError(() => archive.delete({ itemId: task.id, expectedVersion: 99 })).code).toBe(
       'INVALID_INPUT',
     )
+  })
+
+  it('活动便签本核对子任务数后整本删除，连同已上板的子任务', () => {
+    const book = books.create({ title: '课设', children: ['预习', '总结'] })
+    const child = books.detail(book.id).children[0]
+    boards.place({ day: TEST_DAY, itemId: child.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+    const input = { itemId: book.id, expectedVersion: book.version }
+    expect(captureAppError(() => archive.delete({ ...input, activeBookChildCount: 1 })).code).toBe('STALE_VERSION')
+    archive.delete({ ...input, activeBookChildCount: 2 })
+    expect(books.listTray()).toHaveLength(0)
+    expect(boards.get(TEST_DAY).cards).toHaveLength(0)
   })
 
   it('删除已归档本：本与全部子任务的卡片（跨多日）、状态事件、投入一并消失', () => {

@@ -102,14 +102,13 @@ describe('item.listTray', () => {
     expect(items.listTray(TEST_DAY).map((item) => item.id)).toEqual([note.id])
   })
 
-  it('排除所选日期已在白板上的事项（其它日期不影响）', () => {
+  it('任意日期已上板的便签都不再出现在框里', () => {
     const noteA = items.createPlainNote({ bodyMd: '上板 A' })
     const noteB = items.createPlainNote({ bodyMd: '留在框 B' })
     boards.place({ day: TEST_DAY, itemId: noteA.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
 
     expect(items.listTray(TEST_DAY).map((item) => item.id)).toEqual([noteB.id])
-    // 看明天的框时，今天已上板的 A 仍在（历史布局按日独立）。
-    expect(items.listTray(TEST_DAY_NEXT).map((item) => item.id)).toEqual([noteA.id, noteB.id])
+    expect(items.listTray(TEST_DAY_NEXT).map((item) => item.id)).toEqual([noteB.id])
   })
 
   it('收纳后重新出现在框末（新收纳项排末）', () => {

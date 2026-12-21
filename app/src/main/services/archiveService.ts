@@ -20,6 +20,7 @@ import {
   listArchivedBooks,
   listArchivedItems,
   listChildItems,
+  listTrayItems,
   updateItemState,
 } from '../db/repositories/itemRepository'
 import { deletePlanBlocksForItem } from '../db/repositories/planBlockRepository'
@@ -36,7 +37,7 @@ import type { Clock } from './clock'
  * - `delete`：永久级联删除（不可撤销、无回收站）：task_change → work_log →
  *   board_card（所有日期）→ item；`book` 先对每个子任务做同样级联再删本行。
  *
- * 两者都**只允许 archived=true 的事项**：活动项返回 INVALID_INPUT（防误删/误恢复），
+ * 默认只允许归档事项。显式传入 trayDay 时仅可删除当天框内的独立便签或任务，
  * 与 `expectedVersion` 不符的 STALE_VERSION 明确区分。
  */
 
@@ -145,7 +146,16 @@ export function createArchiveService({ db, clock }: ArchiveServiceDeps): Archive
 
     delete(input) {
       withImmediateTransaction(db, () => {
-        const item = requireArchivedItem(db, input.itemId)
+        const item = input.activeBookChildCount !== undefined
+          ? findItemById(db, input.itemId)
+          : input.trayDay === undefined
+            ? requireArchivedItem(db, input.itemId)
+            : listTrayItems(db).find(row => row.id === input.itemId)
+        if (input.activeBookChildCount !== undefined && (
+          input.trayDay !== undefined || !item || item.kind !== 'book' || item.archived ||
+          listChildItems(db, item.id).length !== input.activeBookChildCount
+        )) throwAppError('STALE_VERSION', '便签本已变化，请核对后再删除', false)
+        if (!item) throwAppError('INVALID_INPUT', '该便签已不在框内，请刷新后重试', false)
         assertExpectedVersion(item, input.expectedVersion)
 
         // 本：先逐个级联删除子任务（子任务卡片可能分散在多个日期），再删本行。

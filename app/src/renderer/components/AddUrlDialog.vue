@@ -58,7 +58,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="url-dialog" data-add-url-dialog @keydown="onKeydown">
-    <div class="url-dialog__overlay" aria-hidden="true"></div>
+    <div class="url-dialog__overlay" aria-hidden="true" @click.self.stop="!saving && emit('close')"></div>
     <section class="url-dialog__panel" role="dialog" aria-modal="true" aria-labelledby="url-dialog-heading">
       <h2 id="url-dialog-heading" class="url-dialog__title" data-add-url-title>添加网址</h2>
       <label class="url-dialog__field">

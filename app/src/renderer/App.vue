@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useResourcesStore } from './stores/resources'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
@@ -16,9 +17,11 @@ import { useCalendarStore } from './stores/calendar'
 import { usePageStore } from './stores/page'
 
 const shell = ref<HTMLElement>()
+const boardView = ref<InstanceType<typeof BoardView>>()
+const aiPanel = ref<InstanceType<typeof AiPanel>>()
+const timerDock = ref<InstanceType<typeof TimerDock>>()
 const tools = ref<HTMLElement>()
 let sizeObserver: ResizeObserver | undefined
-let observedCaption: HTMLElement | null = null
 let modalObserver: MutationObserver | undefined
 const blocked = new Set<HTMLElement>()
 const openModals = new Map<HTMLElement, HTMLElement | null>()
@@ -33,13 +36,6 @@ function rememberTrigger(event: FocusEvent): void {
 }
 
 function syncOverlays(): void {
-  const caption = tools.value?.querySelector<HTMLElement>('.timer-caption') ?? null
-  if (caption !== observedCaption) {
-    if (observedCaption) sizeObserver?.unobserve(observedCaption)
-    observedCaption = caption
-    if (caption) sizeObserver?.observe(caption)
-    else shell.value?.style.removeProperty('--caption-height')
-  }
   const dialogs = shell.value?.querySelectorAll<HTMLElement>('[aria-modal="true"]')
   if (!dialogs) return
   // 只禁用模态框所在路径以外的兄弟节点，保留已存在的 inert 状态。
@@ -79,7 +75,18 @@ function syncOverlays(): void {
   }
 }
 
+const importMessage = ref('')
+let noticeTimer: ReturnType<typeof setTimeout>
+function imported(event: Event) {
+  importMessage.value = (event as CustomEvent<string>).detail
+  clearTimeout(noticeTimer)
+  if (!importMessage.value.endsWith('…')) {
+    void useResourcesStore().load()
+    noticeTimer = setTimeout(() => { importMessage.value = '' }, 4500)
+  }
+}
 onMounted(() => {
+  window.addEventListener('resource-import', imported)
   if (!shell.value || !tools.value) return
   if (typeof ResizeObserver !== 'undefined') {
     sizeObserver = new ResizeObserver(() => {
@@ -88,7 +95,6 @@ onMounted(() => {
       if (!dock || !container) return
       container.style.setProperty('--dock-height', `${dock.offsetHeight}px`)
       container.style.setProperty('--dock-width', `${dock.offsetWidth}px`)
-      container.style.setProperty('--caption-height', `${observedCaption?.offsetHeight ?? 0}px`)
     })
     sizeObserver.observe(tools.value)
   }
@@ -97,6 +103,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resource-import', imported)
+  clearTimeout(noticeTimer)
   sizeObserver?.disconnect()
   modalObserver?.disconnect()
 })
@@ -116,6 +124,34 @@ const {
   linkedNotesError,
   linkedNotesSavedToken,
 } = storeToRefs(calendar)
+
+// 在工作区完成的单击才收起浮窗。拖动后浏览器可能在两个端点的共同父元素派发 click。
+let press: { target: EventTarget | null; x: number; y: number } | null = null
+
+function rememberPress(event: PointerEvent): void {
+  press = event.button === 0 && !shell.value?.querySelector('[data-task-menu]') ? { target: event.target, x: event.clientX, y: event.clientY } : null
+}
+
+function checkDrag(event: PointerEvent): void {
+  if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4) press = null
+}
+
+function onWorkspaceClick(event: MouseEvent): void {
+  const start = press
+  press = null
+  const target = event.target
+  if (event.button !== 0 || !(target instanceof Element) || !target.closest('main')) return
+  if (event.detail > 0 && start?.target !== target) return
+  if (target.closest(
+    'aside, nav, button, a, input, textarea, select, label, summary, [contenteditable], [role="button"], ' +
+    '[role="dialog"], [role="toolbar"], .board__card-slot, [data-board-context-menu], ' +
+    '[data-edit-zone-id], [data-edit-decor-id], [data-resource-row]',
+  )) return
+  if (shell.value?.querySelector('[aria-modal="true"]')) return
+  if (aiPanel.value?.dismissOnBlank() || timerDock.value?.dismissOnBlank()) return
+  if (currentPage.value === 'board') boardView.value?.dismissOnBlank()
+  if (currentPage.value === 'calendar' && calendar.blockPanelOpen && !calendar.saving) calendar.closeBlockPanel()
+}
 
 /** 日程对话框只在 App 挂一处：白板/日历任一入口共用同一份 linkedNotes props。 */
 async function onEditorSave(input: SaveEventInput): Promise<void> {
@@ -147,8 +183,15 @@ async function onUnlinkLinkedNote(itemId: string): Promise<void> {
 </script>
 
 <template>
-  <div ref="shell" class="app-shell" @focusin="rememberTrigger">
-    <BoardView v-show="currentPage === 'board'" :active="currentPage === 'board'" />
+  <div ref="shell" class="app-shell" :class="{ 'nav-compact': page.compactNav }"
+    @focusin="rememberTrigger"
+    @pointerdown.capture="rememberPress"
+    @pointermove.capture="checkDrag"
+    @pointercancel.capture="press = null"
+    @click="onWorkspaceClick"
+  >
+    <div v-if="importMessage" role="status" style="position:fixed;top:48px;left:50%;transform:translateX(-50%);z-index:9999;padding:9px 18px;border-radius:9px;background:#234c44;color:white;pointer-events:none">{{ importMessage }}</div>
+    <BoardView ref="boardView" v-show="currentPage === 'board'" :active="currentPage === 'board'" />
     <CalendarView v-show="currentPage === 'calendar'" :active="currentPage === 'calendar'" />
     <ResourcesView v-show="currentPage === 'resources'" :active="currentPage === 'resources'" />
     <SettingsView v-if="currentPage === 'settings'" />
@@ -169,10 +212,10 @@ async function onUnlinkLinkedNote(itemId: string): Promise<void> {
       @create-linked-note="onCreateLinkedNote"
       @unlink-note="onUnlinkLinkedNote"
     />
+    <PageSwitcher />
     <div ref="tools" class="global-tools">
-      <PageSwitcher />
-      <TimerDock />
-      <AiPanel />
+      <TimerDock ref="timerDock" />
+      <AiPanel ref="aiPanel" />
     </div>
   </div>
 </template>
@@ -213,41 +256,30 @@ button {
 }
 
 .app-shell {
+  --rail: 88px;
+  --mast: 76px;
+  --edge: clamp(20px, 2.2vw, 40px);
+  --dock-clearance: calc(var(--space-group) + var(--dock-height) + 16px);
+  --board-clearance: 0px;
   position: relative;
   height: 100%;
-  --dock-clearance: calc(var(--space-group) + var(--dock-height) + 12px);
-  --board-clearance: calc(var(--dock-clearance) - var(--board-inset) - 1px);
+  padding-left: var(--rail);
 }
 
-@media (max-width: 1250px) {
-  .app-shell {
-    --dock-clearance: calc(var(--space-group) + max(var(--dock-height), var(--caption-height, 0px)) + 12px);
-  }
+@media (max-width: 1130px) {
+  .app-shell { --rail: 76px; --mast: 64px; }
 }
+.app-shell.nav-compact { --rail: 56px; }
 
 .global-tools {
   position: fixed;
-  right: var(--space-group);
+  right: var(--edge);
   bottom: var(--space-group);
-  z-index: 60;
+  z-index: 45;
   display: flex;
   flex-direction: row-reverse;
   align-items: center;
-  gap: 4px;
-  padding: 5px;
-  border: 1px solid var(--color-glass-border);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-panel);
-}
-
-.global-tools::before {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--color-glass-fill);
-  backdrop-filter: blur(10px);
-  content: '';
+  gap: 8px;
 }
 
 .app-shell :has(> [aria-modal="true"]) {

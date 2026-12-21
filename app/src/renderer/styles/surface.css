@@ -1,0 +1,189 @@
+/* 页面标题直接印在工作面上，右上角为 Windows 窗口控件留白。 */
+.app-shell :is(.board,.calendar,.settings,.resources) {
+  border: 0;
+  border-radius: 0;
+}
+.app-shell .board {
+  background:
+    radial-gradient(circle, #39434920 .8px, transparent 1px) -9px 12px / 23px 23px,
+    linear-gradient(117deg,#fcfdfc 4%,#f3f5f4 53%,#e5e9e9);
+}
+.app-shell :is(.board__header,.calendar__header,.resources__header,.settings__header) {
+  position: relative;
+  height: var(--mast);
+  flex: none;
+  align-items: center;
+  padding: 0 var(--edge);
+  background: transparent;
+  -webkit-app-region: drag;
+}
+.app-shell :is(.board__header,.calendar__header,.resources__header,.settings__header) :is(button,input,select,a) {
+  -webkit-app-region: no-drag;
+}
+.app-shell :is(.board__header-tail,.calendar__header-tail,.resources__actions,.settings__header > :last-child) {
+  margin-right: 136px;
+}
+.app-shell .board__header::after {
+  content: '';
+  position: absolute;
+  inset: auto var(--edge) 0;
+  height: 5px;
+  background:
+    linear-gradient(#242b2e,#242b2e) left / 32px 3px no-repeat,
+    repeating-linear-gradient(116deg,#29323690 0 2px,transparent 2px 5px) right / 38px 5px no-repeat,
+    linear-gradient(#19232538,#19232538) center / 100% 1px no-repeat;
+}
+.app-shell .mast-title {
+  display:flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  transform: none;
+  color: var(--display-ink);
+  font: 700 22px/1.25 var(--font-display);
+  letter-spacing: .04em;
+}
+.mast-title span {
+  color: #616c70;
+  font: 600 11px/1.2 var(--font-mono);
+  letter-spacing: 1.4px;
+}
+.app-shell :is(.calendar__period,.date-navigator__label) {
+  font: 650 22px/1.25 var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+}
+.app-shell .date-navigator { gap: 14px; }
+.app-shell .date-navigator__arrow { border-radius: 2px; }
+.app-shell .date-navigator__arrow:hover:not(:disabled) { background: #1f262a; color: white; }
+.app-shell .appearance-option {
+  display:flex;
+  align-items:center;
+  gap: 7px;
+  cursor:pointer;
+  padding: 0 0 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--color-line-soft);
+}
+.appearance-option input { accent-color: var(--display-ink); width: 16px; height: 16px; margin:0; }
+@media (max-width: 1130px) {
+  .app-shell .mast-title { font-size: 19px; }
+  .app-shell .mast-title span { display:none; }
+  .app-shell :is(.calendar__period,.date-navigator__label) { font-size:19px; }
+  .app-shell .date-navigator { gap:4px; }
+  .app-shell .calendar__header-tail { white-space:nowrap; }
+}
+.app-shell .note__paper { border-radius: 2px; border-color:#171c201c; }
+.app-shell .note__paper::before {
+  inset: 0 auto auto 0;
+  width: 24px;
+  height: 3px;
+  background: #191f23a8;
+}
+.app-shell .note--board .note__paper { box-shadow: 0 1px 1px #19262d1f,0 6px 14px -6px #19262d3b; }
+.app-shell .cal-week__day-head { flex-direction: row; align-items: baseline; justify-content: space-between; padding-block: 11px; }
+.app-shell .cal-week__day-head.is-today { background: #202427; color: white; box-shadow: inset 0 -3px var(--signal); }
+.app-shell .cal-week__day-head.is-today .cal-week__day-weekday { color: #fff; }
+.app-shell .cal-week__day-date { font: 600 15px var(--font-display); }
+.app-shell .cal-week__day-col.is-today { background-color: #ffe5200e; box-shadow:none; }
+.app-shell .cal-week__event { background-color: #e0e8ea; color: #172229; border-radius: 2px; }
+.app-shell .cal-week__hour-label { font-size: 11px; }
+.app-shell .cal-week__gutter--hours { grid-column: 1; grid-row: 1; }
+.app-shell .axis-toggle { font-weight: 600; padding: 5px 9px; }
+.app-shell .axis-toggle:hover { background: #202427; color: white; }
+.app-shell :is(.note-tray,.task-detail,.ai-panel,.create-dialog__panel,.block-panel,.ai-plan) { border-radius: 4px; }
+.app-shell .note-tray__tab.is-active { border-radius: 2px; background:#202427; color:#fff; }
+@media (max-width: 1130px) {
+  .app-shell :is(.board__brand,.calendar__brand) span { display: none; }
+  .app-shell .cal-week__day-head { padding-inline: 4px; gap: 3px; }
+  .app-shell .cal-week__day-date { font-size: 13px; }
+  .app-shell .cal-week__day-weekday { font-size: 11px; }
+}
+
+.app-shell .repeat-warning { display:block; color:var(--color-error); font-weight: 500; }
+.app-shell :is(.settings__header, .resources__header) { align-items:center; }
+.app-shell .settings__layout {
+  grid-template-columns: 168px minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr);
+  margin: 8px 18px var(--dock-clearance);
+}
+.app-shell .settings__nav { flex-direction: column; }
+.app-shell :is(.settings__nav,.settings__panel) { border-radius: 2px; background: #ffffffad; padding: 16px; }
+.app-shell .settings__nav-item { flex: none; text-align:left; min-height:40px; border-radius:2px; }
+.app-shell .settings__nav-item.is-active { box-shadow: inset 3px 0 var(--signal); }
+.app-shell :is(.settings__button,.settings__back,.resources__button) { border-radius: 2px; }
+.app-shell .note--board .note__key { display:inline; line-height:inherit; }
+.app-shell .note--board .note__attrs {
+  display:flex;
+  flex-wrap:wrap;
+  gap: 1px 10px;
+}
+.app-shell .note--board .note__attr { flex:0 0 auto; max-width:100%; }
+.app-shell .cal-week__event-title,.app-shell .cal-week__block-title { flex-shrink:0; max-width:100%; }
+.app-shell .cal-week__event,.app-shell .cal-week__block { padding-block:0; }
+.app-shell .cal-week__event { border-color:#769296; border-left: 3px solid #455b61; }
+.app-shell .cal-week__hour-label { color:#515b60; }
+.app-shell .note-tray__item:has(.tray-content) { cursor:default; }
+
+/* 纸张的材质仅在边角变化，正文可用区域保持完整。 */
+.app-shell .note--board .note__paper {
+  border: 1px solid #29384217;
+  background-image: linear-gradient(110deg,#ffffff30 5%,transparent 80%);
+  border-radius: 1px;
+}
+.app-shell .note--board .note__paper::before {
+  width: 30px;
+  height: 4px;
+  left: 10px;
+  background: repeating-linear-gradient(115deg, #22292d77 0 2px,transparent 2px 4px);
+  border-radius: 0;
+}
+.app-shell .note--board .note__paper::after {
+  content:'';
+  position:absolute;
+  bottom:0;
+  right:0;
+  width:11px;
+  height:11px;
+  background: linear-gradient(135deg,transparent 50%,#272e322b 51%);
+  pointer-events:none;
+}
+.app-shell .cal-month__cell { min-height: 82px; padding:6px 9px; background: #fff; }
+.app-shell .cal-month__cell.is-outside { background:#f1f3f2; }
+.app-shell .cal-month__date { font: 600 14px/20px var(--font-display); }
+.app-shell .cal-month__cell.is-today { background:#fff9cc; box-shadow: inset 0 3px var(--signal); }
+.app-shell .cal-month__weekday { padding:8px; font-size:12px; }
+.app-shell .cal-month__item { font-size: 12px; line-height: 16px; flex:none; }
+.app-shell .cal-month__entries { overflow-y:auto; scrollbar-width: thin; }
+.app-shell .cal-month__grid,.app-shell .cal-month__weekhead { overflow-y:auto; scrollbar-gutter:stable; scrollbar-width:thin; }
+.app-shell :is(.cal-week__allday-event,.cal-week__event) { background:#dfe9ec; color:#1f343d; border-radius:2px; border:0; border-left: 3px solid #354d57; }
+.app-shell .axis-toggle { border-radius:2px; padding: 7px 12px; }
+.app-shell :is(.create-dialog__panel,.event-dialog__panel,.task-detail,.note-tray,.ai-panel) {
+  border-radius: 3px;
+  background:#fbfcfbfa;
+}
+.app-shell :is(.create-dialog__input,.create-dialog__button,.event-dialog__button,.event-dialog__input,.resources__filter,.resources__search,.note-tray__tab,.note-tray__tabs,.ai-plan,.ai-panel__input,.ai-panel__send) {
+  border-radius: 2px;
+}
+.app-shell :is(.create-dialog__button,.event-dialog__button) { min-width:82px; }
+.app-shell :is(.create-dialog__button--primary,.event-dialog__button--primary):not(:disabled) {
+  border-color: transparent;
+  background: var(--signal);
+  color: var(--display-ink);
+  font-weight: 700;
+}
+.app-shell :is(.create-dialog__button--primary,.event-dialog__button--primary):hover:not(:disabled) {
+  background: var(--display-ink);
+  color:white;
+}
+.app-shell .note-tray__header,.app-shell .ai-panel__header,.app-shell .task-detail__header {
+  border-bottom: 1px solid #2c363a33;
+  padding-block: 13px;
+}
+.app-shell .resources__toolbar { padding: 0 var(--edge) 16px; gap: 18px; }
+.app-shell .resources__list { padding-bottom: var(--dock-clearance); }
+.app-shell .resources__filter.is-active { background:var(--color-ink); color:white; }
+.app-shell .resources__button:first-child { background:var(--color-ink); color:white; }
+.app-shell .resources__empty { text-align:center; margin: 16vh auto 0; }
+.app-shell .resources__empty svg { display:block; margin: 0 auto 14px; }

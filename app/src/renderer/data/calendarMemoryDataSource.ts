@@ -72,7 +72,7 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
     const overlapped: BlockOverlapDto[] = []
     for (const record of events) {
       const event = record.event
-      if (event.cancelled || event.allDay || event.startLocal === null || event.endLocal === null) {
+      if (event.isPoint || event.cancelled || event.allDay || event.startLocal === null || event.endLocal === null) {
         continue
       }
       const hit = intersect(startLocal, endLocal, event.startLocal, event.endLocal)
@@ -211,6 +211,7 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
           description: input.description ?? '',
           eventDay: input.eventDay,
           allDay: input.allDay,
+          isPoint: input.isPoint && !input.allDay ? true : undefined,
           startLocal: input.allDay ? null : (input.startLocal ?? null),
           endLocal: input.allDay ? null : (input.endLocal ?? null),
           cancelled: false,
@@ -230,6 +231,7 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
         description: input.description ?? record.event.description,
         eventDay: input.eventDay,
         allDay: input.allDay,
+          isPoint: input.isPoint && !input.allDay ? true : undefined,
         startLocal: input.allDay ? null : (input.startLocal ?? null),
         endLocal: input.allDay ? null : (input.endLocal ?? null),
         version: record.event.version + 1,

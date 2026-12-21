@@ -116,10 +116,13 @@ describe('background store：预设与默认', () => {
     expect(store.defaultPresetName).toBe('周计划')
 
     source.zonesByDay['2026-12-11'] = []
-    expect(await store.applyPreset(preset.id)).toBe(true)
-    expect(source.lastApplyInput).toEqual({ presetId: preset.id, day: TEST_DAY })
+    expect(store.applyPreset(preset.id)).toBe(true)
+    expect(source.calls.applyPreset).toBe(0)
     expect(store.zones).toHaveLength(2)
+    expect(store.dirty).toBe(true)
+    expect(await store.finishEdit()).toBe(true)
     expect(store.dirty).toBe(false)
+    expect(source.lastReplaceInput).toEqual({ day: TEST_DAY, zones: preset.zones })
 
     expect(await store.removePreset(preset.id)).toBe(true)
     expect(source.settingsResult.defaultPresetId).toBeNull()
@@ -131,10 +134,8 @@ describe('background store：预设与默认', () => {
     const { store, source } = setup()
     await store.openEdit(TEST_DAY)
     store.createZone({ x: 0.1, y: 0.1, w: 0.3, h: 0.3 })
-    source.applyPreset = async () => {
-      throw new Error('预设不存在')
-    }
-    expect(await store.applyPreset('missing')).toBe(false)
+    expect(store.applyPreset('missing')).toBe(false)
+    expect(source.calls.replaceZones).toBe(0)
     expect(store.presetError).toBe('预设不存在')
     expect(store.zones).toHaveLength(1)
   })

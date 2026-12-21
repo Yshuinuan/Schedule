@@ -1,6 +1,7 @@
 import type { AiToolName } from '../../../shared/api'
-import { throwAppError } from '../../../shared/validation'
-import type { AiAdapter, AiAdapterInput, AiCompletion, AiToolCall } from './types'
+import { AppErrorException, throwAppError } from '../../../shared/validation'
+import { isDsml, readToolCalls, type DeepSeekCall } from './deepseekCalls'
+import type { AiAdapter, AiAdapterInput, AiCompletion } from './types'
 
 /**
  * 真实 DeepSeek 适配器（OpenAI 兼容 /chat/completions）。
@@ -25,16 +26,12 @@ export interface DeepSeekAdapterOptions {
   readonly log?: (message: string) => void
 }
 
-interface DeepSeekToolCallPayload {
-  readonly id?: string
-  readonly function?: { readonly name?: string; readonly arguments?: string }
-}
-
 interface DeepSeekResponse {
   readonly choices?: Array<{
+    readonly finish_reason?: string
     readonly message?: {
       readonly content?: string | null
-      readonly tool_calls?: DeepSeekToolCallPayload[]
+      readonly tool_calls?: DeepSeekCall[]
     }
   }>
 }
@@ -58,6 +55,16 @@ export function createDeepSeekAdapter({
   log = (message) => console.warn(message),
 }: DeepSeekAdapterOptions): AiAdapter {
   async function requestOnce(input: AiAdapterInput, apiKey: string): Promise<AiCompletion> {
+    // DeepSeek 不接受内部工具名中的点。只允许反查本次请求实际声明的工具。
+    const toolNames = new Map<string, AiToolName>()
+    const tools = input.tools.map(({ name, description, parameters }) => {
+      const alias = name.replaceAll('.', '_')
+      if (!/^[a-zA-Z0-9_-]+$/.test(alias) || toolNames.has(alias)) {
+        throwAppError('API_FAILED', 'DeepSeek 工具名称无效或重复', false)
+      }
+      toolNames.set(alias, name)
+      return { type: 'function', function: { name: alias, description, parameters } }
+    })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
@@ -71,20 +78,9 @@ export function createDeepSeekAdapter({
           model,
           messages: [
             { role: 'system', content: input.systemPrompt },
-            ...input.messages.map((message) => ({
-              role: message.role,
-              content: message.content,
-            })),
+            ...input.messages.filter(message => message.role !== 'assistant' || !isDsml(message.content)),
           ],
-          tools: input.tools.map((tool) => ({
-            type: 'function',
-            function: {
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.parameters,
-            },
-          })),
-          tool_choice: 'auto',
+          ...(tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
           temperature: 0.2,
         }),
         signal: controller.signal,
@@ -100,28 +96,23 @@ export function createDeepSeekAdapter({
         const text = await response.text().catch(() => '')
         throwAppError(
           'API_FAILED',
-          redact(`DeepSeek 请求失败（HTTP ${String(response.status)}）：${text.slice(0, 200)}`, apiKey),
+          `DeepSeek 请求失败（HTTP ${String(response.status)}）：${redact(text, apiKey).slice(0, 200)}`,
           response.status >= 500,
         )
       }
 
       const body = (await response.json()) as DeepSeekResponse
-      const message = body.choices?.[0]?.message
-      const text = typeof message?.content === 'string' ? message.content : ''
-      const toolCalls: AiToolCall[] = (message?.tool_calls ?? []).map((call, index) => {
-        const rawName = call.function?.name ?? ''
-        const name = rawName as AiToolName
-        let args: Record<string, unknown> = {}
-        try {
-          const parsed: unknown = JSON.parse(call.function?.arguments ?? '{}')
-          if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            args = parsed as Record<string, unknown>
-          }
-        } catch {
-          throwAppError('API_FAILED', '模型返回的工具参数不是合法 JSON', false)
-        }
-        return { callId: call.id ?? `call-${String(index)}`, name, arguments: args }
-      })
+      const choice = body?.choices?.[0]
+      const message = choice?.message
+      if (!message || choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter') {
+        throwAppError('API_FAILED', 'DeepSeek 回复不完整，未执行操作，请重新发送', false)
+      }
+      const content = typeof message.content === 'string' ? message.content : ''
+      const toolCalls = readToolCalls(content, message.tool_calls, toolNames)
+      const text = isDsml(content) ? '' : content
+      if (!toolCalls.length && (!text.trim() || choice?.finish_reason === 'tool_calls')) {
+        throwAppError('API_FAILED', 'DeepSeek 未返回有效回复，请重新发送', false)
+      }
       return { text, toolCalls }
     } finally {
       clearTimeout(timer)
@@ -140,7 +131,7 @@ export function createDeepSeekAdapter({
           return await requestOnce(input, apiKey)
         } catch (error) {
           lastError = error
-          if (!isNetworkError(error) || attempt === MAX_NETWORK_RETRIES) break
+          if (error instanceof AppErrorException || !isNetworkError(error) || attempt === MAX_NETWORK_RETRIES) break
           log(`DeepSeek 网络错误，重发推理请求（第 ${String(attempt + 1)} 次重试）`)
         }
       }

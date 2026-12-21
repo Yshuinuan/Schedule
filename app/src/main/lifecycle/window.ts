@@ -28,6 +28,11 @@ export function createMainWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 640,
     show: false,
+    autoHideMenuBar: true,
+    ...(process.platform === 'win32' ? {
+      titleBarStyle: 'hidden' as const,
+      titleBarOverlay: { color: '#00000000', symbolColor: '#1a252b', height: 32 },
+    } : {}),
     title: '日程记录',
     backgroundColor: MAIN_WINDOW_BACKGROUND,
     webPreferences: {

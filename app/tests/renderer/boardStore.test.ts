@@ -22,6 +22,25 @@ beforeEach(() => {
 })
 
 describe('board store：加载与新建', () => {
+  it('当日任务直接落板，部分完成可以累计投入，修改优先级保留期限', async () => {
+    const { store, source } = makeStore()
+    await store.init(source)
+    await store.createTask({ title: '新建任务', dueDay: TODAY }, { x: .4, y: .3 })
+    expect(store.trayList).toHaveLength(0)
+    expect(store.cards[0]).toMatchObject({ x: .4, y: .3 })
+    const itemId = store.cards[0].itemId!
+    await store.openDetail(itemId)
+    expect(await store.transitionTask('in_progress')).toBe(true)
+    expect(await store.recordWork({ itemId, workDay: TODAY, minutes: 25 })).toBe(true)
+    expect(await store.recordWork({ itemId, workDay: TODAY, minutes: 15 })).toBe(true)
+    expect(store.workByItem[itemId].actualMin).toBe(40)
+    expect(await store.updateDeadline(TODAY, 3)).toBe(true)
+    expect(store.itemFor(itemId)).toMatchObject({ priority: 3, dueDay: TODAY, statusOnDay: 'in_progress' })
+    expect(await store.transitionTask('done')).toBe(true)
+    expect(await store.recordWork({ itemId, workDay: TODAY, outcome: '总结' })).toBe(true)
+    expect(store.workByItem[itemId]).toMatchObject({ actualMin: 40, workLogCount: 3 })
+  })
+
   it('init 取今日日期并并行加载板与框', async () => {
     const { store, source } = makeStore()
     await store.init(source)
@@ -248,7 +267,7 @@ describe('board store：日期切换（昨日/今日/明日，板面独立）', 
     await store.switchDay(-1)
     expect(store.currentDay).toBe(YESTERDAY)
     expect(store.cards).toHaveLength(0)
-    expect(store.trayList.map((entry) => entry.id)).toEqual([item.id])
+    expect(store.trayList).toEqual([])
     expect(store.canGoPrevious).toBe(false)
     expect(store.canGoNext).toBe(true)
 

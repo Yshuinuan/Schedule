@@ -68,7 +68,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="doc-dialog" data-doc-dialog @keydown="onKeydown">
-    <div class="doc-dialog__overlay" aria-hidden="true"></div>
+    <div class="doc-dialog__overlay" aria-hidden="true" @click.self.stop="!saving && emit('close')"></div>
     <section class="doc-dialog__panel" role="dialog" aria-modal="true" aria-labelledby="doc-dialog-heading">
       <header class="doc-dialog__header">
         <input

@@ -148,12 +148,40 @@ export const useBoardStore = defineStore('board', () => {
   const DOCUMENT_CARD_H = 0.3
   /** 详情面板状态（任务详情 / 执行记录）。 */
   const detailOpen = ref(false)
+  const detailSection = ref('属性')
   const detailItemId = ref<string>('')
   const detail = ref<ItemDetailDto | null>(null)
   const detailLoading = ref(false)
   const detailSaving = ref(false)
   const detailError = ref<string | null>(null)
   /** 事项关联资源计数（白板卡「关联资源 · N」）。 */
+  const workByItem = ref<Record<string, Pick<ItemDetailDto['totals'], 'actualMin' | 'workLogCount'>>>({})
+  const resourceLabels = ref<Record<string, string>>({})
+  const availableResources = ref<ResourceDto[]>([])
+  async function loadResourceOptions() {
+    availableResources.value = []
+    try { availableResources.value = await resourceSource.list({}) }
+    catch (error) { detailResourcesError.value = mapDataError(error) }
+  }
+  async function linkResource(resourceId: string) {
+    const itemId = detailItemId.value
+    if (!itemId || !resourceId || detailSaving.value) return
+    detailSaving.value = true
+    try {
+      await resourceSource.link({ resourceId, itemId })
+      await loadDetailResources(itemId)
+      await refreshResourceCounts()
+    } catch (error) { detailResourcesError.value = mapDataError(error) }
+    finally { detailSaving.value = false }
+  }
+  async function loadCardTotals(itemId: string) {
+    if (!dataSource) return
+    try {
+      const info = await dataSource.detail(itemId)
+      const old = workByItem.value[itemId]
+      if (!old || info.totals.workLogCount >= old.workLogCount) workByItem.value[itemId] = info.totals
+    } catch { /* 卡片仍可操作，打开浮窗后可重试读取。 */ }
+  }
   const resourceCountByItem = ref<Record<string, number>>({})
   /** 详情面板资源区。 */
   const detailResources = ref<ResourceDto[]>([])
@@ -287,7 +315,9 @@ export const useBoardStore = defineStore('board', () => {
     await Promise.all(
       [...ids].map(async (itemId) => {
         try {
-          next[itemId] = (await resourceSource.listForItem({ itemId })).length
+          const linked = await resourceSource.listForItem({ itemId })
+          next[itemId] = linked.length
+          resourceLabels.value[itemId] = linked.map(r => r.name).join('、')
         } catch {
           next[itemId] = 0
         }
@@ -383,6 +413,12 @@ export const useBoardStore = defineStore('board', () => {
     // 快速连点三角时丢弃过期响应，避免 A 日的卡落到 B 日。
     if (currentDay.value !== day) return
     cards.value = sortCards(snapshot.cards)
+    for (const card of cards.value) {
+      if (card.itemId) {
+        const summary = snapshot.itemsById[card.itemId]?.workSummary
+        if (summary) workByItem.value[card.itemId] = summary
+      }
+    }
     itemsById.value = { ...snapshot.itemsById }
     documentsById.value = { ...(snapshot.documentsById ?? {}) }
     trayItems.value = tray
@@ -497,7 +533,22 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  async function createPlainNote(bodyMd: string): Promise<boolean> {
+  async function finishCreate(item: ItemDto, position?: RelativePosition) {
+    rememberItems([item])
+    if (position) {
+      const opened = trayOpen.value
+      const placed = await placeCard(item, position, { w: .215, h: .24 })
+      trayOpen.value = opened
+      if (!placed) {
+        const reason = lastError.value
+        await refreshTray()
+        lastError.value = '已创建到便签框，放置失败：' + reason
+      }
+    } else await refreshTray()
+    return true
+  }
+
+  async function createPlainNote(bodyMd: string, position?: RelativePosition): Promise<boolean> {
     if (!dataSource) return false
     if (bodyMd.trim() === '') {
       lastError.value = '正文不能为空，填写内容后才能创建便签'
@@ -507,9 +558,7 @@ export const useBoardStore = defineStore('board', () => {
     lastError.value = null
     try {
       const item = await dataSource.createPlainNote({ bodyMd })
-      rememberItems([item])
-      await refreshTray()
-      return true
+      return await finishCreate(item, position)
     } catch (error) {
       lastError.value = mapDataError(error)
       return false
@@ -519,7 +568,7 @@ export const useBoardStore = defineStore('board', () => {
   }
 
   /** 新建独立任务（kind='task'）：入框末位；失败时保留面板已填内容并显示原因。 */
-  async function createTask(input: CreateTaskInput): Promise<boolean> {
+  async function createTask(input: CreateTaskInput, position?: RelativePosition): Promise<boolean> {
     if (!dataSource) return false
     if (input.title.trim() === '') {
       lastError.value = '任务名不能为空，请填写任务名后再创建'
@@ -529,9 +578,7 @@ export const useBoardStore = defineStore('board', () => {
     lastError.value = null
     try {
       const item = await dataSource.createTask(input)
-      rememberItems([item])
-      await refreshTray()
-      return true
+      return await finishCreate(item, position)
     } catch (error) {
       lastError.value = mapDataError(error)
       return false
@@ -561,6 +608,7 @@ export const useBoardStore = defineStore('board', () => {
       })
       if (currentDay.value === day) {
         cards.value = sortCards([...cards.value.filter((existing) => existing.id !== card.id), card])
+        void loadCardTotals(item.id)
         trayOpen.value = true
       }
       rememberItems([item])
@@ -925,8 +973,9 @@ export const useBoardStore = defineStore('board', () => {
   }
 
   /** 打开任务详情：先占位打开并拉 `item.detail`；失败在面板内就地显示原因。 */
-  async function openDetail(itemId: string, options: { readonly?: boolean } = {}): Promise<void> {
+  async function openDetail(itemId: string, options: { readonly?: boolean; section?: string } = {}): Promise<void> {
     if (!dataSource) return
+    detailSection.value = options.section ?? '属性'
     detailOpen.value = true
     detailItemId.value = itemId
     detailReadonly.value = options.readonly ?? false
@@ -939,6 +988,7 @@ export const useBoardStore = defineStore('board', () => {
       const next = await dataSource.detail(itemId)
       if (detailItemId.value === itemId) {
         detail.value = next
+        workByItem.value[itemId] = next.totals
         void loadDetailResources(itemId)
       }
     } catch (error) {
@@ -970,6 +1020,7 @@ export const useBoardStore = defineStore('board', () => {
       const next = await dataSource.detail(itemId)
       if (detailItemId.value === itemId) {
         detail.value = next
+        workByItem.value[itemId] = next.totals
         detailError.value = null
       }
     } catch (error) {
@@ -984,19 +1035,19 @@ export const useBoardStore = defineStore('board', () => {
   }
 
   /** 任务端改/清期限：只改 dueDay；STALE 提示并重拉，不覆盖本地。 */
-  async function updateDeadline(dueDay: Day | null): Promise<boolean> {
+  async function updateDeadline(dueDay: Day | null, priority?: number): Promise<boolean> {
     if (!dataSource || detailItem.value === null) return false
     const itemId = detailItem.value.id
     const expectedVersion = detailItem.value.version
     detailSaving.value = true
     detailError.value = null
     try {
-      const updated = await dataSource.updateDeadline({ itemId, dueDay, expectedVersion })
+      const updated = await dataSource.updateDeadline({ itemId, dueDay, expectedVersion, ...(priority === undefined ? {} : { priority }) })
       const boardItem = itemsById.value[itemId]
       if (boardItem !== undefined) {
         itemsById.value = {
           ...itemsById.value,
-          [itemId]: { ...boardItem, dueDay: updated.dueDay, version: updated.version },
+          [itemId]: { ...boardItem, priority: updated.priority, dueDay: updated.dueDay, version: updated.version },
         }
       }
       await refreshDetail()
@@ -1158,6 +1209,23 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
+  async function deleteTrayItem(item: ItemDto): Promise<boolean> {
+    if (!dataSource || saving.value || !trayList.value.some(row => row.id === item.id)) return false
+    saving.value = true
+    lastError.value = null
+    try {
+      await dataSource.delete({ itemId: item.id, expectedVersion: item.version, trayDay: currentDay.value })
+      if (detailItemId.value === item.id) closeDetail()
+      trayItems.value = trayItems.value.filter(row => row.id !== item.id)
+      return true
+    } catch (error) {
+      lastError.value = mapDataError(error)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
   /** 永久删除归档事项：成功后关闭详情、重拉归档列表与板面（卡片/记录级联已由数据层处理）。 */
   async function deleteArchivedItem(): Promise<boolean> {
     if (!dataSource || detail.value === null) return false
@@ -1224,18 +1292,20 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  /** 永久删除归档本（连带子任务）：成功后关闭本内视图、重拉归档列表与框/板。 */
+  /** 永久删除便签本（连带子任务）：成功后关闭本内视图、重拉归档列表与框/板。 */
   async function deleteArchivedBook(): Promise<boolean> {
     if (!dataSource || bookDetail.value === null) return false
     const book = bookDetail.value.book
-    if (!book.archived) {
-      bookError.value = '只有已归档的便签本可以删除'
-      return false
-    }
+    if (bookSaving.value) return false
+    const children = bookDetail.value.children
     bookSaving.value = true
     bookError.value = null
     try {
-      await dataSource.delete({ itemId: book.id, expectedVersion: book.version })
+      await dataSource.delete({
+        itemId: book.id, expectedVersion: book.version,
+        ...(!book.archived ? { activeBookChildCount: children.length } : {}),
+      })
+      if (children.some(child => child.id === detailItemId.value)) closeDetail()
       closeBook()
       await loadArchived()
       await loadDay(currentDay.value)
@@ -1479,6 +1549,7 @@ export const useBoardStore = defineStore('board', () => {
     canGoPrevious,
     canGoNext,
     detailOpen,
+    detailSection,
     detailItemId,
     detail,
     detailLoading,
@@ -1489,6 +1560,7 @@ export const useBoardStore = defineStore('board', () => {
     detailActions,
     detailHint,
     detailSeriesId,
+    workByItem, resourceLabels, availableResources, loadResourceOptions, linkResource,
     resourceCountByItem,
     detailResources,
     detailResourcesLoading,
@@ -1496,6 +1568,7 @@ export const useBoardStore = defineStore('board', () => {
     detailResourceMessage,
     resourceCountFor,
     refreshResourceCounts,
+    refreshBoardSnapshot,
     loadDetailResources,
     openDetailResource,
     unlinkDetailResource,
@@ -1557,6 +1630,7 @@ export const useBoardStore = defineStore('board', () => {
     openArchivedItem,
     openArchivedBook,
     restoreArchivedItem,
+    deleteTrayItem,
     deleteArchivedItem,
     restoreArchivedBook,
     deleteArchivedBook,

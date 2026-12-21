@@ -36,7 +36,7 @@ const canConfirm = computed(
 
 <template>
   <div class="delete-dialog" data-resource-delete-dialog @keydown.esc="emit('close')">
-    <div class="delete-dialog__overlay" aria-hidden="true"></div>
+    <div class="delete-dialog__overlay" aria-hidden="true" @click.self.stop="!saving && emit('close')"></div>
     <section class="delete-dialog__panel" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-heading">
       <header class="delete-dialog__header">
         <h2 id="delete-dialog-heading" class="delete-dialog__title">删除资源</h2>

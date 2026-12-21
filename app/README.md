@@ -1,9 +1,15 @@
-# 日程记录 · 应用工程（阶段 0）
+# 日程记录 · 应用工程
 
-个人日程管理软件 Windows 桌面端（Electron + TypeScript strict + Vue 3 + Pinia），
-本目录是**阶段 0「工程地基与宿主契约」**的产物：可 `npm run dev` 起窗、可
-`npm run dist:win` 出 NSIS 安装包的工程骨架，以及主进程 / preload / renderer 之间的
-IPC 契约。业务（SQLite、白板、日历…）在后续阶段由 P1 / P2 实现。
+[项目首页](../README.md) · [更新日志](../CHANGELOG.md)
+
+Windows 桌面应用使用 Electron、Vue、Pinia 和 TypeScript。主进程管理 SQLite、资源文件、计时和 AI 请求，渲染进程通过预加载桥调用业务接口。
+
+## 当前实现
+
+- 白板山景由 `src/renderer/components/BoardLandscape.vue` 绘制。`src/renderer/lib/shanghaiSky.ts` 按上海时间计算日照和月相，`landscape.ts` 负责山脊遮挡与日月轨迹。
+- `TaskMenu.vue` 与 `TaskDetailPanel.vue` 分别负责任务选项和单项编辑。`src/renderer/lib/timeAxis.ts` 负责日历时间轴映射。
+- `src/main/services/ai/deepseekCalls.ts` 统一解析原生和 DSML 工具调用。修改工具时需同步检查请求名称映射和确认流程。
+- SQLite 当前版本为 v15。迁移 `0015_points_and_decor.sql` 增加时间点标记，放宽装饰边界约束。升级前的数据库备份位于 `db/backups/`。
 
 ## 环境要求（实测）
 
@@ -43,23 +49,23 @@ app/
   tsconfig.node.json           # main + preload + shared + tests/main
   tsconfig.web.json            # renderer + shared + preload 类型声明 + tests/renderer
   src/
-    main/                      # 宿主进程：生命周期、IPC、后续的 DB/服务
+    main/                      # 宿主进程：生命周期、IPC、数据库与业务服务
       index.ts                 # 入口：单实例锁 → bootstrap
       lifecycle/
         index.ts               # 启动编排：second-instance、whenReady、退出钩子
         window.ts              # 主窗口创建 / 激活（安全 webPreferences）
-        steps/index.ts         # 启动步骤数组（P1 在此登记数据库步骤）
+        steps/index.ts         # 启动步骤数组（含数据库初始化）
         steps/dirs.ts          # userData 下建 db/ assets/ staging/ logs/
       ipc/
         router.ts              # registerHandler：校验 + 信任窗口 + 异常包装
-        handlers/index.ts      # handler 登记点（阶段 0 空实现，P1 登记业务）
+        handlers/index.ts      # handler 登记点
     preload/
       index.ts                 # contextBridge 逐项暴露 window.api（无业务逻辑）
       index.d.ts               # window.api 的 TypeScript 声明
-    renderer/                  # Vue 3 渲染器（阶段 0 只有占位壳，P2 接管）
+    renderer/                  # Vue 3 渲染器
       index.html
       main.ts                  # createApp + Pinia
-      App.vue                  # 占位壳 + 全局 CSS 变量（视觉稿第 08 节）
+      App.vue                  # 应用外壳与全局交互
     shared/                    # 主进程与渲染器共享：契约与纯函数（唯一写者为 P0）
       api.ts                   # AppApi / DTO / AppError / Result（签名字节级固定）
       channels.ts              # IPC 通道名「域.动作」，与 AppApi 一一对应
@@ -91,7 +97,7 @@ app/
   `journal_mode=WAL`、`synchronous=FULL`、`busy_timeout=5000`。写命令用
   `BEGIN IMMEDIATE` 短事务；锁超时映射为 `BUSY`（`retryable: true`），busy_timeout
   之外不重试。SQL、文件 IO、时钟分别封装。
-- **编号迁移**：SQL 唯一真源在 `app/migrations/*.sql`（当前 `0001_init.sql`，schema v1）。
+- **编号迁移**：SQL 唯一真源在 `app/migrations/*.sql`（当前 0001–0015，schema v15）。
   迁移文件一经交付只读，结构调整必须新增 `NNNN_name.sql`。构建时用 Vite `?raw` +
   `import.meta.glob` 把源文本内联进 main bundle，打包后的 asar 里同样可用；checksum 按
   内联源文本（sha256，CRLF 归一化）计算，不按构建产物计算。
@@ -109,7 +115,9 @@ app/
   同日去重、版本冲突、收纳入框、查询计划命中索引、BUSY 映射、重启可读、启动步骤。
   不在项目目录留 `*.db`。
 
-## IPC 契约（阶段 0 交付，改动须先报总控）
+## IPC 契约与各阶段实现记录
+
+以下保留各阶段的开发说明。最新接口以 [共享类型](src/shared/api.ts) 和 [通道定义](src/shared/channels.ts) 为准。
 
 - **`src/shared/api.ts`**：唯一契约源。`AppApi` 的 `app.today / item.* / board.*` 签名与
   `ItemDto`、`BoardCardDto`、`BoardSnapshotDto`、`AppError`、`Result<T>` 由任务书固定，
@@ -515,12 +523,8 @@ app/
 - 安装包：NSIS x64，非一键安装（可选择安装目录），产物在 `release/`。
 - 中文路径：程序与安装目录可含中文；验证时从含中文字符的路径启动并确认窗口显示。
 
-## 已知限制（阶段 0→1）
+## 已知限制
 
-- 本文件标题与目录树仍以「阶段 0 工程骨架」为主，渲染器界面自阶段 2 起由 P2 接管，
-  实际界面以 `src/renderer/**` 当前实现为准。
-- 已实现 `app.today`、`item.createPlainNote`、`item.listTray`、
-  `board.get/place/move/remove` 的真实 handler；日历、资源、文档、番茄钟、AI、设置页尚未实现。
 - 未做代码签名与自动更新（阶段 7 交付范围）；正式图标仍为 Electron 默认图标。
 - 若在**已设置 `ELECTRON_RUN_AS_NODE=1`** 的环境里执行 `npm run dev` / 打包 / 启动安装包
   （部分 Electron 工具的内嵌终端会预设该变量），Electron 会以 Node 模式启动并报

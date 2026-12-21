@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 任务详情面板（点击纸面三角打开；覆盖在白板右侧，尺寸不改变板面与卡片坐标）。
+ * 任务单项编辑浮窗；归档项仍使用只读详情。
  *
  * 结构按任务书分区：顶部信息 → 实际投入汇总 → 复盘列表 → 记录投入表单 → 状态操作。
  * 只负责展示与收集输入：状态操作/记录提交都 emit 给页面，由 store 走 BoardDataSource，
@@ -23,6 +23,8 @@ import { formatDueDay, formatEstimateMin, formatPriority } from '../lib/taskNote
 import { formatDuration, formatWorkDayLabel, validateRecordForm } from '../lib/workLog'
 
 interface Props {
+  section?: string
+  choices?: ResourceDto[]
   loading: boolean
   saving: boolean
   error: string | null
@@ -63,6 +65,9 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   close: []
+  pick: [section: string]
+  priority: [level: number]
+  link: [resourceId: string]
   transition: [target: TaskActionTarget]
   record: [input: WorkLogInput]
   skip: []
@@ -74,6 +79,15 @@ const emit = defineEmits<{
   scheduleBlock: [payload: { startLocal: string; endLocal: string }]
 }>()
 
+const sections = ['状态', '记录投入', '复盘', '优先级', '关联资源', '期限', '安排到日历']
+const show = (...names: string[]) => !props.section || props.readonly || names.includes(props.section)
+const choicesLeft = computed(() => (props.choices ?? []).filter(option =>
+  !props.resources.some(current => current.id === option.id)))
+const reflection = ref('')
+function reflect() {
+  if (props.saving || !reflection.value.trim()) return
+  emit('record', { itemId: itemId.value, workDay: props.defaultDay, outcome: reflection.value.trim() })
+}
 const skipConfirmOpen = ref(false)
 const deleteConfirmOpen = ref(false)
 const deleteConfirmText = formatArchiveDeleteConfirm()
@@ -177,17 +191,18 @@ const scheduleDisplayError = computed(
 )
 
 watch(
-  () => props.item?.id,
+  [() => props.item?.id, () => props.section],
   () => {
-    deadlineEditOpen.value = false
+    deadlineEditOpen.value = props.section === '期限'
     deadlineDraft.value = props.item?.dueDay ?? ''
     deadlineError.value = null
-    scheduleOpen.value = false
+    scheduleOpen.value = props.section === '安排到日历'
     scheduleDay.value = props.defaultDay
     scheduleStart.value = '09:00'
     scheduleEnd.value = '10:00'
     scheduleErrorLocal.value = null
   },
+  { immediate: true },
 )
 
 watch(
@@ -255,10 +270,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <aside class="task-detail" data-detail-panel aria-label="任务详情">
+  <aside class="task-detail" :class="{ 'task-float': section && !readonly }" data-detail-panel :aria-label="section || '任务详情'">
     <header class="task-detail__header">
+      <strong v-if="section && !readonly" class="task-section-name">{{ section }}</strong>
       <h2 class="task-detail__title" data-detail-title>
-        {{ item === null ? '任务详情' : item.title === '' ? '（未命名任务）' : item.title }}
+        {{ item === null ? '任务详情' : item.title || item.bodyMd.slice(0, 40) || '便签' }}
       </h2>
       <button class="task-detail__close" data-detail-close type="button" aria-label="关闭详情" @click="emit('close')">
         <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -331,14 +347,30 @@ onUnmounted(() => {
       </p>
 
       <template v-if="item !== null">
-        <section class="task-detail__section">
+        <nav v-if="section === '属性' && !readonly" class="attribute-menu">
+          <button v-for="tab in (item.kind === 'plain' ? sections.slice(0,-1) : sections)" :key="tab" type="button" :disabled="saving" :aria-pressed="section === tab" @click="emit('pick',tab)">{{ tab }}</button>
+        </nav>
+        <section v-if="section === '优先级' && !readonly" class="task-detail__section">
+          <div class="priority-list" aria-label="设置优先级">
+            <button v-for="level in [3, 2, 1, 0]" :key="level" type="button" :disabled="saving"
+              :data-priority="level" :aria-pressed="(item.priority ?? 0) === level"
+              @click="emit('priority', level)">
+              <span class="priority-mark" aria-hidden="true"><i v-for="i in 3" :key="i" :class="{ filled: i <= level }"></i></span>
+              {{ formatPriority(level) }}
+              <svg v-if="(item.priority ?? 0) === level" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M3 9l4 4 8-9" stroke="currentColor" stroke-width="2"/>
+              </svg>
+            </button>
+          </div>
+        </section>
+        <section v-if="show('状态')" class="task-detail__section">
           <div class="task-detail__status-row">
             <span
               class="task-detail__status"
               :class="`is-${item.statusOnDay}`"
               data-detail-status
             >
-              {{ statusLabel(item.statusOnDay) }}
+              {{ item.statusOnDay === 'pending' && section ? '未完成' : statusLabel(item.statusOnDay) }}
             </span>
             <span v-if="item.statusChangeDay !== null" class="task-detail__status-day">
               变更于 {{ formatWorkDayLabel(item.statusChangeDay) }}
@@ -351,7 +383,7 @@ onUnmounted(() => {
           >
             重复规则 · {{ item.repeatLabel ?? '自定义' }}
           </p>
-          <dl class="task-detail__meta">
+          <dl v-if="!section || readonly" class="task-detail__meta">
             <div class="task-detail__meta-row">
               <dt>截止日期</dt>
               <dd>{{ formatDueDay(item.dueDay) }}</dd>
@@ -363,8 +395,12 @@ onUnmounted(() => {
           </dl>
         </section>
 
-        <section v-if="!readonly" class="task-detail__section" data-detail-resources>
+        <section v-if="!readonly && show('关联资源')" class="task-detail__section" data-detail-resources>
           <h3 class="task-detail__section-title">关联资源</h3>
+          <select v-if="section" class="task-detail__input" aria-label="选择关联资源" :disabled="saving" @change="emit('link', ($event.target as HTMLSelectElement).value)">
+            <option value="">{{ choicesLeft.length ? '选择资源加入便签…' : '暂无可选资源' }}</option>
+            <option v-for="r in choicesLeft" :key="r.id" :value="r.id">{{ r.name }}</option>
+          </select>
           <p v-if="resourcesLoading" class="task-detail__empty" data-detail-resources-loading>
             正在读取关联资源…
           </p>
@@ -425,7 +461,7 @@ onUnmounted(() => {
           </p>
         </section>
 
-        <section class="task-detail__section">
+        <section v-if="show('记录投入','复盘')" class="task-detail__section">
           <div class="task-detail__totals" data-detail-totals>
             <span data-detail-total-estimate>预计 · {{ formatEstimateMin(item.estimateMin) }}</span>
             <span data-detail-total-planned>已安排 · {{ formatDuration(totals.plannedMin) }}</span>
@@ -436,14 +472,14 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section v-if="!readonly" class="task-detail__section" data-detail-deadline>
+        <section v-if="!readonly && show('期限')" class="task-detail__section" data-detail-deadline>
           <h3 class="task-detail__section-title">期限</h3>
           <p class="task-detail__deadline" data-detail-deadline-current>
             当前：{{ formatDueDay(item.dueDay) }}
           </p>
           <div class="task-detail__deadline-actions">
             <button
-              class="task-detail__button"
+              v-if="!deadlineEditOpen" class="task-detail__button"
               data-detail-deadline-edit
               type="button"
               :disabled="saving"
@@ -488,7 +524,7 @@ onUnmounted(() => {
           </p>
         </section>
 
-        <section class="task-detail__section" data-detail-planned-blocks>
+        <section v-if="show('安排到日历') && item.kind !== 'plain'" class="task-detail__section" data-detail-planned-blocks>
           <h3 class="task-detail__section-title">已安排时间</h3>
           <p v-if="plannedBlocks.length === 0" class="task-detail__empty" data-detail-blocks-empty>
             尚未安排到日历
@@ -513,7 +549,7 @@ onUnmounted(() => {
           </ul>
         </section>
 
-        <section v-if="!readonly" class="task-detail__section" data-detail-schedule>
+        <section v-if="!readonly && item.kind !== 'plain' && show('安排到日历')" class="task-detail__section" data-detail-schedule>
           <h3 class="task-detail__section-title">安排到日历</h3>
           <button
             class="task-detail__button"
@@ -580,8 +616,13 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section class="task-detail__section">
-          <h3 class="task-detail__section-title">复盘</h3>
+        <section v-if="show('复盘','完成总结')" class="task-detail__section">
+          <h3 class="task-detail__section-title">{{ section === '完成总结' ? '已完成，要写点总结或感想吗？' : '复盘' }}</h3>
+          <div v-if="section && !readonly" class="reflection">
+            <textarea v-model="reflection" rows="3" class="task-detail__input" aria-label="总结或感想" placeholder="写下感想，或留给下次的提醒…" />
+            <button class="task-detail__button" :disabled="saving || !reflection.trim()" @click="reflect">保存感想</button>
+            <button v-if="section === '完成总结'" class="task-detail__button" :disabled="saving" @click="emit('close')">跳过</button>
+          </div>
           <p v-if="workLogs.length === 0" class="task-detail__empty" data-work-logs-empty>
             尚未复盘
           </p>
@@ -591,6 +632,7 @@ onUnmounted(() => {
                 <span>{{ formatWorkDayLabel(workLog.workDay) }}</span>
                 <span>{{ workLog.minutes === null ? '分钟未填' : formatDuration(workLog.minutes) }}</span>
               </div>
+              <p v-if="workLog.activity" class="task-detail__log-line">{{ workLog.activity }}</p>
               <p v-if="workLog.outcome !== ''" class="task-detail__log-line">成果：{{ workLog.outcome }}</p>
               <p v-if="workLog.difficulty !== ''" class="task-detail__log-line">
                 困难：{{ workLog.difficulty }}
@@ -602,7 +644,7 @@ onUnmounted(() => {
           </ul>
         </section>
 
-        <section v-if="!readonly" class="task-detail__section">
+        <section v-if="!readonly && show('记录投入')" class="task-detail__section">
           <h3 class="task-detail__section-title">记录投入</h3>
           <div class="task-detail__grid">
             <div class="task-detail__field">
@@ -684,9 +726,11 @@ onUnmounted(() => {
           </button>
         </section>
 
-        <section v-if="!readonly" class="task-detail__section">
+        <section v-if="!readonly && show('状态')" class="task-detail__section">
           <h3 class="task-detail__section-title">状态</h3>
           <div class="task-detail__actions">
+            <button v-if="section && item.statusOnDay === 'pending'" class="task-detail__button" :disabled="saving" @click="emit('transition','in_progress')">部分完成</button>
+            <button v-if="section && item.statusOnDay === 'in_progress'" class="task-detail__button" :disabled="saving" @click="emit('transition','pending')">改回未完成</button>
             <button
               v-for="action in actions"
               :key="action.kind"
@@ -696,10 +740,10 @@ onUnmounted(() => {
               :disabled="saving"
               @click="emit('transition', action.target)"
             >
-              {{ action.label }}
+              {{ section && action.kind === 'complete' ? '完成' : action.label }}
             </button>
           </div>
-          <p class="task-detail__hint" data-detail-hint>{{ hint }}</p>
+          <p v-if="!section || readonly" class="task-detail__hint" data-detail-hint>{{ hint }}</p>
 
           <div v-if="item.kind === 'repeat'" class="task-detail__skip">
             <button
@@ -1261,4 +1305,47 @@ onUnmounted(() => {
   justify-content: flex-end;
   gap: 6px;
 }
+.task-detail.task-float {
+  --top: clamp(6px, var(--panel-y, 8%), 30%);
+  top:var(--top); bottom:auto; right:auto;
+  left:clamp(8px, var(--panel-x, 100%), calc(100% - 362px));
+  max-height:calc(100% - var(--top) - 10px); width:min(350px,92%);
+  background:#fbfcfb; border:1px solid #24313838; border-top:3px solid #222629;
+  box-shadow:0 14px 36px #14242629,0 2px 6px #14242614;
+}
+.task-float .task-detail__header { padding:8px 10px 8px 16px; gap:12px; }
+.task-section-name { display:flex; align-items:center; gap:8px; white-space:nowrap; font-size:15px; }
+.task-section-name::before { content:''; width:5px; height:15px; background:var(--signal); transform:skew(-14deg); }
+.task-float .task-detail__title { font-weight:400; font-size:12px; color:#647077; }
+.task-float .task-detail__body { flex:0 1 auto; padding:13px 15px 15px; }
+.task-float .task-detail__section:last-child { margin-bottom:0; }
+.task-float .task-detail__section > .task-detail__section-title:first-child:not(:has(+.reflection)) { display:none; }
+.task-float :is(button, input, select, textarea, .task-detail__log) { border-radius:2px; }
+.task-float .task-detail__close { width:28px; height:28px; }
+.task-float .task-detail__button { color:#22292c; background:#fff; border-color:#25344338; font-weight:550; }
+.task-float :is(.task-detail__button--primary, [data-action="complete"], .reflection button:first-of-type) {
+  color:white; background:#22272a; border-color:transparent;
+}
+.task-float .task-detail__button:hover:not(:disabled) { color:#15191b; background:var(--signal); border-color:transparent; }
+.task-float .task-detail__actions { gap:6px; flex-wrap:wrap; }
+.task-float .task-detail__actions button { flex:1 0 auto; }
+.task-float .task-detail__input { background:#fff; }
+.task-float .task-detail__input:focus { outline:1px solid #171c1f; outline-offset:1px; }
+.priority-list { display:grid; gap:3px; }
+.priority-list button, .attribute-menu button {
+  border:0; cursor:pointer; text-align:left; height:35px; display:flex; align-items:center;
+  padding:0 12px; gap:14px; background:transparent; font-weight:550; font-size:14px;
+}
+.priority-list button:not(:disabled):hover,.attribute-menu button:hover { background:#e9edeb; }
+.priority-list button[aria-pressed="true"] { background:#202528; color:#fff; }
+.priority-list button[aria-pressed="true"]:hover:not(:disabled) { background:#31383c; }
+.priority-list svg { margin-left:auto; color:var(--signal); }
+.priority-mark { display:flex; align-items:flex-end; gap:2px; }
+.priority-mark i { width:4px; height:6px; background:currentColor; opacity:.17; }
+.priority-mark i:nth-child(2) { height:10px; }
+.priority-mark i:last-child { height:14px; }
+.priority-mark i.filled { opacity:1; }
+[aria-pressed="true"] .priority-mark { color:var(--signal); }
+.reflection { margin-bottom:12px; }
+.reflection textarea { width:100%; margin-bottom:6px; resize:vertical; }
 </style>

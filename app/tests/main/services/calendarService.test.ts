@@ -65,6 +65,15 @@ function insertRepeatItemWithDueDay(id: string, dueDay: string): void {
 }
 
 describe('calendar.range：区间与归属', () => {
+  it('时间点保存后重新读取仍然是时间点，短时间段保持原样', () => {
+    const input = { eventDay: '2026-12-10', title: '截止', allDay: false,
+      startLocal: '2026-12-10T12:00', endLocal: '2026-12-10T12:01' }
+    const point = calendar.saveEvent({ ...input, isPoint: true })
+    const range = calendar.range({ startDay: input.eventDay, endDay: input.eventDay })
+    expect(range.events.find(e => e.id === point.id)?.isPoint).toBe(true)
+    const duration = calendar.saveEvent({ ...input, id: point.id, expectedVersion: point.version })
+    expect(duration.isPoint).toBeFalsy()
+  })
   it('两端都含：恰在 startDay 与 endDay 的日程都返回，区间外不返回；空区间返回空', () => {
     const before = createAllDayEvent('2026-12-09', '前一天')
     const start = createAllDayEvent('2026-12-10', '区间首日')

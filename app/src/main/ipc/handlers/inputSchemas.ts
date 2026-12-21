@@ -135,6 +135,7 @@ function workLogTextSchema(label: string) {
  */
 /** `item.updateDeadline` 入参：dueDay=null 清除期限；只改 due_day + version+1。 */
 export const updateDeadlineSchema = z.object({
+  priority: z.number().int().min(0).max(3).optional(),
   itemId: idSchema,
   dueDay: daySchema.nullable(),
   expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
@@ -306,6 +307,7 @@ export const calendarRangeSchema = z.object({
  * 时间边界（allDay 两态、半开区间、eventDay 与开始日期一致）在服务层做语义校验。
  */
 export const saveEventSchema = z.object({
+  isPoint: z.boolean().optional(),
   id: z.string().min(1, '日程 ID 不能为空').max(100, '日程 ID 过长').optional(),
   eventDay: daySchema,
   title: titleSchema('日程标题'),

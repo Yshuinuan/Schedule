@@ -77,7 +77,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="link-picker" data-resource-link-picker @keydown="onKeydown">
-    <div class="link-picker__overlay" aria-hidden="true"></div>
+    <div class="link-picker__overlay" aria-hidden="true" @click.self.stop="!saving && emit('close')"></div>
     <section class="link-picker__panel" role="dialog" aria-modal="true" aria-labelledby="link-picker-heading">
       <header class="link-picker__header">
         <h2 id="link-picker-heading" class="link-picker__title" data-link-picker-title>

@@ -132,7 +132,7 @@ onMounted(() => {
         <button class="settings__back" data-settings-back type="button" @click="page.closeSettings()">
           返回
         </button>
-        <p class="settings__brand">设置</p>
+        <p class="settings__brand mast-title">设置<span aria-hidden="true">SETTINGS</span></p>
         <p class="settings__hint">返回后恢复原页面与日期</p>
       </header>
 
@@ -161,6 +161,10 @@ onMounted(() => {
         <section class="settings__panel">
           <div v-if="category === 'board'" data-settings-board>
             <h2 class="settings__title">白板</h2>
+            <label class="appearance-option">
+              <input v-model="page.plainBoard" type="checkbox" data-plain-board />
+              隐藏山景底纹
+            </label>
             <div class="settings__field">
               <label class="settings__label" for="settings-default-preset">新白板的默认分区</label>
               <select

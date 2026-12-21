@@ -15,7 +15,7 @@ function setup() {
 }
 
 describe('background store：装饰（D2）', () => {
-  it('今天可添加/移动/等比尺寸/层级/删除，保存一次 saveToday', async () => {
+  it('今天可添加/移动/独立调整宽高/层级/删除，保存一次 saveToday', async () => {
     const { store, decor } = setup()
     await store.openEdit(TEST_DAY, TEST_DAY)
     expect(store.decorEditable).toBe(true)
@@ -46,6 +46,23 @@ describe('background store：装饰（D2）', () => {
       },
     ])
     expect(store.decorDirty).toBe(false)
+  })
+
+  it('移出四条边再回来不改变图片宽高，包括细长图片', async () => {
+    const { store, source, decor } = setup()
+    await store.openEdit(TEST_DAY)
+    for (const w of [0.35, 0.025]) {
+      const { decorId } = store.createDecor(makePickedImage(), { x: 0.1, y: 0.1, w, h: 0.45 })
+      store.updateDecor(decorId, { x: 1.1, y: 1.1 })
+      expect(store.selectedDecor).toMatchObject({ x: 1 - Math.min(.035, w / 2), y: .965, w, h: 0.45 })
+      store.updateDecor(decorId, { x: -1, y: -1 })
+      expect(store.selectedDecor).toMatchObject({ x: Math.min(.035, w / 2) - w, y: .035 - .45, w, h: 0.45 })
+      store.updateDecor(decorId, { x: 0.1, y: 0.1 })
+      expect(store.selectedDecor).toMatchObject({ x: 0.1, y: 0.1, w, h: 0.45 })
+    }
+    await store.finishEdit()
+    expect(source.calls.replaceZones).toBe(0)
+    expect(decor.lastSaveInput?.map(entry => entry.w)).toEqual([0.35, 0.025])
   })
 
   it('历史/未来只读：不写装饰、显示只读', async () => {

@@ -7,7 +7,8 @@
  * 顶部可切换「便签 / 归档」：归档页只读展示已归档事项与已归档便签本；
  * 平铺区保持挂载（v-show），切回页签时滚动位置不丢。
  */
-import { onUnmounted, ref } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
+import { renderMarkdown } from '../lib/markdown'
 
 import type { ArchivedItemsDto, BookDetailDto, BookSummaryDto, ItemDto } from '../../shared/api'
 import {
@@ -28,6 +29,8 @@ interface Props {
     { kind: 'item'; trayOrder: number; item: ItemDto } | { kind: 'book'; trayOrder: number; book: BookSummaryDto }
   >
   visible: boolean
+  saving?: boolean
+  day?: string
   /** 当前页签：平铺便签 / 归档（只读）。 */
   tab: 'notes' | 'archived'
   archived: ArchivedItemsDto | null
@@ -47,7 +50,8 @@ const props = defineProps<Props>()
 
 const emit = defineEmits<{
   startDrag: [item: ItemDto, event: PointerEvent]
-  openDetail: [item: ItemDto]
+  openDetail: [item: ItemDto, event?: MouseEvent, mode?: string]
+  deleteItem: [item: ItemDto]
   close: []
   switchTab: [tab: 'notes' | 'archived']
   openBook: [bookId: string]
@@ -59,6 +63,19 @@ const emit = defineEmits<{
   restoreBook: []
   deleteBook: []
 }>()
+
+const expanded = ref<string | null>(null)
+const deleting = ref<ItemDto | null>(null)
+watch(() => [props.visible, props.tab, props.day, props.bookOpen] as const, () => {
+  expanded.value = null
+  deleting.value = null
+})
+
+function confirmDelete(): void {
+  if (!deleting.value || props.saving) return
+  emit('deleteItem', deleting.value)
+  deleting.value = null
+}
 
 const bookHint = ref<string | null>(null)
 let hintTimer: ReturnType<typeof setTimeout> | null = null
@@ -178,6 +195,29 @@ onUnmounted(() => {
               mode="tray"
               @pointerdown="onItemPointerDown(entry.item, $event)"
             />
+            <div class="tray-actions" @pointerdown.stop>
+              <button type="button" data-tray-view :aria-expanded="expanded === entry.item.id"
+                @click="expanded = expanded === entry.item.id ? null : entry.item.id">
+                {{ expanded === entry.item.id ? '收起' : '查看' }}
+              </button>
+              <button v-if="entry.item.kind === 'task'" type="button" @click="emit('openDetail', entry.item, $event)">任务操作</button>
+              <button type="button" class="tray-danger" data-tray-delete :disabled="saving"
+                @click="deleting = entry.item">删除</button>
+            </div>
+            <div v-if="expanded === entry.item.id" class="tray-content" data-tray-content>
+              <strong v-if="entry.item.kind === 'task'">{{ entry.item.title }}</strong>
+              <p v-if="entry.item.dueDay">截止 {{ entry.item.dueDay }}</p>
+              <div v-if="entry.item.bodyMd.trim()" v-html="renderMarkdown(entry.item.bodyMd)"></div>
+              <p v-else>暂无正文</p>
+            </div>
+            <div v-if="deleting?.id === entry.item.id" class="tray-content tray-confirm" role="alert">
+              将永久删除这张便签及各日期的白板卡片、排期和投入记录，无法恢复。
+              <div class="tray-actions">
+                <button type="button" data-tray-cancel @click="deleting = null">取消</button>
+                <button type="button" class="tray-danger" data-tray-confirm :disabled="saving"
+                  @click="confirmDelete">确认删除</button>
+              </div>
+            </div>
           </template>
           <BookCoverCard
             v-else
@@ -257,7 +297,7 @@ onUnmounted(() => {
         :readonly="bookReadonly"
         @close="emit('closeBook')"
         @start-drag="(child, event) => emit('startDrag', child, event)"
-        @open-detail="(child) => emit('openDetail', child)"
+        @open-detail="(child, event, mode) => emit('openDetail', child, event, mode)"
         @add-child="onAddChild"
         @confirm="onConfirm"
         @restore="emit('restoreBook')"
@@ -413,10 +453,52 @@ onUnmounted(() => {
   list-style: none;
 }
 
-.note-tray__item {
+.note-tray__item > .note {
   cursor: grab;
   touch-action: none;
 }
+
+.tray-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.tray-actions button {
+  cursor: pointer;
+  color: var(--color-ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 12px;
+  padding: 4px 7px;
+}
+
+.tray-actions button:hover, .tray-actions button[aria-expanded="true"] {
+  background: rgba(255,255,255,.7);
+  border-color: var(--color-line);
+}
+
+.tray-actions .tray-danger {
+  margin-left: auto;
+  color: #a33e34;
+}
+
+.tray-content {
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: rgba(255,255,255,.72);
+  font-size: 13px;
+  line-height: 1.6;
+  user-select: text;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+}
+
+.tray-content :deep(p) { margin: 3px 0; }
+.tray-confirm { border-color: #d9a59a; }
 
 .note-tray__item > .book-cover {
   cursor: pointer;

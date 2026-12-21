@@ -185,7 +185,7 @@ async function confirmReference(day: string): Promise<void> {
   <main class="resources-page" :class="{ 'is-active': active }" data-resources-page>
     <section class="resources" aria-label="资源库">
       <header class="resources__header">
-        <p class="resources__brand">资源库</p>
+        <p class="resources__brand mast-title">资源库<span aria-hidden="true">LIBRARY</span></p>
         <p class="resources__count" data-resources-count>
           {{ resources.length }} 项{{ loading ? ' · 读取中' : '' }}
         </p>
@@ -244,6 +244,12 @@ async function confirmReference(day: string): Promise<void> {
 
       <div class="resources__list" data-resource-list>
         <p v-if="rows.length === 0" class="resources__empty" data-resource-empty>
+          <svg width="68" height="56" viewBox="0 0 68 56" fill="none" stroke="currentColor" aria-hidden="true">
+            <path d="M7 19h53v32H7z" fill="#e6eae9"/>
+            <path d="M11 19v-6h20l4-6h21v12M18 28h32m-32 5h22" />
+            <path fill="var(--signal)" d="M43 4h9l6 7H43Z" stroke="none"/>
+            <path d="M49 46h7m-3-3v6M1 5h9m-5-4v9"/>
+          </svg>
           {{ emptyText }}
         </p>
         <article

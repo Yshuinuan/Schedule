@@ -5,6 +5,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+import { resizeDecor, resizeBackgroundRect, resizeDirections, type BackgroundRect, type ResizeDirection } from '../lib/backgroundGeometry'
 import type { Day, ZoneDto } from '../../shared/api'
 import { ZONE_COLORS, useBackgroundStore } from '../stores/background'
 const props = defineProps<{ day: Day; active: boolean }>()
@@ -17,40 +18,21 @@ const presetName = ref('')
 const overwriteName = ref<string | null>(null)
 const deletePresetId = ref<string | null>(null)
 
+const panelLeft = ref(false)
+const busy = computed(() => store.saving || store.decorSaving || store.presetSaving)
+const editable = computed(() => store.editOpen && !store.loading && !busy.value)
+const activeRect = computed(() => store.tab === 'zone' ? store.selectedZone
+  : store.decorEditable ? store.selectedDecor : null)
+
 type Gesture =
   | { kind: 'draw'; startX: number; startY: number }
   | {
-      kind: 'move'
+      kind: 'zone' | 'decor'
       id: string
       startX: number
       startY: number
-      originX: number
-      originY: number
-    }
-  | {
-      kind: 'resize'
-      id: string
-      startX: number
-      startY: number
-      originW: number
-      originH: number
-    }
-  | {
-      kind: 'decor-move'
-      id: string
-      startX: number
-      startY: number
-      originX: number
-      originY: number
-    }
-  | {
-      kind: 'decor-resize'
-      id: string
-      startX: number
-      originW: number
-      originH: number
-      canvasWidth: number
-      canvasHeight: number
+      origin: BackgroundRect
+      direction?: ResizeDirection
     }
 
 let gesture: Gesture | null = null
@@ -58,6 +40,7 @@ let gesture: Gesture | null = null
 function ratio(event: PointerEvent): { x: number; y: number } | null {
   const rect = rootEl.value?.getBoundingClientRect()
   if (!rect || rect.width <= 0 || rect.height <= 0) return null
+  if (store.tab === "decor") return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height }
   return {
     x: Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1),
     y: Math.min(Math.max((event.clientY - rect.top) / rect.height, 0), 1),
@@ -83,98 +66,67 @@ function decorStyle(entry: { x: number; y: number; w: number; h: number }): Reco
   }
 }
 
+function listenForDrag(): void {
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', onPointerUp, { once: true })
+  window.addEventListener('pointercancel', onPointerCancel, { once: true })
+}
+
 function onCanvasPointerDown(event: PointerEvent): void {
-  if (!store.editOpen || event.button !== 0) return
+  if (!editable.value || event.button !== 0) return
+  if (store.tab === 'decor') {
+    store.selectDecor(null)
+    return
+  }
   const point = ratio(event)
   if (!point) return
   store.selectZone(null)
   gesture = { kind: 'draw', startX: point.x, startY: point.y }
   draftRect.value = { x: point.x, y: point.y, w: 0, h: 0 }
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp, { once: true })
-  window.addEventListener('pointercancel', onPointerCancel, { once: true })
+  listenForDrag()
 }
 
-function onZonePointerDown(event: PointerEvent, zone: ZoneDto): void {
-  if (!store.editOpen || event.button !== 0) return
-  event.preventDefault()
-  event.stopPropagation()
+function startTransform(event: PointerEvent, id: string, direction?: ResizeDirection): void {
+  if (!editable.value || event.button !== 0) return
   const point = ratio(event)
   if (!point) return
-  store.selectZone(zone.id)
-  gesture = {
-    kind: 'move',
-    id: zone.id,
-    startX: point.x,
-    startY: point.y,
-    originX: zone.x,
-    originY: zone.y,
+  if (store.tab === 'decor') {
+    if (!store.decorEditable) return
+    store.selectDecor(id)
+  } else {
+    store.selectZone(id)
   }
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp, { once: true })
-  window.addEventListener('pointercancel', onPointerCancel, { once: true })
+  const origin = activeRect.value
+  if (!origin) return
+  gesture = { kind: store.tab, id, direction, startX: point.x, startY: point.y, origin }
+  listenForDrag()
 }
 
-function onZoneResizeDown(event: PointerEvent, zone: ZoneDto): void {
-  if (!store.editOpen || event.button !== 0) return
-  event.preventDefault()
-  event.stopPropagation()
-  const point = ratio(event)
-  if (!point) return
-  store.selectZone(zone.id)
-  gesture = {
-    kind: 'resize',
-    id: zone.id,
-    startX: point.x,
-    startY: point.y,
-    originW: zone.w,
-    originH: zone.h,
-  }
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp, { once: true })
-  window.addEventListener('pointercancel', onPointerCancel, { once: true })
+function onResizeDown(event: PointerEvent, direction: ResizeDirection): void {
+  const id = store.tab === 'zone' ? store.selectedId : store.decorSelectedId
+  if (id) startTransform(event, id, direction)
 }
 
 function onPointerMove(event: PointerEvent): void {
+  if (!editable.value || gesture === null) return
   const point = ratio(event)
-  if (!point || gesture === null) return
+  if (!point) return
+  const dx = point.x - gesture.startX
+  const dy = point.y - gesture.startY
   if (gesture.kind === 'draw') {
     draftRect.value = {
       x: Math.min(gesture.startX, point.x),
       y: Math.min(gesture.startY, point.y),
-      w: Math.abs(point.x - gesture.startX),
-      h: Math.abs(point.y - gesture.startY),
+      w: Math.abs(dx),
+      h: Math.abs(dy),
     }
     return
   }
-  if (gesture.kind === 'move') {
-    store.updateZone(gesture.id, {
-      x: gesture.originX + (point.x - gesture.startX),
-      y: gesture.originY + (point.y - gesture.startY),
-    })
-    return
-  }
-  if (gesture.kind === 'decor-move') {
-    store.updateDecor(gesture.id, {
-      x: gesture.originX + (point.x - gesture.startX),
-      y: gesture.originY + (point.y - gesture.startY),
-    })
-    return
-  }
-  if (gesture.kind === 'decor-resize') {
-    const targetW = gesture.originW + (point.x - gesture.startX)
-    // 等比缩放：保持图片像素宽高比 —— 相对 w/h 同用一块画布，故 newH = newW * origH / origW。
-    const targetH = (targetW * gesture.originH) / gesture.originW
-    store.updateDecor(gesture.id, {
-      w: targetW,
-      h: targetH,
-    })
-    return
-  }
-  store.updateZone(gesture.id, {
-    w: gesture.originW + (point.x - gesture.startX),
-    h: gesture.originH + (point.y - gesture.startY),
-  })
+  const { origin, direction, id } = gesture
+  const patch = direction ? (gesture.kind === "decor" ? resizeDecor : resizeBackgroundRect)(origin, direction, dx, dy)
+    : { x: origin.x + dx, y: origin.y + dy }
+  if (gesture.kind === 'decor') store.updateDecor(id, patch)
+  else store.updateZone(id, patch)
 }
 
 function finishGesture(): void {
@@ -199,60 +151,15 @@ function onPointerCancel(): void {
   draftRect.value = null
 }
 
-function onDecorPointerDown(event: PointerEvent, decorId: string): void {
-  if (!store.editOpen || event.button !== 0) return
-  event.preventDefault()
-  event.stopPropagation()
-  const point = ratio(event)
-  if (!point) return
-  const entry = store.decorEntries.find((candidate) => candidate.decorId === decorId)
-  if (!entry) return
-  store.selectDecor(decorId)
-  gesture = {
-    kind: 'decor-move',
-    id: decorId,
-    startX: point.x,
-    startY: point.y,
-    originX: entry.x,
-    originY: entry.y,
-  }
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp, { once: true })
-  window.addEventListener('pointercancel', onPointerCancel, { once: true })
-}
-
-function onDecorResizeDown(event: PointerEvent, decorId: string): void {
-  if (!store.editOpen || event.button !== 0) return
-  event.preventDefault()
-  event.stopPropagation()
-  const point = ratio(event)
-  const rect = rootEl.value?.getBoundingClientRect()
-  const entry = store.decorEntries.find((candidate) => candidate.decorId === decorId)
-  if (!point || !rect || !entry) return
-  store.selectDecor(decorId)
-  gesture = {
-    kind: 'decor-resize',
-    id: decorId,
-    startX: point.x,
-    originW: entry.w,
-    originH: entry.h,
-    canvasWidth: rect.width,
-    canvasHeight: rect.height,
-  }
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp, { once: true })
-  window.addEventListener('pointercancel', onPointerCancel, { once: true })
-}
-
 async function onAddDecor(): Promise<void> {
   const picked = await store.pickDecorImage()
-  if (picked === null) return
+  if (picked === null || !editable.value || !store.decorEditable) return
   const rect = rootEl.value?.getBoundingClientRect()
-  const canvasWidth = rect?.width ?? 1000
-  const canvasHeight = rect?.height ?? 600
+  const canvasWidth = rect?.width || 1000
+  const canvasHeight = rect?.height || 600
   const widthRatio = 0.3
   const imageRatio =
-    picked.width !== null && picked.height !== null && picked.width > 0
+    picked.width !== null && picked.height !== null && picked.width > 0 && picked.height > 0
       ? picked.height / picked.width
       : 0.66
   let w = widthRatio
@@ -293,24 +200,25 @@ async function onDeletePreset(id: string): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (!store.editOpen || event.key !== 'Escape') return
+  if (!props.active || !store.editOpen || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+  if (document.querySelector('[aria-modal="true"]')) return
   event.preventDefault()
-  void store.finishEdit()
+  store.cancelEdit()
 }
 
-watch(
-  () => props.day,
-  (day) => {
-    if (store.editOpen) void store.loadForDay(day)
-  },
-)
+watch(() => props.day, day => {
+  if (store.editOpen) void store.loadForDay(day)
+})
 
-watch(
-  () => props.active,
-  (active) => {
-    if (!active && store.editOpen) void store.finishEdit()
-  },
-)
+// 页面切换只隐藏编辑区，返回时继续编辑，只有“完成”才提交。
+watch(() => [store.editOpen, store.tab, props.day, props.active], () => {
+  onPointerCancel()
+  if (!store.editOpen) {
+    presetName.value = ''
+    overwriteName.value = null
+    deletePresetId.value = null
+  }
+})
 
 watch(presetName, () => {
   overwriteName.value = null
@@ -360,6 +268,7 @@ const selected = computed(() => store.selectedZone)
     <div v-if="store.editOpen" class="board-bg__editor" data-board-background-editor>
       <div
         class="board-bg__canvas"
+        :class="{ 'is-decor': store.tab === 'decor', 'is-readonly': !store.decorEditable }"
         data-zone-create-layer
         @pointerdown="onCanvasPointerDown"
       >
@@ -367,33 +276,33 @@ const selected = computed(() => store.selectedZone)
           v-for="zone in store.zones"
           :key="zone.id"
           class="board-bg__edit-zone"
-          :class="{ 'is-selected': store.selectedId === zone.id }"
+          :class="{ 'is-selected': store.tab === 'zone' && store.selectedId === zone.id }"
           :style="zoneStyle(zone)"
           :data-edit-zone-id="zone.id"
-          @pointerdown="onZonePointerDown($event, zone)"
+          @pointerdown.stop.prevent="startTransform($event, zone.id)"
         >
           <span class="board-bg__zone-name">{{ zone.name }}</span>
-          <span
-            class="board-bg__resize"
-            data-zone-resize
-            @pointerdown="onZoneResizeDown($event, zone)"
-          ></span>
         </div>
         <div
           v-for="entry in store.decorEntries"
           :key="entry.decorId"
           class="board-bg__edit-decor"
-          :class="{ 'is-selected': store.decorSelectedId === entry.decorId }"
           :style="decorStyle(entry)"
           :data-edit-decor-id="entry.decorId"
-          @pointerdown="onDecorPointerDown($event, entry.decorId)"
+          @pointerdown.stop.prevent="startTransform($event, entry.decorId)"
         >
           <img class="board-bg__decor-image" :src="entry.url" alt="" draggable="false" />
+        </div>
+        <div v-if="activeRect" class="board-bg__selection" :style="decorStyle(activeRect)">
           <span
-            v-if="store.decorSelectedId === entry.decorId"
-            class="board-bg__decor-resize"
-            data-decor-resize
-            @pointerdown="onDecorResizeDown($event, entry.decorId)"
+            v-for="direction in resizeDirections"
+            :key="direction"
+            class="board-bg__handle"
+            :class="'handle-' + direction"
+            :data-decor-resize="store.tab === 'decor' ? direction : undefined"
+            :data-zone-resize="store.tab === 'zone' ? direction : undefined"
+            :style="{ cursor: direction + '-resize' }"
+            @pointerdown.stop.prevent="onResizeDown($event, direction)"
           ></span>
         </div>
         <div
@@ -409,9 +318,13 @@ const selected = computed(() => store.selectedZone)
         ></div>
       </div>
 
-      <aside class="board-bg__panel" data-bg-panel @pointerdown.stop>
+      <aside class="board-bg__panel" :class="{ 'is-left': panelLeft }" data-bg-panel @pointerdown.stop>
         <header class="board-bg__header">
-          <h2 class="board-bg__title">编辑背景</h2>
+          <h2 class="board-bg__title">编辑背景
+            <button type="button" class="board-bg__switch" data-bg-panel-side @click="panelLeft = !panelLeft">
+              {{ panelLeft ? '移至右侧 →' : '← 移至左侧' }}
+            </button>
+          </h2>
           <div class="board-bg__tabs" role="tablist">
             <button
               class="board-bg__tab"
@@ -434,7 +347,7 @@ const selected = computed(() => store.selectedZone)
           </div>
         </header>
 
-        <div v-if="store.tab === 'decor'" class="board-bg__body" data-bg-decor-tab>
+        <div v-if="store.tab === 'decor'" class="board-bg__body" :inert="!editable" data-bg-decor-tab>
           <p v-if="store.decorLoading" class="board-bg__hint" data-decor-loading>正在读取装饰…</p>
           <p v-else-if="store.decorError !== null" class="board-bg__error" data-decor-error>
             {{ store.decorError }}
@@ -447,7 +360,7 @@ const selected = computed(() => store.selectedZone)
               添加图片
             </button>
             <p class="board-bg__hint" data-decor-shared-note>
-              调整装饰会应用于今天及以后；历史板保留各自旧版。
+              图片可以移出板边。拖边调整宽或高，拖角等比缩放。完成后从今天起生效。
             </p>
           </template>
           <p v-if="store.decorEntries.length === 0" class="board-bg__hint" data-decor-empty>
@@ -489,10 +402,10 @@ const selected = computed(() => store.selectedZone)
           </p>
         </div>
 
-        <div v-else class="board-bg__body" data-bg-zone-tab>
+        <div v-else class="board-bg__body" :inert="!editable" data-bg-zone-tab>
           <p v-if="store.loading" class="board-bg__hint" data-bg-loading>正在读取分区…</p>
           <p v-else class="board-bg__hint" data-bg-hint>
-            在空白处拖动画分区；拖动分区移动，右下角缩放。分区只做视觉组织，不动便签。
+            在空白处拖动画分区，拖动分区移动，拖动边角调整大小。
           </p>
           <p v-if="store.error !== null" class="board-bg__error" data-bg-error>
             {{ store.error }}
@@ -622,11 +535,11 @@ const selected = computed(() => store.selectedZone)
         </div>
 
         <footer class="board-bg__footer">
-          <button class="board-bg__button" data-bg-save type="button" :disabled="store.saving" @click="store.save()">
-            {{ store.saving ? '保存中…' : '保存' }}
+          <button class="board-bg__button" data-bg-cancel type="button" :disabled="busy" @click="store.cancelEdit()">
+            取消
           </button>
-          <button class="board-bg__button board-bg__button--primary" data-bg-finish type="button" :disabled="store.saving" @click="store.finishEdit()">
-            完成
+          <button class="board-bg__button board-bg__button--primary" data-bg-finish type="button" :disabled="!editable" @click="store.finishEdit()">
+            {{ store.saving ? '保存中…' : '完成' }}
           </button>
         </footer>
       </aside>
@@ -699,22 +612,44 @@ const selected = computed(() => store.selectedZone)
   touch-action: none;
 }
 
-.board-bg__edit-decor.is-selected {
-  outline: 1px solid var(--color-accent);
-  outline-offset: 1px;
-}
+.board-bg__canvas.is-decor { cursor: default; }
+.board-bg__canvas.is-decor .board-bg__edit-zone,
+.board-bg__canvas:not(.is-decor) .board-bg__edit-decor,
+.board-bg__canvas.is-readonly .board-bg__edit-decor { pointer-events: none; }
+.board-bg__canvas:not(.is-decor) .board-bg__edit-decor { opacity: .55; }
 
-.board-bg__decor-resize {
+.board-bg__selection {
   position: absolute;
-  right: -6px;
-  bottom: -6px;
-  width: 12px;
-  height: 12px;
-  border: 1px solid var(--color-paper-white);
-  border-radius: 2px;
-  background: var(--color-accent);
-  cursor: nwse-resize;
+  z-index: 5;
+  pointer-events: none;
+  outline: 1px solid #22272a;
+  box-shadow: inset 0 0 0 1px white;
 }
+.board-bg__handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+  pointer-events: auto;
+}
+.board-bg__handle::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: #fff;
+  border: 2px solid #22272a;
+  box-shadow: 0 0 0 1px #ffffffad;
+}
+.board-bg__handle:hover::before { background: var(--signal); }
+.handle-nw, .handle-w, .handle-sw { left: 0; }
+.handle-n, .handle-s { left: 50%; }
+.handle-ne, .handle-e, .handle-se { left: 100%; }
+.handle-nw, .handle-n, .handle-ne { top: 0; }
+.handle-w, .handle-e { top: 50%; }
+.handle-sw, .handle-s, .handle-se { top: 100%; }
 
 .board-bg__decor-row {
   display: grid;
@@ -771,18 +706,6 @@ const selected = computed(() => store.selectedZone)
   box-shadow: 0 0 0 2px rgba(247, 245, 236, 0.85);
 }
 
-.board-bg__resize {
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 12px;
-  height: 12px;
-  border: 1px solid var(--color-paper-white);
-  border-radius: 2px;
-  background: var(--color-accent);
-  cursor: nwse-resize;
-}
-
 .board-bg__draft {
   position: absolute;
   z-index: 2;
@@ -808,6 +731,17 @@ const selected = computed(() => store.selectedZone)
   pointer-events: auto;
 }
 
+.board-bg__panel.is-left { left: 10px; right: auto; }
+.board-bg__switch {
+  margin-left: auto;
+  padding: 4px 6px;
+  background: transparent;
+  border: 0;
+  font-size: var(--text-aux);
+  cursor: pointer;
+}
+.board-bg__switch:hover { background: var(--signal); }
+
 .board-bg__header,
 .board-bg__footer {
   flex: none;
@@ -819,6 +753,8 @@ const selected = computed(() => store.selectedZone)
 }
 
 .board-bg__title {
+  display: flex;
+  align-items: center;
   margin: 0 0 6px;
   color: var(--color-ink);
   font-size: var(--text-body);

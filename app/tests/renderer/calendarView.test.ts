@@ -63,7 +63,7 @@ function mountCalendar(): ReturnType<typeof mount> {
   return mount(CalendarView, { props: { active: false } })
 }
 
-/** jsdom 没有布局：给周视图列一个 1056px 高的假矩形，供指针换算。 */
+/** jsdom 没有布局：给周视图列一个 864px 高的假矩形，供指针换算。 */
 function stubColumnRect(element: Element): void {
   element.getBoundingClientRect = () =>
     ({
@@ -72,9 +72,9 @@ function stubColumnRect(element: Element): void {
       top: 0,
       left: 0,
       right: 100,
-      bottom: 1056,
+      bottom: 864,
       width: 100,
-      height: 1056,
+      height: 864,
       toJSON: () => ({}),
     }) as DOMRect
 }
@@ -119,6 +119,21 @@ describe('CalendarView：周视图布局', () => {
     wrapper.unmount()
   })
 
+  it('23:59 的截止点在可视范围内，显示单一时刻', async () => {
+    const point = makeFixedEvent({
+      id: 'deadline-point', eventDay: TEST_DAY, title: '提交报告', isPoint: true,
+      allDay: false, startLocal: TEST_DAY + 'T23:59', endLocal: '2026-12-11T00:00',
+    })
+    await setup({ events: [point] })
+    const wrapper = mountCalendar()
+    const block = wrapper.get('[data-event-block]')
+    expect(block.classes()).toContain('is-point')
+    const style = (block.element as HTMLElement).style
+    expect(Number.parseFloat(style.top) / 100 * 540 + Number.parseFloat(style.height)).toBeLessThanOrEqual(540.01)
+    expect(block.get('.cal-week__event-title').text()).toContain('23:59 提交报告')
+    wrapper.unmount()
+  })
+
   it('定时日程按 startLocal/endLocal 定位；全天日程只进全天行', async () => {
     const timed = makeFixedEvent({
       id: 'e-timed',
@@ -144,8 +159,8 @@ describe('CalendarView：周视图布局', () => {
     const height = Number.parseFloat(
       block.attributes('style')?.match(/height: ([\d.]+)%/)?.[1] ?? '0',
     )
-    expect(top).toBeCloseTo((14 / 24) * 100, 1)
-    expect(height).toBeCloseTo((1.5 / 24) * 100, 1)
+    expect(top).toBeCloseTo((480 / 864) * 100, 1)
+    expect(height).toBeCloseTo((72 / 864) * 100, 1)
 
     const allDayEvent = wrapper.find('[data-allday-event]')
     expect(allDayEvent.text()).toBe('生日')
@@ -219,8 +234,8 @@ describe('CalendarView：月视图', () => {
 })
 
 describe('CalendarView：日历悬浮工具', () => {
-  it('周/月切换、上一期、下一期、返回白板、新建', async () => {
-    const { store, page, source } = await setup()
+  it('周/月切换、上一期、下一期、新建，跨页导航独立', async () => {
+    const { store, source } = await setup()
     const wrapper = mountCalendar()
     const rangeCallsBefore = source.calls.range
 
@@ -243,8 +258,7 @@ describe('CalendarView：日历悬浮工具', () => {
     await wrapper.find('.create-dialog__button').trigger('click')
     expect(store.createOpen).toBe(false)
 
-    await wrapper.find('[data-calendar-back]').trigger('click')
-    expect(page.currentPage).toBe('board')
+    expect(wrapper.find('[data-calendar-back]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -296,8 +310,8 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     expect(flex.text()).toContain('14:00 – 15:30')
     expect(flex.classes()).toContain('is-done')
     expect(flex.find('[data-block-done]').exists()).toBe(true)
-    // 完成不影响位置：仍在 14:00（58.33%）且高度 6.25%。
-    expect(flex.attributes('style')).toContain('top: 58.3333%')
+    // 完成不影响位置：仍在 14:00（55.56%）且高度 8.33%。
+    expect(flex.attributes('style')).toContain('top: 55.5556%')
     wrapper.unmount()
   })
 
@@ -325,12 +339,12 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     const wrapper = mountCalendar()
     const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
     stubColumnRect(column.element)
-    // 14:07 ≈ 616.6px；15:23 ≈ 676.5px（1056px 对应 1440 分钟）。
-    column.element.dispatchEvent(pointerEvent('pointerdown', 620))
-    column.element.dispatchEvent(pointerEvent('pointermove', 677))
+    // 夜间压缩后 14:00 对应 480px，每小时 48px。
+    column.element.dispatchEvent(pointerEvent('pointerdown', 486))
+    column.element.dispatchEvent(pointerEvent('pointermove', 546))
     await flush()
     expect(wrapper.find('[data-block-selection]').exists()).toBe(true)
-    column.element.dispatchEvent(pointerEvent('pointerup', 677))
+    column.element.dispatchEvent(pointerEvent('pointerup', 546))
     await flush()
     expect(store.blockPickerOpen).toBe(true)
     expect(store.draftBlock?.startLocal).toBe(`${TEST_DAY}T14:00`)
@@ -355,9 +369,9 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
     stubColumnRect(column.element)
     const flex = wrapper.find('[data-block][data-block-id="block-1"]')
-    flex.element.dispatchEvent(pointerEvent('pointerdown', 616))
-    window.dispatchEvent(pointerEvent('pointermove', 660)) // +44px = +60min → 15:00
-    window.dispatchEvent(pointerEvent('pointerup', 660))
+    flex.element.dispatchEvent(pointerEvent('pointerdown', 480))
+    window.dispatchEvent(pointerEvent('pointermove', 528)) // +48px = +60min → 15:00
+    window.dispatchEvent(pointerEvent('pointerup', 528))
     await flush()
     await flush()
     expect(source.calls.saveBlock).toBe(1)
@@ -387,9 +401,9 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
     stubColumnRect(column.element)
     const handle = wrapper.find('[data-block-resize="end"]')
-    handle.element.dispatchEvent(pointerEvent('pointerdown', 682))
-    window.dispatchEvent(pointerEvent('pointermove', 704)) // +22px = +30min → 16:00
-    window.dispatchEvent(pointerEvent('pointerup', 704))
+    handle.element.dispatchEvent(pointerEvent('pointerdown', 552))
+    window.dispatchEvent(pointerEvent('pointermove', 576)) // +24px = +30min → 16:00
+    window.dispatchEvent(pointerEvent('pointerup', 576))
     await flush()
     await flush()
     expect(source.lastSaveBlockInput).toMatchObject({

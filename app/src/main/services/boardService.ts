@@ -159,6 +159,10 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
         // repeatLabel：仅 repeat 有值，规则标签唯一来源是 shared/repeat.ts 的纯函数
         // （批量一次查询 series，与本日卡片数无关，无 N+1）。
         const repeatLabelByItemId = listRepeatLabelsForBoardDay(db, day)
+        const totals = db.prepare(`SELECT item_id, COALESCE(SUM(minutes), 0) actualMin, COUNT(*) workLogCount
+          FROM work_log WHERE item_id IN (SELECT item_id FROM board_card WHERE board_day = ?)
+          GROUP BY item_id`).all(day) as { item_id: string; actualMin: number; workLogCount: number }[]
+        const summaries = new Map(totals.map(({ item_id, ...rest }) => [item_id, rest]))
         const itemsWithDayStatus: BoardItemDto[] = items.map((item) => {
           const parentTitle =
             item.kind === 'child' ? (parentTitleByChildId.get(item.id) ?? null) : null
@@ -170,6 +174,7 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
           }
           return {
             ...item,
+            workSummary: summaries.get(item.id),
             statusOnDay: status.statusOnDay,
             statusChangeDay: status.statusChangeDay,
             parentTitle,

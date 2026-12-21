@@ -5,7 +5,7 @@
  *
  * 冲突纪律（R24）：`overlaps` 只提示与高亮，**不阻止/不回滚保存**。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import type {
@@ -13,6 +13,7 @@ import type {
   FixedEventDto,
   PlanBlockDto,
 } from '../../shared/api'
+import { createTimeAxis } from '../lib/timeAxis'
 import { createWeekScroll } from '../lib/weekScroll'
 import { todayOf } from '../../shared/date'
 import BlockOverlapNotice from '../components/BlockOverlapNotice.vue'
@@ -31,7 +32,6 @@ import {
   freeSegmentsForDay,
   headerDateLabel,
   monthCellSummary,
-  minuteAtOffset,
   moveBlockEdgeByDelta,
   overlapMarkers,
   shiftBlockByDelta,
@@ -74,9 +74,36 @@ const {
 } = storeToRefs(calendar)
 
 const HOURS = Array.from({ length: 24 }, (_, index) => index)
-/** 每小时在周视图里的像素高度（P2j 自定：60px → 整日轨 1440px，纵向滚动）。 */
-const HOUR_HEIGHT = 60
+const now = ref(new Date())
+let tick: ReturnType<typeof setInterval>
+const compact = ref(true)
+const viewport = ref(540)
+const scale = computed(() => createTimeAxis(compact.value, viewport.value))
+const axisBackground = computed(() => {
+  const { dawn, dusk, day, night } = scale.value
+  return {
+    '--dawn': dawn + 'px', '--dusk': dusk + 'px',
+    '--day': day * (compact.value ? 2 : 1) + 'px', '--night': night * (compact.value ? 4 : 1) + 'px',
+  }
+})
+function toggleCompact(): void {
+  const el = axis.value
+  const middle = el ? scale.value.minuteAt(el.scrollTop + el.clientHeight / 2, scale.value.height) : 0
+  compact.value = !compact.value
+  void nextTick(() => {
+    if (el) el.scrollTop = scale.value.y(middle) - el.clientHeight / 2
+  })
+}
+
 const axis = ref<HTMLElement>()
+watch(axis, (el, _, cleanup) => {
+  if (!el || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(() => {
+    if (el.clientHeight) viewport.value = Math.max(216, el.clientHeight - 1)
+  })
+  observer.observe(el)
+  cleanup(() => observer.disconnect())
+})
 const positions = createWeekScroll()
 const visibleWeek = computed(() => props.active ? weekDates.value[0] : undefined)
 let displayedWeek: string | undefined
@@ -98,8 +125,10 @@ watch([visibleWeek, axis, loading], ([week, element, busy], _, onCleanup) => {
     if (!element || !week || displayedWeek === week) return
     const now = new Date()
     const minute = weekDates.value.includes(todayOf(now)) ? now.getHours() * 60 + now.getMinutes() : null
-    const hour = element.querySelector('.cal-week__hour-label')?.getBoundingClientRect().height ?? 0
-    const top = positions.resolve(week, minute, element.clientHeight, hour)
+    const projection = scale.value
+    const hour = projection.height / 24
+    const focusMinute = minute ?? 480
+    const top = positions.resolve(week, projection.y(focusMinute) * 60 / hour, element.clientHeight, hour)
     if (top === null) return
     element.scrollTop = top
     displayedWeek = week
@@ -114,13 +143,19 @@ watch([visibleWeek, axis, loading], ([week, element, busy], _, onCleanup) => {
 
 onMounted(() => {
   if (props.active) void calendar.load()
+  tick = setInterval(() => {
+    if (!props.active) return
+    now.value = new Date()
+    calendar.today = todayOf(now.value)
+  }, 15000)
 })
 
 watch(
   () => props.active,
   (active) => {
     if (active) {
-      calendar.today = todayOf(new Date())
+      now.value = new Date()
+      calendar.today = todayOf(now.value)
       // 每次回到日历都重拉：白板上新建/改期的截止与日程要能立即反映。
       void calendar.load()
     }
@@ -157,7 +192,7 @@ function freeSegmentsFor(day: Day) {
 }
 
 function freeStyle(segment: { topPercent: number; heightPercent: number }): Record<string, string> {
-  return { top: `${segment.topPercent}%`, height: `${segment.heightPercent}%` }
+  return scale.value.style(segment.topPercent * 14.4, (segment.topPercent + segment.heightPercent) * 14.4)
 }
 
 const monthCells = computed(() => {
@@ -188,7 +223,8 @@ interface BlockDragState {
   block: PlanBlockDto
   day: Day
   startY: number
-  minutesPerPx: number
+  top: number
+  height: number
   previewStart: string
   previewEnd: string
   moved: boolean
@@ -225,11 +261,11 @@ const overlapMarkersByDay = computed(() => {
 })
 
 function markerStyle(marker: OverlapMarker): Record<string, string> {
-  return { top: `${marker.topPercent}%`, height: `${marker.heightPercent}%` }
+  return freeStyle(marker)
 }
 
 function blockSegmentStyle(segment: BlockSegment): Record<string, string> {
-  return { top: `${segment.topPercent}%`, height: `${segment.heightPercent}%` }
+  return freeStyle(segment)
 }
 
 function segmentTime(segment: BlockSegment): string {
@@ -241,14 +277,13 @@ function selectionStyle(day: Day): Record<string, string> | null {
   if (state === null || state.day !== day || state.columnHeight <= 0) return null
   const start = Math.min(state.startMinutes, state.endMinutes)
   const end = Math.max(state.startMinutes, state.endMinutes)
-  return {
-    top: `${(start / 1440) * 100}%`,
-    height: `${Math.max(end - start, 2) / 1440 * 100}%`,
-  }
+  return scale.value.style(start, Math.max(end, start + 2))
 }
 
 function minutesAt(event: PointerEvent, rect: DOMRect): number {
-  return minuteAtOffset(event.clientY - rect.top, rect.height)
+  const minute = Math.min(1440, Math.max(0, scale.value.minuteAt(event.clientY - rect.top, rect.height)))
+  const tick = Math.round(minute / 15) * 15
+  return Math.abs(scale.value.y(tick) - scale.value.y(minute)) < 1 ? tick : minute
 }
 
 function onDayPointerDown(event: PointerEvent, day: Day): void {
@@ -317,7 +352,7 @@ function onBlockPointerDown(
     block: segment.block,
     day: segment.day,
     startY: event.clientY,
-    minutesPerPx: rect.height > 0 ? 1440 / rect.height : 0,
+    top: rect.top, height: rect.height,
     previewStart: segment.block.startLocal,
     previewEnd: segment.block.endLocal,
     moved: false,
@@ -333,7 +368,8 @@ function onBlockPointerMove(event: PointerEvent): void {
   if (drag === null || drag.pointerId !== event.pointerId) return
   const deltaPx = event.clientY - drag.startY
   if (Math.abs(deltaPx) >= 3) drag.moved = true
-  const deltaMinutes = deltaPx * drag.minutesPerPx
+  const deltaMinutes = scale.value.minuteAt(event.clientY - drag.top, drag.height) -
+    scale.value.minuteAt(drag.startY - drag.top, drag.height)
   if (drag.mode === 'move') {
     const shifted = shiftBlockByDelta(drag.block, deltaMinutes)
     drag.previewStart = shifted.startLocal
@@ -395,14 +431,20 @@ async function onPanelDelete(): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  clearInterval(tick)
   cleanupBlockDragListeners()
 })
 
 function blockStyle(block: WeekEventBlock): Record<string, string> {
-  return {
-    top: `${block.topPercent}%`,
-    height: `${block.heightPercent}%`,
+  const style = freeStyle(block)
+  // 只对接近午夜且剩余空间不足的条目上移，其他时间沿用时间轴的百分比。
+  const minimum = block.event.isPoint ? 20 : 18
+  const limit = scale.value.height - minimum
+  if (scale.value.y(block.topPercent * 14.4) > limit) {
+    style.top = (limit / scale.value.height) * 100 + '%'
   }
+  if (block.event.isPoint) style.height = '20px'
+  return style
 }
 
 function hourLabel(hour: number): string {
@@ -432,7 +474,7 @@ function openMonthItem(item: MonthCellItem): void {
 
 /** 截止旗标：打开任务详情。详情面板在白板页，因此同时切到该日白板。 */
 function openDeadline(itemId: string): void {
-  void board.openDetail(itemId)
+  void board.openDetail(itemId, { section: '期限' })
   page.goBoard()
 }
 
@@ -468,9 +510,11 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   <main class="calendar-page" :class="{ 'is-active': active }" data-calendar-page>
     <section class="calendar" aria-label="日历">
       <header class="calendar__header">
-        <p class="calendar__brand">日程日历</p>
+        <p class="calendar__brand mast-title">日历<span aria-hidden="true">CALENDAR</span></p>
         <p class="calendar__period" data-calendar-period>{{ periodText }}</p>
         <span class="calendar__header-tail">
+          <button v-if="view === 'week'" class="axis-toggle" type="button" data-axis-toggle
+            :aria-pressed="compact" @click="toggleCompact">{{ compact ? '逐小时' : '全天总览' }}</button>
           <span v-if="loading" class="calendar__state" data-calendar-loading>读取中…</span>
           <span v-else-if="error !== null" class="calendar__state calendar__state--error" data-calendar-error>
             {{ error }}
@@ -543,12 +587,12 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
                 v-for="hour in HOURS"
                 :key="`hour-${hour}`"
                 class="cal-week__hour-label"
-                :style="{ height: `${HOUR_HEIGHT}px` }"
+                :style="{ height: (hour < 8 || hour >= 20 ? scale.night : scale.day) + 'px' }"
               >
-                {{ hourLabel(hour) }}
+                {{ compact && hour % (hour < 8 || hour >= 20 ? 4 : 2) ? '' : hourLabel(hour) }}
               </span>
             </div>
-            <div class="cal-week__grid" :style="{ '--hour-height': `${HOUR_HEIGHT}px` }">
+            <div class="cal-week__grid" :style="axisBackground">
               <div
                 v-for="cell in weekTimed"
                 :key="`day-${cell.day}`"
@@ -556,12 +600,14 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
                 :class="{ 'is-today': cell.day === calendar.today }"
                 data-week-day
                 :data-day="cell.day"
-                :style="{ height: `${HOURS.length * HOUR_HEIGHT}px` }"
+                :style="{ height: `${scale.height}px` }"
                 @pointerdown="onDayPointerDown($event, cell.day)"
                 @pointermove="onDayPointerMove($event, cell.day)"
                 @pointerup="onDayPointerUp($event, cell.day)"
                 @pointercancel="onDayPointerCancel"
               >
+                <div v-if="cell.day === todayOf(now)" class="cal-week__now" aria-hidden="true"
+                  :style="{ top: scale.y(now.getHours() * 60 + now.getMinutes()) + 'px' }"></div>
                 <!-- 空闲时段：日程/块未占用的区间（全天日程与截止不参与） -->
                 <div
                   v-for="segment in freeSegmentsFor(cell.day)"
@@ -603,6 +649,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
                   :data-block-id="segment.block.id"
                   :data-item-id="segment.block.itemId"
                   :data-block-cross-day="segment.startsBefore || segment.endsAfter"
+                  :title="calendar.blockTitle(segment.block.itemId) + ' · ' + segmentTime(segment)"
                   :style="blockSegmentStyle(segment)"
                   type="button"
                   @pointerdown.stop="onBlockPointerDown($event, segment, 'move')"
@@ -633,12 +680,14 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
                   class="cal-week__event"
                   data-event-block
                   :data-event-id="block.event.id"
+                  :title="block.event.title + ' · ' + eventTimeLabel(block.event)"
                   :style="blockStyle(block)"
+                  :class="{ 'is-point': block.event.isPoint, 'is-short': scale.y((block.topPercent + block.heightPercent) * 14.4) - scale.y(block.topPercent * 14.4) < 30 }"
                   type="button"
                   @pointerdown.stop
                   @click="openEvent(block.event)"
                 >
-                  <span class="cal-week__event-title">{{ block.event.title }}</span>
+                  <span class="cal-week__event-title">{{ block.event.isPoint ? eventTimeLabel(block.event) + ' ' : '' }}{{ block.event.title }}</span>
                   <span class="cal-week__event-time">{{ eventTimeLabel(block.event) }}</span>
                 </button>
               </div>
@@ -697,7 +746,6 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
       @toggle-view="calendar.setView(view === 'week' ? 'month' : 'week')"
       @prev="calendar.prevPeriod()"
       @next="calendar.nextPeriod()"
-      @back="page.goBoard()"
     />
 
     <CreateNoteDialog
@@ -925,8 +973,21 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   color: var(--color-accent);
 }
 
+.axis-toggle {
+  padding: 5px 12px;
+  color: var(--color-ink);
+  border: 1px solid var(--color-line);
+  background: var(--color-glass-fill);
+  cursor: pointer;
+  font-size: 12px;
+}
+.cal-week__head, .cal-week__allday, .cal-week__scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.cal-week__head, .cal-week__allday { overflow: hidden; flex-shrink: 0; }
 .cal-week__scroll {
-  margin-bottom: var(--board-clearance);
+  margin-bottom: var(--dock-clearance);
   scrollbar-width: thin;
   flex: 1;
   min-height: 0;
@@ -980,13 +1041,15 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 .cal-week__day-col {
   position: relative;
   border-left: 1px solid var(--color-line-soft);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    rgba(48, 66, 71, 0.16) 0,
-    rgba(48, 66, 71, 0.16) 1px,
-    transparent 1px,
-    transparent var(--hour-height)
-  ), repeating-linear-gradient(to bottom, #3042470b 0 1px, transparent 1px calc(var(--hour-height) / 4));
+  --rule: #30424729 0 1px, transparent 1px;
+  background-image:
+    repeating-linear-gradient(to bottom, var(--rule) var(--night)),
+    repeating-linear-gradient(to bottom, var(--rule) var(--day)),
+    repeating-linear-gradient(to bottom, #3042470b 0 1px, transparent 1px calc(var(--day) / 4)),
+    repeating-linear-gradient(to bottom, var(--rule) var(--night));
+  background-size: 100% var(--dawn), 100% calc(var(--dusk) - var(--dawn)), 100% calc(var(--dusk) - var(--dawn)), 100% calc(100% - var(--dusk));
+  background-position: 0 0, 0 var(--dawn), 0 var(--dawn), 0 var(--dusk);
+  background-repeat: no-repeat;
 }
 
 .cal-week__event {
@@ -1157,7 +1220,27 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   z-index: 3;
 }
 /* 月视图 */
+.cal-week__now {
+  position: absolute;
+  z-index: 5;
+  width: 100%;
+  height: 1px;
+  background: #24282a;
+  pointer-events: none;
+}
+.cal-week__now::before {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  width: 7px;
+  height: 7px;
+  content: '';
+  border: 1px solid #232629;
+  background: var(--signal);
+  transform: rotate(45deg);
+}
 .cal-month {
+  margin-bottom: var(--dock-clearance);
   display: flex;
   flex: 1;
   min-height: 0;
@@ -1253,4 +1336,9 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   font-size: 10px;
   line-height: 14px;
 }
+.cal-week__event { min-height: 18px; }
+.cal-week__event.is-point { background: #fff1d6; border-color: #b47736; z-index: 5; }
+.cal-week__event.is-short { justify-content:center; }
+.cal-week__event:is(.is-point,.is-short) .cal-week__event-time { display:none; }
+.cal-week__hour-label { min-height:0; overflow:visible; }
 </style>

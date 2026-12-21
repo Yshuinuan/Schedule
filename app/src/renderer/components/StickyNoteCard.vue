@@ -4,10 +4,10 @@
  * - 普通便签：浅黄纸色，正文渲染 Markdown 子集；无完成态与详情入口。
  * - 独立任务浅蓝 / 子任务浅紫（视觉 4.3/4.4），标题 + 正文 + 两行属性；子任务额外
  *   在标题上方用小字弱化显示所属本名。按 `statusOnDay` 呈现当日状态：done → 划线 + 勾；
- *   cancelled → 整纸降透明 + 「已取消」标签。右上三角点开详情面板（由页面接线）。
+ *   cancelled → 整纸降透明 + 「已取消」标签。右上箭头或右键打开任务菜单。
  * `mode` 只影响纸张状态：board（板上）、tray（框内标题+摘要）、ghost（拖拽影子）。
  */
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import type { BoardItemDto, ItemDto, TaskStatus } from '../../shared/api'
 import { renderMarkdown } from '../lib/markdown'
@@ -22,6 +22,9 @@ interface Props {
   parentTitle?: string | null
   /** 事项关联资源数（真实计数；缺省 0）。 */
   resourceCount?: number
+  minutes?: number
+  entries?: number
+  resourceNames?: string
   boardDay?: string
 }
 
@@ -32,7 +35,8 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
-  openDetail: [item: ItemDto]
+  openDetail: [item: ItemDto, event: MouseEvent]
+  action: [mode: string, trigger: HTMLElement, item: ItemDto]
 }>()
 
 const isTask = computed(() => props.item?.kind === 'task')
@@ -67,14 +71,58 @@ const repeatLabel = computed<string | null>(() => {
   return item?.repeatLabel ?? null
 })
 
-function onOpenDetail(): void {
-  if (props.item !== null) emit('openDetail', props.item)
+function onOpenDetail(event: MouseEvent): void {
+  if (!props.item || !isTaskLike.value || props.mode !== 'board') return
+  event.preventDefault()
+  event.stopPropagation()
+  emit('openDetail', props.item, event)
 }
+function act(mode: string, event: MouseEvent): void {
+  if (props.item && event.currentTarget instanceof HTMLElement) emit('action', mode, event.currentTarget, props.item)
+}
+const paper = ref<HTMLElement>()
+let observer: ResizeObserver | undefined
+
+// 用最终排版测量，包含标题、Markdown、任务属性和当前卡片的内边距。
+function fitText(): void {
+  const el = paper.value
+  if (props.mode !== 'board' || !el?.clientWidth || !el.clientHeight) return
+  el.classList.remove('is-long')
+  el.classList.toggle('is-dense', el.clientWidth < 225 || el.clientHeight < 145)
+  const plain = props.item?.kind === 'plain'
+  const cap = Math.min(plain ? 32 : 20, Math.floor(el.clientWidth / (plain ? 6 : 11)), Math.floor(el.clientHeight / (plain ? 3 : 6)))
+  // 半像素步进。操作栏、行距和边距也跟随字体变化。
+  let low = 20
+  let high = Math.max(low, cap * 2)
+  function fits(size: number): boolean {
+    el!.style.setProperty('--fit-size', size / 2 + 'px')
+    return el!.scrollHeight <= el!.clientHeight && el!.scrollWidth <= el!.clientWidth
+  }
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (fits(mid)) low = mid
+    else high = mid - 1
+  }
+  if (!fits(low)) el.classList.add('is-long')
+}
+
+onMounted(() => {
+  if (props.mode !== 'board' || !paper.value) return
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(fitText)
+    observer.observe(paper.value)
+  }
+  fitText()
+  void document.fonts?.ready.then(fitText)
+})
+watch(() => [props.parentTitle, props.minutes, props.entries, props.resourceNames, props.item, attributes.value, bodyHtml.value, title.value], fitText, { deep: true, flush: 'post' })
+onUnmounted(() => observer?.disconnect())
 </script>
 
 <template>
   <div
     class="note"
+    @contextmenu="onOpenDetail"
     :class="[
       `note--${mode}`,
       isTask ? 'note--task' : isChild ? 'note--child' : isRepeat ? 'note--repeat' : 'note--plain',
@@ -83,7 +131,7 @@ function onOpenDetail(): void {
     :data-item-kind="item === null ? 'missing' : item.kind"
     :data-status="item === null ? 'missing' : statusOnDay"
   >
-    <div class="note__paper">
+    <div ref="paper" class="note__paper">
       <p v-if="item === null" class="note__placeholder note__placeholder--missing" data-note-missing>
         正文缺失
       </p>
@@ -100,58 +148,33 @@ function onOpenDetail(): void {
 
       <!-- 板上 / 拖拽影子 / 本内最上层：完整纸面。 -->
       <template v-else>
-        <div v-if="isTaskLike" class="note__corner">
-          <svg
-            v-if="isDone"
-            class="note__check"
-            data-task-check
-            viewBox="0 0 16 16"
-            aria-label="已完成"
-          >
-            <circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.4" />
-            <path
-              d="M5.1 8.2 7.1 10.2 11 6.2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          <span v-if="isCancelled" class="note__status-chip" data-status-label>已取消</span>
-          <button
-            v-if="mode === 'board'"
-            class="note__expand"
-            data-task-expand
-            type="button"
-            aria-label="打开任务详情"
-            @pointerdown.stop
-            @click.stop="onOpenDetail"
-          >
-            <svg viewBox="0 0 12 12" aria-hidden="true">
-              <path
-                d="M2.5 4.5 6 8l3.5-3.5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.3"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
+        <div v-if="isTaskLike && mode === 'board'" class="paper-actions" @pointerdown.stop @click.stop>
+          <button data-status-circle type="button" @click="act('状态', $event)">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"/>
+              <path v-if="isDone" data-task-check d="M4 8l3 3 5-6" stroke="currentColor" stroke-width="1.8"/>
+              <path v-else-if="isCancelled" d="M3 13 13 3" stroke="currentColor" stroke-width="1.5"/>
+              <path v-else-if="statusOnDay === 'in_progress'" d="M8 3a5 5 0 0 1 0 10Z" fill="currentColor"/>
             </svg>
+            <span :data-status-label="isCancelled ? '' : undefined">{{ isDone ? '已完成' : isCancelled ? '已取消' : statusOnDay === 'in_progress' ? '部分完成' : '未完成' }}</span>
+          </button>
+          <button class="paper-log" type="button" aria-label="记录投入" title="记录投入" @click="act('记录投入', $event)">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.7"/></svg>
+            <span>记录投入</span>
+          </button>
+          <button type="button" class="note__expand" data-task-expand aria-label="修改任务属性" aria-haspopup="menu" title="任务操作" @click="onOpenDetail">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3 6 5 5 5-5" stroke="currentColor" stroke-width="2"/></svg>
           </button>
         </div>
-
         <p v-if="isRepeat && repeatLabel !== null" class="note__repeat" data-repeat-label>
           {{ repeatLabel }}
         </p>
         <p v-if="isChild && parentBookTitle !== null" class="note__parent-book" data-note-parent>
           {{ parentBookTitle }}
         </p>
-        <p v-if="isTaskLike" class="note__title" :title="title" data-note-title>
-          {{ title === '' ? '（未命名任务）' : title }}
-        </p>
+        <p v-if="isTaskLike" class="note__title" :title="title" data-note-title>{{ title || '未命名任务' }}</p>
         <div v-if="!bodyEmpty" class="note__body" v-html="bodyHtml"></div>
-        <p v-else-if="!isTaskLike" class="note__placeholder">（空白便签）</p>
+        <p v-else-if="item.kind === 'plain'" class="note__placeholder">（空白便签）</p>
 
         <div v-if="attributes.length" class="note__attrs" data-task-attrs>
           <span
@@ -161,8 +184,17 @@ function onOpenDetail(): void {
             :data-attr="attribute.key"
             :title="`${attribute.label} · ${attribute.value}`"
           >
-            <span class="note__key">{{ attribute.label }} · </span>{{ attribute.value }}
+            <span class="note__key">{{ attribute.label }}<span class="note__separator"> · </span></span>{{ attribute.value }}
           </span>
+        </div>
+        <div v-if="mode === 'board' && isTaskLike" class="paper-progress" @pointerdown.stop @click.stop>
+          <button v-if="resourceNames" class="paper-resource" type="button" :title="resourceNames" @click="act('关联资源',$event)">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 10 4-4M5 7l-2 2a3 3 0 0 0 4 4l2-2M11 9l2-2a3 3 0 0 0-4-4L7 5" stroke="currentColor" stroke-width="1.4"/></svg>
+            {{ resourceNames }}
+          </button>
+          <button class="paper-review" type="button" @click="act('复盘',$event)">
+            <span>复盘 · {{ entries ?? 0 }} 条</span><b>{{ minutes ?? 0 }} 分钟</b>
+          </button>
         </div>
       </template>
     </div>
@@ -250,56 +282,6 @@ function onOpenDetail(): void {
 .note__placeholder--missing {
   color: var(--color-error);
   font-weight: var(--font-weight-semibold);
-}
-
-.note__corner {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.note__check {
-  width: 15px;
-  height: 15px;
-  color: var(--color-accent);
-}
-
-.note__status-chip {
-  padding: 0 5px;
-  border: 1px solid rgba(48, 66, 71, 0.2);
-  border-radius: 8px;
-  background: rgba(255, 253, 246, 0.72);
-  color: var(--color-muted);
-  font-size: 10px;
-  line-height: 15px;
-  white-space: nowrap;
-}
-
-.note__expand {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--hit-area-min);
-  height: var(--hit-area-min);
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: rgba(48, 66, 71, 0.55);
-  cursor: pointer;
-}
-
-.note__expand:hover {
-  background: rgba(48, 66, 71, 0.1);
-  color: var(--color-ink);
-}
-
-.note__expand svg {
-  width: 12px;
-  height: 12px;
 }
 
 .note__title {
@@ -465,5 +447,78 @@ function onOpenDetail(): void {
 
 .note__body :deep(del) {
   color: var(--color-muted);
+}
+
+.note--board .note__paper {
+  font-size: var(--fit-size, 15px);
+  line-height: 1.38;
+  padding: clamp(6px,.62em,12px) clamp(8px,.78em,15px);
+  gap: .26em;
+  color: #182329;
+}
+.note--board.note--plain .note__paper {
+  line-height: 1.44;
+  padding: clamp(8px,.68em,18px) clamp(9px,.84em,22px);
+}
+.note--board .note__paper.is-long { overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain; }
+.note--board .note__body { flex:none; overflow:visible; overflow-wrap:anywhere; }
+.note--board:not(.note--plain) .note__body { color:#3a4a51; font-size:.94em; }
+.note--board .note__paper .note__title {
+  display:block; font-weight:700; font-size:1.12em; line-height:1.28;
+  overflow:visible; margin:0; padding:0; text-wrap:pretty;
+}
+.note--board .note__body :deep(h1) { font-size:1.18em; }
+.note--board .note__body :deep(h2) { font-size:1.1em; }
+.note--board .note__body :deep(h3) { font-size:1.02em; }
+.note--board .note__body :deep(ul) { padding-left:1.18em; margin-bottom:0; }
+.note--board .note__body :deep(p) { margin-bottom:.12em; }
+.note--board .note__body :deep(:last-child) { margin-bottom:0; }
+.note--board :is(.note__repeat,.note__parent-book) {
+  font-size:clamp(10px,.78em,13px); line-height:1.2;
+  max-width:100%; padding:0; margin:0; border:0; border-radius:0;
+  color:#525e68; background:none; white-space:normal; overflow-wrap:anywhere;
+}
+.note--board .note__attrs {
+  font-size:clamp(10px,.76em,13px); line-height:1.4; margin:0; padding:0; border:0;
+  color:#43545b;
+}
+.note--board .note__attr { overflow-wrap:anywhere; white-space:normal; line-height:inherit; }
+.note--board [data-attr="priority"] { font-weight:650; color:#213138; }
+.paper-actions, .paper-progress { display:flex; align-items:center; font-size:clamp(10px,.76em,13px); }
+.paper-actions { gap:.75em; }
+.paper-actions button, .paper-progress button {
+  display:flex; align-items:center; gap:.32em; padding:0; font-size:inherit; font-weight:550;
+  line-height:1.36; border:none; color:#34464e; background:none; cursor:pointer;
+}
+.paper-actions button { min-height:1.7em; white-space:nowrap; }
+.paper-actions svg, .paper-progress svg { flex:none; width:1.2em; height:1.2em; }
+.paper-actions button:hover, .paper-progress button:hover { color:#090d10; text-decoration:underline; }
+.paper-actions .note__expand { margin-left:auto; justify-content:center; width:2em; color:#202629; background:#ffffff8c; }
+.paper-actions .note__expand:hover, .paper-actions .note__expand:focus-visible { background:var(--signal); }
+.paper-actions .note__expand svg { width:1.34em; height:1.34em; }
+.paper-actions .paper-log { font-weight:400; }
+.paper-progress {
+  flex-direction:column; align-items:stretch; margin-top:auto; padding-top:.32em;
+  border-top:1px solid #2c424731; gap:.22em;
+}
+.paper-review { justify-content:space-between; flex-wrap:wrap; }
+.paper-review b { font-variant-numeric:tabular-nums; }
+.paper-progress .paper-resource { text-align:left; overflow-wrap:anywhere; }
+.note--board:not(.note--plain) .note__paper.is-dense {
+  padding: 6px 8px 7px;
+  gap: .16em;
+  line-height:1.27;
+}
+.note--board .is-dense .note__attrs { gap:1px 6px; line-height:1.25; }
+.note--board .is-dense .note__key { margin-right:2px; font-weight:400; }
+.is-dense .note__separator { display:none; }
+.note--board .is-dense .paper-actions button { min-height:1.55em; }
+.note--board .is-dense .paper-progress { padding-top:2px; }
+.note--board .is-dense .note__body :deep(p) { margin-bottom:0; }
+@container (max-width: 170px) {
+  .paper-actions { gap:.5em; }
+  .paper-actions .paper-log span { display:none; }
+  .paper-actions .paper-log { margin-left:auto; }
+  .paper-actions .note__expand { margin-left:0; }
 }
 </style>

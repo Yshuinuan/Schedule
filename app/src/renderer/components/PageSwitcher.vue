@@ -1,149 +1,131 @@
 <script setup lang="ts">
-/**
- * 主页面切换器（Q21 收口）：白板 / 日历 / 资源库 三格。
- *
- * 位置选择（汇报里说明）：固定在**右下角**。理由：视觉 02 节把“全局入口”定义在两组底部角落，
- * 页面导航属于全局层而不是页面专属工具；左下已被「新建 + 便签框 / 日历工具组」占满，
- * 右下当前为空，三格放在这里既不遮挡三个页面的标题/日期/期间表头，也方便后续把番茄钟、
- * 设置、AI 这三个全局入口接在同一组里。
- */
-import { storeToRefs } from 'pinia'
-
-import { usePageStore, type AppPage } from '../stores/page'
+import { usePageStore } from '../stores/page'
 
 const page = usePageStore()
-const { currentPage } = storeToRefs(page)
-
-const ITEMS: Array<{ page: AppPage; label: string }> = [
-  { page: 'board', label: '白板' },
-  { page: 'calendar', label: '日历' },
-  { page: 'resources', label: '资源库' },
-]
-
-function go(target: AppPage): void {
-  if (target === 'board') page.goBoard()
-  else if (target === 'calendar') page.goCalendar()
-  else page.goResources()
-}
+const pages = [
+  { id: 'board', label: '白板', go: page.goBoard },
+  { id: 'calendar', label: '日历', go: page.goCalendar },
+  { id: 'resources', label: '资源库', go: page.goResources },
+  { id: 'settings', label: '设置', go: page.openSettings },
+] as const
 </script>
 
 <template>
   <nav class="page-switcher" data-page-switcher aria-label="主页面切换">
+    <div class="page-switcher__mark" aria-hidden="true">
+      <svg viewBox="0 0 44 40" fill="currentColor">
+        <path d="M1 32 20 3h9L10 32Zm13 0L32 5l5 7-13 20Z"/>
+        <path fill="var(--signal)" d="m29 32 8-12 6 12Z"/>
+      </svg>
+    </div>
     <button
-      v-for="item in ITEMS"
-      :key="item.page"
+      v-for="item in pages"
+      :key="item.id"
       class="page-switcher__button"
-      :class="{ 'is-active': currentPage === item.page }"
-      :data-page-switch="item.page"
+      :class="{ 'is-active': page.currentPage === item.id }"
+      :data-page-switch="item.id === 'settings' ? undefined : item.id"
+      :data-settings-open="item.id === 'settings' ? '' : undefined"
       type="button"
-      :aria-current="currentPage === item.page ? 'page' : undefined"
+      :aria-current="page.currentPage === item.id ? 'page' : undefined"
       :aria-label="item.label"
-      @click="go(item.page)"
+      :title="page.compactNav ? item.label : undefined"
+      @click="item.go()"
     >
-      <svg v-if="item.page === 'board'" class="page-switcher__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <rect x="3" y="4" width="14" height="12" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4" />
-        <path d="M3.4 8h13.2M6.2 4.3v-1.6M13.8 4.3v-1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-        <path d="M6.4 11.2h3.2M6.4 13.4h5.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
-      </svg>
-      <svg v-else-if="item.page === 'calendar'" class="page-switcher__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <rect x="3.2" y="4.4" width="13.6" height="12.2" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" />
-        <path d="M3.6 8h12.8M6.8 3.2v2.6M13.2 3.2v2.6M6.8 11h2.1M11 11h2.2M6.8 13.6h2.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-      </svg>
-      <svg v-else class="page-switcher__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M3.2 5.2h4.1v12H3.2zM8.2 3.2h3.6v14H8.2zM12.8 5.2h4v12h-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+      <svg class="page-switcher__icon" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true">
+        <g v-if="item.id === 'board'">
+          <path d="M3 4h18v12l-4 4H3zM9 4v16M9 10h12M16 20v-5h5"/>
+          <path d="M5 7h2m-2 3h2" stroke-width="1.4"/>
+        </g>
+        <g v-else-if="item.id === 'calendar'">
+          <path d="M3 5h18v16H3zM3 10h18M7 2v6m10-6v6"/>
+          <path d="M6 14h3m2 0h3m2 0h2M6 17h3m2 0h3"/>
+        </g>
+        <g v-else-if="item.id === 'resources'">
+          <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/>
+        </g>
+        <g v-else>
+          <path d="m9 3 .8-1h4.4l.8 2.2 2.2 1.3 2.4-.2 2.1 3.8-1.5 2v2l1.5 2-2.1 3.7-2.4-.2-2.2 1.2-.8 2.2H9.8L9 19.8l-2.2-1.2-2.4.2-2.1-3.7 1.5-2v-2l-1.5-2 2.1-3.8 2.4.2L9 4.2Z"/>
+          <circle cx="12" cy="12" r="3.4"/>
+        </g>
       </svg>
       <span class="page-switcher__label">{{ item.label }}</span>
     </button>
-    <button
-      class="page-switcher__button"
-      :class="{ 'is-active': currentPage === 'settings' }"
-      data-settings-open
-      type="button"
-      aria-label="设置"
-      :aria-current="currentPage === 'settings' ? 'page' : undefined"
-      @click="page.openSettings()"
-    >
-      <svg class="page-switcher__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4" />
-        <path
-          d="M10 2.6l.8 2.1 2.1-.7 1.1 1.9 2.1.8-.7 2.1.7 2.1-2.1.8-1.1 1.9-2.1-.7-.8 2.1-.8-2.1-2.1.7-1.1-1.9-2.1-.8.7-2.1-.7-2.1 2.1-.8 1.1-1.9 2.1.7z"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.1"
-          stroke-linejoin="round"
-        />
+    <button type="button" class="rail-fold" :aria-expanded="!page.compactNav"
+      :title="page.compactNav ? '展开导航' : '收起导航'" :aria-label="page.compactNav ? '展开导航' : '收起导航'"
+      @click="page.toggleNav()">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M11 6l-6 6 6 6M19 6l-6 6 6 6"/>
       </svg>
-      <span class="page-switcher__label">设置</span>
     </button>
   </nav>
 </template>
 
 <style scoped>
 .page-switcher {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 42;
   display: flex;
-  gap: 4px;
+  align-items: center;
+  flex-direction: column;
+  width: var(--rail);
+  padding: 0 9px 16px;
+  gap: 8px;
+  background: linear-gradient(165deg,#24282b,#191c1f 58%,#212528);
+  color: #f3f4f4;
 }
-
-.page-switcher__button {
+.page-switcher__mark {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--mast);
+  margin-bottom: 20px;
+  border-bottom: 1px solid #ffffff26;
+  -webkit-app-region: drag;
+}
+.page-switcher__mark svg { width: min(38px, 85%); }
+.page-switcher button {
+  position: relative;
+  width: 100%;
+  border: none;
+  background: none;
+  color: #bfc5c7;
+  cursor: pointer;
   display: flex;
-  width: var(--hit-area-min);
-  height: var(--hit-area-min);
   align-items: center;
   justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--color-ink);
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
+  transition: color .16s, background-color .16s;
 }
-
-.page-switcher__button:hover {
-  background: var(--color-hover-fill);
-}
-
-.page-switcher__button.is-active {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
-.page-switcher__icon {
-  width: var(--icon-size);
-  height: var(--icon-size);
-}
-
-/* 名称用 tooltip：默认隐藏、悬停/聚焦显示，避免三格占宽。 */
-.page-switcher__label {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  padding: 3px 8px;
-  border: 1px solid var(--color-glass-border);
-  border-radius: 6px;
-  background: var(--color-glass-fill);
-  box-shadow: var(--shadow-panel);
-  color: var(--color-ink);
-  font-size: var(--text-aux);
-  line-height: 1.5;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(-50%, 2px);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease;
-}
-
 .page-switcher__button {
-  position: relative;
+  gap: 6px;
+  flex-direction: column;
+  height: 72px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  clip-path: polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);
 }
-
-.page-switcher__button:hover .page-switcher__label,
-.page-switcher__button:focus-visible .page-switcher__label {
-  opacity: 1;
-  transform: translate(-50%, 0);
+.page-switcher__button[data-settings-open] { margin-top: auto; }
+.page-switcher__icon { width: 24px; height: 24px; transition: transform .18s ease; }
+.page-switcher button:hover { color: #fff; background: #ffffff12; }
+.page-switcher button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.page-switcher__button:hover .page-switcher__icon { transform: translateY(-2px); }
+.page-switcher__button.is-active {
+  color: #151718;
+  background: var(--signal);
 }
+.page-switcher__button.is-active::after {
+  content: '';
+  position: absolute;
+  inset: 5px 5px auto auto;
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+}
+.rail-fold { height: 40px; }
+.rail-fold[aria-expanded="false"] svg { transform: rotate(180deg); }
+.nav-compact .page-switcher { padding-inline: 7px; }
+.nav-compact .page-switcher__button { height: 48px; }
+.nav-compact .page-switcher__label { display:none; }
 </style>

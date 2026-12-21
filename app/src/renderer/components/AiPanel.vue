@@ -29,7 +29,8 @@ const {
   loading,
   error,
   messages,
-  plan,
+  plans,
+  actionPlanId,
   memories,
   candidates,
   brief,
@@ -55,6 +56,7 @@ const keyInput = ref('')
 const keySubmitting = ref(false)
 const clearConfirm = ref(false)
 
+const plansByMessage = computed(() => new Map(plans.value.map(row => [row.messageId, row])))
 const sortedMessages = computed(() => sortMessages(messages.value))
 /**
  * 简报只从顶部 `brief()` 展示一次：p1t 起 clearSession 会保留被 daily_brief.message_id
@@ -62,8 +64,9 @@ const sortedMessages = computed(() => sortMessages(messages.value))
  */
 const visibleMessages = computed(() => {
   const briefMessageId = brief.value?.message?.id ?? null
-  if (briefMessageId === null) return sortedMessages.value
-  return sortedMessages.value.filter((message) => message.id !== briefMessageId)
+  return sortedMessages.value
+    .filter(message => message.id !== briefMessageId)
+    .map(message => ({ ...message, card: plansByMessage.value.get(message.id) }))
 })
 const configuredText = computed(() => {
   const status = keyStatus.value
@@ -82,6 +85,14 @@ function close(): void {
   memoryOpen.value = false
   clearConfirm.value = false
 }
+
+function dismissOnBlank(): boolean {
+  if (!open.value) return false
+  close()
+  return true
+}
+
+defineExpose({ dismissOnBlank })
 
 async function send(): Promise<void> {
   if (!canSend.value) return
@@ -106,24 +117,9 @@ async function retryBrief(): Promise<void> {
   await store.refreshBrief()
 }
 
-function confirmAll(): void {
-  void store.confirmPlan()
-}
-
-function confirmStep(stepId: string): void {
-  void store.confirmPlan([stepId])
-}
-
-function cancelStep(stepId: string): void {
-  void store.cancelStep(stepId)
-}
-
-function retryStep(stepId: string): void {
-  void store.retryStep(stepId)
-}
-
-function resend(): void {
-  void store.resendLastMessage()
+function resend(planId: string): void {
+  const request = messages.value.find(row => row.role === 'user' && row.planId === planId)
+  if (request) void store.sendMessage(request.body)
 }
 
 async function submitKey(): Promise<void> {
@@ -194,10 +190,11 @@ onMounted(() => {
       title="AI 助手"
       @click="toggleOpen"
     >
-      <svg class="ai-entry__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M4 5.2h12v8.2H9.4L6.2 16v-2.6H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-        <path d="M7.2 8.6h1.2M9.8 8.6h1.2M12.4 8.6h1.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+      <svg class="ai-entry__icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+        <path d="M10 2C11.4 9 13 10.6 20 12c-7 1.4-8.6 3-10 10C8.6 15 7 13.4 0 12 7 10.6 8.6 9 10 2Z"/>
+        <path d="m19 0 1.3 3.7L24 5l-3.7 1.3L19 10l-1.3-3.7L14 5l3.7-1.3Z"/>
       </svg>
+      AI 助手
     </button>
 
     <aside
@@ -338,8 +335,10 @@ onMounted(() => {
           :data-message-role="message.role"
           :data-request-state="message.requestState"
         >
-          <div class="ai-message__bubble">
+          <div v-if="!message.card || message.body" class="ai-message__bubble">
             <p class="ai-message__body">{{ message.body }}</p>
+            <button v-if="message.retryText" type="button" class="ai-panel__link" :disabled="sending"
+              @click="store.sendMessage(message.retryText)">重新生成</button>
             <div v-if="message.requestState === 'failed'" class="ai-message__failed" data-ai-message-failed>
               <span>请求失败。</span>
               <button
@@ -358,17 +357,17 @@ onMounted(() => {
           </div>
 
           <AiPlanCard
-            v-if="plan !== null && (message.id === plan.messageId || message.planId === plan.id)"
-            :plan="plan"
-            :busy="planBusy"
-            :stale="planStale"
+            v-if="message.card"
+            :plan="message.card"
+            :busy="planBusy || sending"
+            :stale="planStale && actionPlanId === message.card.id"
             :stale-message="planStaleMessage"
-            :error="planError"
-            @confirm-all="confirmAll"
-            @confirm-step="(step) => confirmStep(step.id)"
-            @cancel-step="(step) => cancelStep(step.id)"
-            @retry-step="(step) => retryStep(step.id)"
-            @resend="resend"
+            :error="actionPlanId === message.card.id ? planError : null"
+            @confirm-all="store.confirmPlan(undefined, message.card)"
+            @confirm-step="(step) => store.confirmPlan([step.id], message.card)"
+            @cancel-step="(step) => store.cancelStep(step.id)"
+            @retry-step="(step) => store.retryStep(step.id)"
+            @resend="resend(message.card.id)"
           />
         </article>
 

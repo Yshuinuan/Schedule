@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 400" fill="none">
+  <defs>
+    <path id="line" d="M-20 429C78 385 165 423 241 350S300 277 394 287S441 183 554 183S622 112 725 120S799 75 868 34"/>
+    <g id="layer">
+      <use href="#line"/><use href="#line" y="11"/><use href="#line" y="22"/><use href="#line" y="33"/><use href="#line" y="44"/>
+    </g>
+    <linearGradient id="fade" x1="0" y1="1" x2="1" y2=".5">
+      <stop stop-color="#26343a" stop-opacity="0"/><stop offset="1" stop-color="#26343a" stop-opacity=".12"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#fade)" stroke-width=".8">
+    <use href="#layer"/><use href="#layer" transform="translate(0 66) scale(1 .96)"/>
+    <use href="#layer" transform="translate(0 128) scale(1 .93)"/><use href="#layer" transform="translate(0 185) scale(1 .91)"/>
+    <use href="#layer" transform="translate(0 241) scale(1 .88)"/>
+  </g>
+  <g stroke="#34424a" stroke-opacity=".32">
+    <path d="M532 183h44m-22-22v44m-143 137h16m-8-8v16m291-230h30m-15-15v30"/>
+    <circle cx="554" cy="183" r="10"/><path stroke-dasharray="3 6" d="M419 342L554 183 725 120"/>
+  </g>
+</svg>

@@ -197,7 +197,7 @@ describe('memoryDataSource：place / move / remove', () => {
     const item = await source.createPlainNote({ bodyMd: '跨日' })
     await source.place({ day: TODAY, itemId: item.id, x: 0.2, y: 0.2, w: 0.2, h: 0.2 })
     expect((await source.getBoard(YESTERDAY)).cards).toHaveLength(0)
-    expect((await source.listTray(YESTERDAY)).map((entry) => entry.id)).toEqual([item.id])
+    expect(await source.listTray(YESTERDAY)).toEqual([])
     expect((await source.getBoard(TODAY)).cards).toHaveLength(1)
   })
 })
@@ -407,7 +407,7 @@ describe('memoryDataSource：按日状态 / transition / record / detail', () =>
         effectiveDay: TODAY,
         expectedVersion: 1,
       }),
-    ).rejects.toThrow('独立任务')
+    ).resolves.toMatchObject({ item: { status: 'done' } })
 
     await expect(
       source.record({ itemId: task.id, workDay: TODAY, minutes: null, outcome: '   ' }),

@@ -119,6 +119,7 @@ export function weekdayFullLabel(day: Day): string {
 /** 周视图日期表头文案：`12 月 7 日`；星期另一行。 */
 export function eventTimeLabel(event: FixedEventDto): string {
   if (event.allDay || event.startLocal === null || event.endLocal === null) return '全天'
+  if (event.isPoint) return `◆ ${event.startLocal.slice(11, 16)}`
   return `${event.startLocal.slice(11, 16)} – ${event.endLocal.slice(11, 16)}`
 }
 
@@ -253,6 +254,7 @@ export function indexCalendarRange(range: CalendarRangeDto | null): {
 }
 
 export interface EventFormValues {
+  isPoint?: boolean
   title: string
   eventDay: string
   allDay: boolean
@@ -301,6 +303,9 @@ export function validateEventForm(values: EventFormValues, options: EventFormOpt
   if (!values.allDay) {
     if (!isValidTime(values.startTime)) {
       startError = '开始时间格式应为 HH:mm'
+    } else if (values.isPoint && !dayError) {
+      startLocal = eventDay + "T" + values.startTime
+      endLocal = addMinutesToLocal(startLocal, 1)
     } else if (!isValidTime(values.endTime)) {
       endError = '结束时间格式应为 HH:mm'
     } else {
@@ -327,6 +332,7 @@ export function validateEventForm(values: EventFormValues, options: EventFormOpt
           eventDay,
           title,
           allDay: values.allDay,
+          ...(values.isPoint && !values.allDay ? { isPoint: true } : {}),
           startLocal: values.allDay ? null : startLocal,
           endLocal: values.allDay ? null : endLocal,
         }
@@ -340,6 +346,7 @@ export function eventFormFromDto(event: FixedEventDto): EventFormValues {
     title: event.title,
     eventDay: event.eventDay,
     allDay: event.allDay,
+    ...(event.isPoint ? { isPoint: true } : {}),
     startTime: event.startLocal?.slice(11, 16) ?? '09:00',
     endTime: event.endLocal?.slice(11, 16) ?? '10:00',
   }
@@ -668,7 +675,7 @@ export function freeSegmentsForDay(
   const busy: Array<{ start: number; end: number }> = []
   for (const event of events) {
     if (event.cancelled || event.allDay) continue
-    if (event.startLocal === null || event.endLocal === null) continue
+    if (event.isPoint || event.startLocal === null || event.endLocal === null) continue
     for (const segment of splitLocalRangeByDay(event.startLocal, event.endLocal)) {
       if (segment.day === day) busy.push({ start: segment.startMinutes, end: segment.endMinutes })
     }

@@ -65,6 +65,7 @@ export const CHANNELS = {
   },
   resource: {
     pickAndImport: 'resource.pickAndImport',
+    importDropped: 'resource.importDropped',
     addUrl: 'resource.addUrl',
     list: 'resource.list',
     search: 'resource.search',
@@ -183,6 +184,7 @@ export const ALL_CHANNELS: readonly Channel[] = [
   CHANNELS.document.detail,
   CHANNELS.document.archive,
   CHANNELS.resource.pickAndImport,
+  CHANNELS.resource.importDropped,
   CHANNELS.resource.addUrl,
   CHANNELS.resource.list,
   CHANNELS.resource.search,

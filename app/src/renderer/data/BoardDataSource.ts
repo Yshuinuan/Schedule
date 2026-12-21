@@ -86,7 +86,7 @@ export interface BoardDataSource {
   listArchived(): Promise<ArchivedItemsDto>
   /** 恢复归档项（仅 archived=true）：取消归档；done/cancelled 时状态回 pending，投入与复盘保留。 */
   restore(input: RestoreInput): Promise<RestoreResult>
-  /** 永久删除归档项（仅 archived=true，不可撤销）：级联删除卡片/状态变更/投入；本连带子任务。 */
+  /** 永久删除归档项或指定日期的框内便签（不可撤销）：级联删除卡片/状态变更/投入；本连带子任务。 */
   delete(input: DeleteInput): Promise<void>
   /** 新建 Markdown 文档（不建卡；卡由 placeDocument 建，homeDay=所属白板日）。 */
   documentCreate(input: SaveDocumentInput): Promise<DocumentDto>

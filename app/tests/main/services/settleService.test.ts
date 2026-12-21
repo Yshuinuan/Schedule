@@ -119,15 +119,15 @@ describe('跨日整理：五种 kind 各一条', () => {
       prevAfter.items.find((item) => item.id === fixture.doneTaskId),
     ).toMatchObject({ statusOnDay: 'done' })
 
-    // 未完成 task 回框：带来源日、排在框末；plain 也在框里但来源日为 null。
+    // 未完成 task 回框：带来源日、排在框末；plain 保留在昨天板上，不回框。
     const tray = items.listTray(TEST_DAY)
-    expect(tray.map((item) => item.id)).toEqual([fixture.plainId, fixture.pendingTaskId])
+    expect(tray.map((item) => item.id)).toEqual([fixture.pendingTaskId])
     expect(tray.find((item) => item.id === fixture.pendingTaskId)).toMatchObject({
       kind: 'task',
       returnedFromDay: TEST_DAY_PREV,
     })
     expect(tray.at(-1)?.id).toBe(fixture.pendingTaskId)
-    expect(tray.find((item) => item.id === fixture.plainId)?.returnedFromDay).toBeNull()
+    expect(tray.some(item => item.id === fixture.plainId)).toBe(false)
 
     // 已完成 task 自动归档、不在框内；repeat 不进框。
     expect(tray.map((item) => item.id)).not.toContain(fixture.doneTaskId)

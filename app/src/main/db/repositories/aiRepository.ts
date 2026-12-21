@@ -158,6 +158,20 @@ export function insertAiStep(db: SqliteDatabase, params: InsertStepParams): void
   ).run(params)
 }
 
+export function listAiPlans(db: SqliteDatabase): AiPlanDto[] {
+  const rows = db.prepare('SELECT id, message_id, state, created_at FROM ai_plan ORDER BY rowid').all() as PlanRow[]
+  const steps = db.prepare(`SELECT ${STEP_COLUMNS} FROM ai_step ORDER BY plan_id, ordinal`).all() as StepRow[]
+  const grouped = new Map<string, AiStepDto[]>()
+  for (const step of steps) {
+    const group = grouped.get(step.plan_id) ?? []
+    group.push(mapStepRow(step))
+    grouped.set(step.plan_id, group)
+  }
+  return rows.map(row => ({
+    id: row.id, messageId: row.message_id, state: row.state, steps: grouped.get(row.id) ?? [],
+  }))
+}
+
 export function findAiPlanById(db: SqliteDatabase, planId: string): AiPlanDto | null {
   const row = db
     .prepare('SELECT id, message_id, state, created_at FROM ai_plan WHERE id = ?')

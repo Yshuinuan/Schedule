@@ -168,7 +168,7 @@ describe('decor.list / saveToday：按日版本', () => {
       entries: [entry('big', asset.id, { x: 0.8, y: 0.9, w: 2, h: 2 })],
     })
     expect(clamped).toHaveLength(1)
-    expect(clamped[0]).toMatchObject({ x: 0, y: 0, w: 1, h: 1 })
+    expect(clamped[0]).toMatchObject({ x: .8, y: .9, w: 2, h: 2 })
 
     expect(
       captureAppError(() => decor.saveToday({ entries: [entry('missing', 'no-asset')] })).code,

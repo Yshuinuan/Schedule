@@ -51,6 +51,7 @@ const planStateLabel = computed(() => {
   }
 })
 
+const stepLabels = { pending: '待确认', running: '执行中', done: '已完成', failed: '失败', cancelled: '已取消' }
 const pendingCount = computed(
   () => props.plan.steps.filter((step) => step.state === 'pending').length,
 )
@@ -74,10 +75,11 @@ function stepActionable(step: AiStepDto): boolean {
       <div>
         <p class="ai-plan__title">操作预览</p>
         <p class="ai-plan__summary">
-          {{ pendingCount }} 项待确认 · {{ planStateLabel }}
+          {{ pendingCount ? pendingCount + ' 项待确认' : planStateLabel }}
         </p>
       </div>
       <button
+        v-if="plan.state !== 'done' && plan.state !== 'cancelled'"
         class="ai-plan__confirm"
         data-ai-plan-confirm
         type="button"
@@ -89,7 +91,7 @@ function stepActionable(step: AiStepDto): boolean {
     </header>
 
     <p v-if="stale" class="ai-plan__stale" data-ai-plan-stale>
-      {{ staleMessage ?? '目标已被改动，请重新预览' }}；未执行任何写入，请重新生成预览后再确认。
+      {{ staleMessage ?? '目标已被改动，请重新预览' }}。{{ plan.steps.some(step => step.state === 'done') ? '部分操作已完成，请核对后再继续。' : '未执行任何写入，请重新生成预览后再确认。' }}
       <button class="ai-plan__link" data-ai-stale-resend type="button" @click="emit('resend')">
         重新发送
       </button>
@@ -107,9 +109,9 @@ function stepActionable(step: AiStepDto): boolean {
         :data-step-tool="step.tool"
       >
         <div class="ai-step__header">
-          <span class="ai-step__ordinal">{{ step.ordinal }}</span>
+          <span class="ai-step__ordinal">{{ step.ordinal + 1 }}</span>
           <p class="ai-step__args">{{ step.argsPreview }}</p>
-          <span class="ai-step__state" data-ai-step-state>{{ step.state }}</span>
+          <span v-if="step.state !== 'done' && step.state !== 'cancelled'" class="ai-step__state" data-ai-step-state>{{ stepLabels[step.state] }}</span>
         </div>
 
         <div v-if="stepDescription(step).target !== null" class="ai-step__target" data-ai-step-target>
@@ -173,7 +175,7 @@ function stepActionable(step: AiStepDto): boolean {
               重试
             </button>
           </template>
-          <span v-else class="ai-step__done-note" data-ai-step-done-note>
+          <span v-else class="ai-step__done-note" data-ai-step-done-note data-ai-step-state>
             {{ disabledReason(step) ?? '已处理' }}
           </span>
         </div>
