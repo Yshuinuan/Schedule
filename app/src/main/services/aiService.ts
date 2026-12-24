@@ -86,6 +86,12 @@ const previewClaim = /已生成\s*\d+\s*步待确认操作|确认后才会写库
 const legacyError = /此前的工具调用格式异常，未执行。/g
 /** 旧版把原生工具调用当普通文本落库的残迹（如「[工具调用] query_schedule」），不能再进入上下文。 */
 const legacyToolEcho = /^\[工具调用\]/
+/**
+ * 模型没有调用任何工具，却用文字声称「已执行/已新建/已修改…」。
+ * 实际没有写入任何东西——这种回复既不能落库当成功，也不能直接展示给用户。
+ */
+const executionClaim =
+  /^(?:已执行|已取消|待确认|部分处理)[：:]|^(?:好的[，,。\s]*)?(?:我)?(?:已经|已|刚刚)\s*(?:帮你|为你|给你)?\s*(?:新建|创建|添加|删除|重命名|改名|修改|更新|保存|存入|归档|安排|记录|标记|设置)/
 
 /** 一轮用户请求内允许模型连续「查询 → 看结果 → 再调用」的最多轮数（防止模型反复查同一件事）。 */
 const MAX_TOOL_ROUNDS = 4
@@ -128,6 +134,8 @@ export const AI_SYSTEM_PROMPT = [
   '请求操作时用原生工具调用，不在正文输出工具标记或参数。未确认前不要声称已保存。日期或时段不明确时先询问。',
   '仅处理最后一条用户请求。历史操作只作上下文，不重复创建。不要模拟系统提示、操作预览或确认状态。',
   '需要引用具体事项、日程或资源时，先调用查询工具取得标识（id），再调用写工具；查询结果会返回给你。不要凭空编造 id。',
+  '只有调用工具才会真正产生操作；只回复文字不会新建、修改或删除任何东西。不要回复「已执行」「已新建」「已保存」这类字样——写操作由系统生成待确认计划卡，由用户点击确认。',
+  '历史里带「〔系统记录〕」的句子是系统对过往计划的状态说明，不是你说过的话，不要模仿这种写法。',
   '回答简洁、中文；不要编造工具结果。',
 ].join('\n')
 
@@ -239,7 +247,12 @@ export function createAiService({
       if (message.role === 'user') return message
       const plan = byMessage.get(message.id)
       if (plan) return { ...message, planId: plan.id, body: previewClaim.test(message.body) || message.body === '操作明细见下方卡片。' ? '' : message.body }
-      if (isDsml(message.body) || previewClaim.test(message.body) || legacyToolEcho.test(message.body.trim())) {
+      if (
+        isDsml(message.body) ||
+        previewClaim.test(message.body) ||
+        legacyToolEcho.test(message.body.trim()) ||
+        executionClaim.test(message.body.trim())
+      ) {
         const prior = messages[index - 1]
         const retryText = prior?.role === 'user' && !prior.planId ? prior.body : undefined
         return { ...message, body: '这条回复没有生成有效操作，未写入。', retryText }
@@ -257,13 +270,19 @@ export function createAiService({
       if (message.id !== current.id && message.requestState !== 'done') continue
       const plan = byMessage.get(message.id)
       if (plan) {
-        const labels = { done: '已执行', cancelled: '已取消', pending: '待确认', partial: '部分处理' }
-        history.push({ role: 'assistant', content: labels[plan.state] + '：' + plan.steps.map(step => step.argsPreview).join('、') })
+        const labels = { done: '已完成', cancelled: '已取消', pending: '待用户确认', partial: '部分完成' }
+        history.push({
+          role: 'assistant',
+          content: `〔系统记录〕此前的操作计划（${labels[plan.state]}）：${plan.steps.map(step => step.argsPreview).join('；')}`,
+        })
         continue
       }
       if (
         message.role === 'assistant' &&
-        (isDsml(message.body) || previewClaim.test(message.body) || legacyToolEcho.test(message.body.trim()))
+        (isDsml(message.body) ||
+          previewClaim.test(message.body) ||
+          legacyToolEcho.test(message.body.trim()) ||
+          executionClaim.test(message.body.trim()))
       ) {
         if (messages[index - 1]?.role === 'user' && history.at(-1)?.role === 'user') history.pop()
         continue
@@ -298,6 +317,7 @@ export function createAiService({
     const convo: AiChatMessage[] = [...history]
     const querySummaries: string[] = []
     let lastText = ''
+    let repaired = false
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       // 传快照：适配器/测试记录到的是该轮真实看到的上下文，后续轮次不污染旧快照。
       const completion = await completeWithSanitization([...convo])
@@ -305,7 +325,22 @@ export function createAiService({
       const validated: AiToolCall[] = completion.toolCalls.map((call) =>
         validateToolCall({ callId: call.callId, name: call.name, arguments: call.arguments }),
       )
-      if (validated.length === 0) return { text: completion.text, querySummaries, writes: [] }
+      if (validated.length === 0) {
+        // 模型只回文字却声称「已执行/已新建…」（常见于模仿历史里的计划记录）：没调用工具就没发生任何写入。
+        // 给它一次纠正机会；仍不调用工具则交给 applyCompletion 拒绝，绝不把假成功写进会话。
+        if (!repaired && executionClaim.test(cleanReply(completion.text))) {
+          repaired = true
+          convo.push({ role: 'assistant', content: completion.text })
+          convo.push({
+            role: 'user',
+            content:
+              '（系统提示）你刚才没有调用任何工具，只回复了文字，所以没有任何实际变更。' +
+              '如果用户要求执行操作，请调用对应工具生成待确认计划；如果做不到，请如实说明，不要声称已执行。',
+          })
+          continue
+        }
+        return { text: completion.text, querySummaries, writes: [] }
+      }
 
       const writes: PendingWrite[] = []
       const queries: Array<{ call: AiToolCall; result: unknown }> = []
@@ -346,6 +381,9 @@ export function createAiService({
   ): { replies: ChatMessageDto[]; plan: AiPlanDto | null } {
     const { text, querySummaries, writes } = outcome
     const reply = cleanReply(text)
+    if (!writes.length && executionClaim.test(reply)) {
+      throwAppError('API_FAILED', '模型没有调用工具却声称已执行，未写入任何内容，请重试。', false)
+    }
     if (!writes.length && (previewClaim.test(reply) || (!reply && !querySummaries.length))) {
       throwAppError('API_FAILED', '模型没有返回有效操作，未写入。请重试。', false)
     }
