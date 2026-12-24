@@ -41,6 +41,7 @@ describe('ai.send：查询直接执行', () => {
     h.boards.place({ day: TEST_DAY, itemId: task.id, x: 1, y: 1, w: 2, h: 2 })
 
     h.pushReply('我先看看今天的白板。', [{ name: 'board.get', arguments: { day: TEST_DAY } }])
+    h.pushReply('今天先看「复习第三章」。')
     const result = await h.service.send({ text: '今天板上有什么' })
 
     expect(result.plan).toBeNull()
@@ -49,6 +50,7 @@ describe('ai.send：查询直接执行', () => {
     expect(result.replies[0].role).toBe('assistant')
     expect(result.replies[0].body).toContain('复习第三章')
     expect(result.replies[0].body).toContain('今天板上有 1 张卡')
+    expect(result.replies[0].body).toContain('今天先看「复习第三章」。')
     expect(count('ai_step')).toBe(0)
     expect(count('ai_plan')).toBe(0)
     expect(count('ai_step_op')).toBe(0)

@@ -45,8 +45,8 @@ import {
   upsertDailyBrief,
 } from '../db/repositories/aiRepository'
 import type { Clock } from './clock'
-import { isDsml } from './ai/deepseekCalls'
-import type { AiAdapter, AiChatMessage, AiToolCall, WritePreview } from './ai/types'
+import { isDsml, toolWireName } from './ai/deepseekCalls'
+import type { AiAdapter, AiChatMessage, AiChatToolCall, AiToolCall, WritePreview } from './ai/types'
 import {
   AI_TOOL_DEFINITIONS,
   buildWritePreview,
@@ -83,6 +83,36 @@ import type { ItemActivityService } from './transitionService'
 
 const previewClaim = /已生成\s*\d+\s*步待确认操作|确认后才会写库/
 const legacyError = /此前的工具调用格式异常，未执行。/g
+/** 旧版把原生工具调用当普通文本落库的残迹（如「[工具调用] query_schedule」），不能再进入上下文。 */
+const legacyToolEcho = /^\[工具调用\]/
+
+/** 一轮用户请求内允许模型连续「查询 → 看结果 → 再调用」的最多轮数（防止模型反复查同一件事）。 */
+const MAX_TOOL_ROUNDS = 4
+/** 回传给模型的单次查询结果长度上限（字符），避免超长白板/日历塞爆上下文。 */
+const TOOL_RESULT_LIMIT = 6000
+
+interface PendingWrite {
+  readonly call: AiToolCall
+  readonly argsPreview: string
+  readonly preview: WritePreview
+}
+
+/** 一轮用户消息的最终结果：模型文本、已执行查询摘要、待确认写操作。 */
+interface TurnResult {
+  readonly text: string
+  readonly querySummaries: string[]
+  readonly writes: PendingWrite[]
+}
+
+function toolResultContent(result: unknown): string {
+  let raw: string
+  try {
+    raw = JSON.stringify(result) ?? 'null'
+  } catch {
+    raw = String(result)
+  }
+  return raw.length > TOOL_RESULT_LIMIT ? raw.slice(0, TOOL_RESULT_LIMIT) + '…（已截断）' : raw
+}
 
 function cleanReply(text: string): string {
   return text.replace(legacyError, '').trim()
@@ -96,6 +126,7 @@ export const AI_SYSTEM_PROMPT = [
   '只使用提供的工具；查询类工具可以直接调用，写操作会生成待用户确认的计划。',
   '请求操作时用原生工具调用，不在正文输出工具标记或参数。未确认前不要声称已保存。日期或时段不明确时先询问。',
   '仅处理最后一条用户请求。历史操作只作上下文，不重复创建。不要模拟系统提示、操作预览或确认状态。',
+  '需要引用具体事项、日程或资源时，先调用查询工具取得标识（id），再调用写工具；查询结果会返回给你。不要凭空编造 id。',
   '回答简洁、中文；不要编造工具结果。',
 ].join('\n')
 
@@ -206,7 +237,7 @@ export function createAiService({
       if (message.role === 'user') return message
       const plan = byMessage.get(message.id)
       if (plan) return { ...message, planId: plan.id, body: previewClaim.test(message.body) || message.body === '操作明细见下方卡片。' ? '' : message.body }
-      if (isDsml(message.body) || previewClaim.test(message.body)) {
+      if (isDsml(message.body) || previewClaim.test(message.body) || legacyToolEcho.test(message.body.trim())) {
         const prior = messages[index - 1]
         const retryText = prior?.role === 'user' && !prior.planId ? prior.body : undefined
         return { ...message, body: '这条回复没有生成有效操作，未写入。', retryText }
@@ -228,7 +259,10 @@ export function createAiService({
         history.push({ role: 'assistant', content: labels[plan.state] + '：' + plan.steps.map(step => step.argsPreview).join('、') })
         continue
       }
-      if (message.role === 'assistant' && (isDsml(message.body) || previewClaim.test(message.body))) {
+      if (
+        message.role === 'assistant' &&
+        (isDsml(message.body) || previewClaim.test(message.body) || legacyToolEcho.test(message.body.trim()))
+      ) {
         if (messages[index - 1]?.role === 'user' && history.at(-1)?.role === 'user') history.pop()
         continue
       }
@@ -251,35 +285,65 @@ export function createAiService({
   }
 
   /**
-   * 执行一次模型回复：查询工具立即执行并回填；写工具生成 pending 计划。
+   * 跑一轮用户消息：模型可以连续多轮「查询 → 看结构化结果 → 再调用」。
+   * - 查询工具立即执行，**结构化结果回传模型**（含事项/日程/资源 id），同类摘要去重；
+   * - 一旦出现写工具，立即收束为待确认写操作（不再继续下一轮）；
+   * - 无工具调用时以模型文本收尾；
+   * - 最多 MAX_TOOL_ROUNDS 轮，防止模型反复查同一件事。
+   */
+  async function runToolLoop(history: AiChatMessage[]): Promise<TurnResult> {
+    const ctx = toolContext()
+    const convo: AiChatMessage[] = [...history]
+    const querySummaries: string[] = []
+    let lastText = ''
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+      // 传快照：适配器/测试记录到的是该轮真实看到的上下文，后续轮次不污染旧快照。
+      const completion = await completeWithSanitization([...convo])
+      lastText = completion.text
+      const validated: AiToolCall[] = completion.toolCalls.map((call) =>
+        validateToolCall({ callId: call.callId, name: call.name, arguments: call.arguments }),
+      )
+      if (validated.length === 0) return { text: completion.text, querySummaries, writes: [] }
+
+      const writes: PendingWrite[] = []
+      const queries: Array<{ call: AiToolCall; result: unknown }> = []
+      for (const call of validated) {
+        if (QUERY_TOOL_NAMES.has(call.name)) {
+          const result = executeQueryTool(call.name, call.arguments, ctx)
+          const summary = summarizeToolResult(call.name, result, ctx.today)
+          if (!querySummaries.includes(summary)) querySummaries.push(summary)
+          queries.push({ call, result })
+        } else if (WRITE_TOOL_NAMES.has(call.name)) {
+          const built = buildWritePreview(call.name, call.arguments, ctx)
+          writes.push({ call, ...built })
+        }
+      }
+      if (writes.length > 0) return { text: completion.text, querySummaries, writes }
+
+      // 纯查询：把 assistant 的 tool_calls 与 tool 结果按对话协议回传，让模型基于真实 id 继续。
+      const toolCalls: AiChatToolCall[] = queries.map(({ call }) => ({
+        id: call.callId,
+        name: toolWireName(call.name),
+        arguments: JSON.stringify(call.arguments),
+      }))
+      convo.push({ role: 'assistant', content: '', toolCalls })
+      for (const { call, result } of queries) {
+        convo.push({ role: 'tool', toolCallId: call.callId, content: toolResultContent(result) })
+      }
+    }
+    return { text: lastText, querySummaries, writes: [] }
+  }
+
+  /**
+   * 落库一次用户请求的结果：助手消息 +（有写操作时）pending 计划。
    * @returns 助手消息与计划（无写操作时 plan=null）
    */
   function applyCompletion(
     userMessage: ChatMessageDto,
-    completion: { text: string; toolCalls: readonly AiToolCall[] },
+    outcome: TurnResult,
   ): { replies: ChatMessageDto[]; plan: AiPlanDto | null } {
-    const ctx = toolContext()
-    const validated: AiToolCall[] = completion.toolCalls.map((call) =>
-      validateToolCall({ callId: call.callId, name: call.name, arguments: call.arguments }),
-    )
-
-    const querySummaries: string[] = []
-    const writes: Array<{
-      call: AiToolCall
-      argsPreview: string
-      preview: WritePreview
-    }> = []
-    for (const call of validated) {
-      if (QUERY_TOOL_NAMES.has(call.name)) {
-        const result = executeQueryTool(call.name, call.arguments, ctx)
-        querySummaries.push(summarizeToolResult(call.name, result, ctx.today))
-      } else if (WRITE_TOOL_NAMES.has(call.name)) {
-        const built = buildWritePreview(call.name, call.arguments, ctx)
-        writes.push({ call, ...built })
-      }
-    }
-
-    const reply = cleanReply(completion.text)
+    const { text, querySummaries, writes } = outcome
+    const reply = cleanReply(text)
     if (!writes.length && (previewClaim.test(reply) || (!reply && !querySummaries.length))) {
       throwAppError('API_FAILED', '模型没有返回有效操作，未写入。请重试。', false)
     }
@@ -416,8 +480,8 @@ export function createAiService({
         createdAt: clock.now().toISOString(),
       })
       try {
-        const completion = await completeWithSanitization(historyMessages(userMessage))
-        const { replies, plan } = applyCompletion(userMessage, completion)
+        const outcome = await runToolLoop(historyMessages(userMessage))
+        const { replies, plan } = applyCompletion(userMessage, outcome)
         const updatedUser = findAiMessageById(db, userMessage.id) ?? userMessage
         return { userMessage: updatedUser, replies, plan }
       } catch (error) {
@@ -529,9 +593,8 @@ export function createAiService({
       await requireApiKeyIfNeeded()
       updateAiMessageState(db, message.id, 'pending', null)
       try {
-        const history = historyMessages(message)
-        const completion = await completeWithSanitization(history)
-        const { replies } = applyCompletion(message, completion)
+        const outcome = await runToolLoop(historyMessages(message))
+        const { replies } = applyCompletion(message, outcome)
         return { replies }
       } catch (error) {
         updateAiMessageState(db, message.id, 'failed', null)

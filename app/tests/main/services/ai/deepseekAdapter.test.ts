@@ -46,6 +46,41 @@ describe('DeepSeek 请求与工具回调', () => {
     expect(body).not.toHaveProperty('tools')
     expect(body).not.toHaveProperty('tool_choice')
   })
+
+  it('多轮工具消息按 OpenAI 兼容格式回传（assistant.tool_calls + role=tool）', async () => {
+    let payload: { messages?: unknown[] } = {}
+    const adapter = createDeepSeekAdapter({
+      getApiKey: () => 'test',
+      fetchFn: async (_, init) => {
+        payload = JSON.parse(String(init?.body)) as { messages?: unknown[] }
+        return Response.json({ choices: [{ message: { content: '好的' } }] })
+      },
+    })
+    await adapter.complete({
+      ...input,
+      messages: [
+        { role: 'user', content: '把背单词标记完成' },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'call-1', name: 'board_get', arguments: '{"day":"2026-12-24"}' }],
+        },
+        { role: 'tool', toolCallId: 'call-1', content: '{"items":[{"id":"i1"}]}' },
+      ],
+    })
+    expect(payload.messages).toMatchObject([
+      { role: 'system' },
+      { role: 'user', content: '把背单词标记完成' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'call-1', type: 'function', function: { name: 'board_get', arguments: '{"day":"2026-12-24"}' } },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call-1', content: '{"items":[{"id":"i1"}]}' },
+    ])
+  })
 })
 
 const dsml = `<｜｜DSML｜｜ invoke name="calendar_saveEvent">

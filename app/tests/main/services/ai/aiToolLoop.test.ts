@@ -1,0 +1,92 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { TEST_DAY } from '../../helpers/database'
+import { createAiHarness, type AiHarness } from './testHarness'
+
+/**
+ * 多轮工具循环：查询结果回传模型（含 id），模型可再调用写工具。
+ * 回归：单轮时模型拿到查询结果就收尾，之后每句话都只能复读同一份查询摘要。
+ */
+
+let h: AiHarness
+
+beforeEach(async () => {
+  h = await createAiHarness()
+})
+
+afterEach(() => {
+  h.cleanup()
+})
+
+function seedBoard(): string {
+  const task = h.items.createTask({ title: '背单词' })
+  h.boards.place({ day: TEST_DAY, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
+  return task.id
+}
+
+describe('AI 多轮工具调用', () => {
+  it('查询结果回传模型（含事项 id），下一轮模型可再调写工具并生成计划', async () => {
+    const taskId = seedBoard()
+    h.pushReply('', [{ name: 'board.get', arguments: { day: TEST_DAY } }])
+    h.pushReply('', [
+      { name: 'item.transition', arguments: { itemId: taskId, target: 'done', effectiveDay: TEST_DAY } },
+    ])
+
+    const result = await h.service.send({ text: '把背单词标记完成' })
+
+    expect(result.plan?.steps).toHaveLength(1)
+    expect(result.plan?.steps[0].tool).toBe('item.transition')
+    expect(result.plan?.steps[0].argsPreview).toContain('背单词')
+
+    const second = h.adapterInputs[1]?.messages ?? []
+    expect(second.map(message => message.role)).toEqual(['user', 'assistant', 'tool'])
+    const assistant = second[1]
+    expect(assistant.toolCalls?.map(call => call.name)).toEqual(['board_get'])
+    const tool = second[2]
+    expect(tool.toolCallId).toBe(assistant.toolCalls?.[0]?.id)
+    expect(tool.content).toContain(taskId)
+  })
+
+  it('查询后模型给出普通回答：回复 = 模型文本 + 摘要，不是复读旧回答', async () => {
+    seedBoard()
+    h.pushReply('', [{ name: 'board.get', arguments: { day: TEST_DAY } }])
+    h.pushReply('今天只有「背单词」一张卡。')
+
+    const result = await h.service.send({ text: '查看今天的任务' })
+
+    expect(result.plan).toBeNull()
+    expect(result.replies[0].body).toContain('今天只有「背单词」一张卡。')
+    expect(result.replies[0].body).toContain('今天板上有 1 张卡')
+    expect(h.adapterInputs).toHaveLength(2)
+  })
+
+  it('模型反复只调查询：最多 4 轮后收束，摘要不重复', async () => {
+    seedBoard()
+    for (let i = 0; i < 6; i += 1) {
+      h.pushReply('', [{ name: 'board.get', arguments: { day: TEST_DAY } }])
+    }
+
+    const result = await h.service.send({ text: '看板' })
+
+    expect(h.adapterInputs).toHaveLength(4)
+    expect(result.plan).toBeNull()
+    expect(result.replies[0].body.split('今天板上有')).toHaveLength(2)
+    expect(result.replies[0].body).toContain('背单词')
+  })
+
+  it('旧版「[工具调用]」文本不进模型上下文，也不再当正常回复展示', async () => {
+    h.db
+      .prepare(
+        `INSERT INTO ai_message (id, role, body, request_state, created_at)
+         VALUES ('legacy-1', 'assistant', '[工具调用] query_schedule {"date":"2026-12-22"}', 'done', '2026-12-20T00:00:00.000Z')`,
+      )
+      .run()
+    h.pushReply('好的')
+
+    await h.service.send({ text: '你好' })
+
+    expect(JSON.stringify(h.adapterInputs[0].messages)).not.toContain('query_schedule')
+    const legacy = h.service.state().messages.find(message => message.id === 'legacy-1')
+    expect(legacy?.body).toContain('没有生成有效操作')
+  })
+})

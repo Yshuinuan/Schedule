@@ -1,9 +1,23 @@
 import type { AiToolName } from '../../../shared/api'
 
+/** 发给模型的一次工具调用（回传多轮对话时必须与随后的 tool 消息成对）。 */
+export interface AiChatToolCall {
+  /** 模型给的调用 id（tool 消息用同一个 id 对账）。 */
+  readonly id: string
+  /** 发给模型时的工具名（内部名里的点换成下划线）。 */
+  readonly name: string
+  /** 参数 JSON 文本。 */
+  readonly arguments: string
+}
+
 /** AI 适配器抽象（真实 DeepSeek 与离线 mock 共用；单测全部走 mock，不联网）。 */
 export interface AiChatMessage {
-  readonly role: 'user' | 'assistant'
+  readonly role: 'user' | 'assistant' | 'tool'
   readonly content: string
+  /** assistant 发起的工具调用（多轮查询回传）。 */
+  readonly toolCalls?: readonly AiChatToolCall[]
+  /** role='tool' 时：对应的调用 id。 */
+  readonly toolCallId?: string
 }
 
 /** 工具定义（JSON Schema 形式传给模型；执行侧另有 Zod 校验）。 */

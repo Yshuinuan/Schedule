@@ -9,6 +9,11 @@ export interface DeepSeekCall {
 
 const marker = /<\/?[｜|]{1,2}DSML[｜|]{1,2}/
 
+/** 内部工具名里的点换成下划线（DeepSeek 函数名只允许字母数字/下划线/连字符）。 */
+export function toolWireName(name: string): string {
+  return name.replaceAll('.', '_')
+}
+
 function invalid(): never {
   throwAppError('API_FAILED', 'DeepSeek 返回的工具调用不完整或格式错误，未执行操作，请重新发送', false)
 }

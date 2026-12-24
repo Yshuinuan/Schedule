@@ -1,7 +1,7 @@
 import type { AiToolName } from '../../../shared/api'
 import { AppErrorException, throwAppError } from '../../../shared/validation'
-import { isDsml, readToolCalls, type DeepSeekCall } from './deepseekCalls'
-import type { AiAdapter, AiAdapterInput, AiCompletion } from './types'
+import { isDsml, readToolCalls, toolWireName, type DeepSeekCall } from './deepseekCalls'
+import type { AiAdapter, AiAdapterInput, AiChatMessage, AiCompletion } from './types'
 
 /**
  * 真实 DeepSeek 适配器（OpenAI 兼容 /chat/completions）。
@@ -58,13 +58,31 @@ export function createDeepSeekAdapter({
     // DeepSeek 不接受内部工具名中的点。只允许反查本次请求实际声明的工具。
     const toolNames = new Map<string, AiToolName>()
     const tools = input.tools.map(({ name, description, parameters }) => {
-      const alias = name.replaceAll('.', '_')
+      const alias = toolWireName(name)
       if (!/^[a-zA-Z0-9_-]+$/.test(alias) || toolNames.has(alias)) {
         throwAppError('API_FAILED', 'DeepSeek 工具名称无效或重复', false)
       }
       toolNames.set(alias, name)
       return { type: 'function', function: { name: alias, description, parameters } }
     })
+    // 多轮工具对话：assistant 的 tool_calls 与随后的 tool 消息按 OpenAI 兼容格式原样回传。
+    const toWireMessage = (message: AiChatMessage): Record<string, unknown> => {
+      if (message.role === 'assistant' && (message.toolCalls?.length ?? 0) > 0) {
+        return {
+          role: 'assistant',
+          content: message.content,
+          tool_calls: (message.toolCalls ?? []).map(call => ({
+            id: call.id,
+            type: 'function',
+            function: { name: call.name, arguments: call.arguments },
+          })),
+        }
+      }
+      if (message.role === 'tool') {
+        return { role: 'tool', tool_call_id: message.toolCallId ?? '', content: message.content }
+      }
+      return { role: message.role, content: message.content }
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
@@ -78,7 +96,9 @@ export function createDeepSeekAdapter({
           model,
           messages: [
             { role: 'system', content: input.systemPrompt },
-            ...input.messages.filter(message => message.role !== 'assistant' || !isDsml(message.content)),
+            ...input.messages
+              .filter(message => message.role !== 'assistant' || (message.toolCalls?.length ?? 0) > 0 || !isDsml(message.content))
+              .map(toWireMessage),
           ],
           ...(tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
           temperature: 0.2,
