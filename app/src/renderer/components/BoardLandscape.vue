@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { dayIndex, type skyAtMinute, terrainProfile } from '../lib/landscape'
+import { dayIndex, halftone, type skyAtMinute, terrainProfile } from '../lib/landscape'
 
 const props = defineProps<{
   day: string
@@ -40,6 +40,40 @@ const index = computed(() => dayIndex(props.day))
         <stop offset=".48" stop-color="#607da6" stop-opacity=".72"/>
         <stop offset="1" stop-color="#8cacc6" stop-opacity="0"/>
       </radialGradient>
+      <radialGradient id="land-bleed">
+        <stop stop-color="white" stop-opacity=".29"/>
+        <stop offset=".46" stop-color="white" stop-opacity=".24"/>
+        <stop offset="1" stop-color="white" stop-opacity="0"/>
+      </radialGradient>
+      <mask id="land-print" maskUnits="userSpaceOnUse" x="-110" y="-110" width="220" height="220">
+        <circle r="106" fill="url(#land-bleed)"/>
+        <path v-for="(band,i) in halftone" :key="i" :d="band.path" stroke="white"
+          stroke-linecap="round" :stroke-width="band.sunDiameter" :opacity="band.opacity"/>
+      </mask>
+      <radialGradient id="land-moon-base">
+        <stop stop-color="white" stop-opacity=".32"/>
+        <stop offset=".76" stop-color="white" stop-opacity=".27"/>
+        <stop offset="1" stop-color="white" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="land-limb">
+        <stop offset=".65" stop-color="white"/>
+        <stop offset=".83" stop-color="white" stop-opacity=".83"/>
+        <stop offset="1" stop-color="white" stop-opacity="0"/>
+      </radialGradient>
+      <mask id="land-limb-fade" maskUnits="userSpaceOnUse" x="-84" y="-84" width="168" height="168">
+        <circle r="82" fill="url(#land-limb)"/>
+      </mask>
+      <filter id="land-soft-phase" filterUnits="userSpaceOnUse" x="-92" y="-92" width="184" height="184">
+        <feGaussianBlur stdDeviation="1.6"/>
+      </filter>
+      <mask id="land-moon-print" maskUnits="userSpaceOnUse" x="-84" y="-84" width="168" height="168">
+        <!-- 月牙的亮面靠近外沿，略保留底色和边缘网点。 -->
+        <circle r="82" fill="url(#land-moon-base)"/>
+        <g transform="scale(.88)" stroke="white" stroke-linecap="round">
+          <path v-for="(band,i) in halftone" :key="i" :d="band.path"
+            :stroke-width="band.moonDiameter" :opacity="band.opacity"/>
+        </g>
+      </mask>
       <linearGradient id="land-moon" x1="0" x2=".6" y1="0" y2="1">
         <stop stop-color="white"/>
         <stop offset="1" stop-color="#c7ebff"/>
@@ -54,6 +88,11 @@ const index = computed(() => dayIndex(props.day))
       </g>
     </defs>
     <defs>
+      <mask id="land-stars" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="480">
+        <rect width="1000" height="480" fill="white"/>
+        <circle :transform="light.moon" :opacity="light.moonOpacity" r="84" fill="black"/>
+        <circle :transform="light.sun" :opacity="light.sunOpacity" r="106" fill="black"/>
+      </mask>
       <linearGradient id="land-sun" x1="0" x2="0" y1="0" y2="1">
         <stop :stop-color="light.sunTop"/>
         <stop offset="1" :stop-color="light.sunBase"/>
@@ -66,7 +105,7 @@ const index = computed(() => dayIndex(props.day))
       </g>
       <g v-if="light.night > 0" :opacity="light.night">
         <ellipse cx="735" cy="218" rx="496" ry="219" fill="url(#land-night)"/>
-        <g v-once fill="#f5fcff">
+        <g v-once fill="#f5fcff" mask="url(#land-stars)">
           <circle v-for="([x,y],i) in stars" :key="i" :cx="x" :cy="y" :r="i % 3 ? 1.2 : 2"/>
           <path v-for="(p,i) in ['517 176','778 129','939 154','591 82']" :key="p"
             :transform="'translate(' + p + ') scale(' + (i % 2 ? .85 : .6) + ')'"
@@ -77,12 +116,16 @@ const index = computed(() => dayIndex(props.day))
         :opacity="light.twilight" fill="url(#land-dusk)"/>
       <g v-if="light.sunOpacity > 0" :transform="light.sun" :opacity="light.sunOpacity">
         <use href="#land-orbit" color="#657379" opacity=".56"/>
-        <circle r="106" fill="url(#land-sun)"/>
+        <circle r="106" fill="url(#land-sun)" mask="url(#land-print)"/>
       </g>
       <g v-if="light.moonOpacity > 0" :transform="light.moon" :opacity="light.moonOpacity">
-        <use href="#land-orbit" color="#496484" opacity=".7" transform="scale(.86)"/>
-        <circle r="82" fill="url(#land-earthshine)" stroke="#e3f5ff" stroke-width=".9"/>
-        <path :d="moonPath" fill="url(#land-moon)"/>
+        <use href="#land-orbit" color="#496484" opacity=".24" transform="scale(.86)"/>
+        <g mask="url(#land-moon-print)">
+          <g mask="url(#land-limb-fade)">
+            <circle r="82" fill="url(#land-earthshine)"/>
+            <path :d="moonPath" fill="url(#land-moon)" filter="url(#land-soft-phase)"/>
+          </g>
+        </g>
       </g>
     </g>
     <g v-once>
@@ -109,5 +152,4 @@ const index = computed(() => dayIndex(props.day))
   font-family: var(--font-mono);
   mask-image: linear-gradient(90deg, transparent, #000 36%);
 }
-.landscape.is-subtle { opacity: .28; }
 </style>

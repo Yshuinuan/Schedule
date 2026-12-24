@@ -17,12 +17,17 @@ describe('白板任务快捷菜单', () => {
       const note = app.get('.board__card-slot .note--plain')
       await note.trigger('contextmenu')
       expect(note.find('button').exists()).toBe(false)
+      await app.get('[data-task-option="修改内容"]').trigger('click')
+      await app.get('[data-edit-body]').setValue('普通纸面新正文')
+      await app.get('[data-note-edit]').trigger('submit')
+      await flushPromises()
+      expect(note.text()).toContain('普通纸面新正文')
       expect(app.find('[data-task-menu]').exists()).toBe(false)
       const task = app.get('.board__card-slot .note--task')
       await task.get('[data-task-expand]').trigger('click')
       expect(app.find('[data-detail-panel]').exists()).toBe(false)
       expect(app.findAll('[data-task-option]').map(row => row.attributes('data-task-option'))).toEqual([
-        '优先级', '期限', '关联资源', '安排到日历', '状态', '记录投入', '复盘',
+        '修改内容', '优先级', '期限', '关联资源', '安排到日历', '状态', '记录投入', '复盘',
       ])
       await app.get('[data-task-option="优先级"]').trigger('click')
       await flushPromises()

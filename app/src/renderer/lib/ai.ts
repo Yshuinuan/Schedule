@@ -7,6 +7,7 @@ const FIELD_LABELS: Record<string, string> = {
   bodyMd: '正文',
   status: '状态',
   dueDay: '截止',
+  dueTime: '截止时刻',
   priority: '优先级',
   estimateMin: '预计',
   effectiveDay: '日期',

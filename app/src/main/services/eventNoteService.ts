@@ -9,7 +9,7 @@ import {
   insertEventNote,
   listNotesForEvent,
 } from '../db/repositories/eventNoteRepository'
-import { findItemById } from '../db/repositories/itemRepository'
+import { findItemById, linkCandidates } from '../db/repositories/itemRepository'
 import type { Clock } from './clock'
 import { createLinkedItemWithinTransaction } from './itemService'
 
@@ -22,6 +22,8 @@ import { createLinkedItemWithinTransaction } from './itemService'
  */
 
 export interface EventNoteService {
+  linkCandidates(input: { query: string }): ItemDto[]
+  linkNote(input: { eventId: string; itemId: string }): void
   linkedNotes(input: { eventId: string }): LinkedNotesDto
   createLinkedNote(input: CreateLinkedNoteInput): ItemDto
   unlinkNote(input: { eventId: string; itemId: string }): void
@@ -40,6 +42,21 @@ export function createEventNoteService({ db, clock }: EventNoteServiceDeps): Eve
   }
 
   return {
+    linkCandidates({ query }) {
+      return linkCandidates(db, query)
+    },
+    linkNote({ eventId, itemId }) {
+      withImmediateTransaction(db, () => {
+        requireEvent(eventId)
+        const note = findItemById(db, itemId)
+        if (!note || note.archived || !['plain', 'task'].includes(note.kind)) {
+          throwAppError('INVALID_INPUT', '请选择未归档的普通便签或独立任务', false)
+        }
+        if (note.linkedEventId === eventId) return
+        if (note.linkedEventId) throwAppError('INVALID_INPUT', '便签已关联其他日程，请先解除原关联', false)
+        insertEventNote(db, eventId, itemId, clock.now().toISOString())
+      })
+    },
     linkedNotes(input) {
       requireEvent(input.eventId)
       // 原样返回（含 archived=true 的便签）：联建关系与归档状态无关。

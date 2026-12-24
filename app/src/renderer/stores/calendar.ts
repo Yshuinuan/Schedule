@@ -1,3 +1,4 @@
+import { expandCourse } from '../../shared/courses'
 /**
  * 日历页唯一状态源：周/月视图、当前期间、区间数据、日程表单/编辑状态。
  *
@@ -267,7 +268,7 @@ export const useCalendarStore = defineStore('calendar', () => {
     void load()
   }
 
-  /** 双击日期跳白板前把日历锚点留在该日，返回日历时仍停在原期间。 */
+  /** 跳白板前把日历锚点留在该日，返回日历时仍停在原期间。 */
   function focusDay(day: Day): void {
     anchorDay.value = day
   }
@@ -337,13 +338,18 @@ export const useCalendarStore = defineStore('calendar', () => {
   }
 
   /** 解除联建：只解除关联，便签仍在便签框/板上。 */
-  async function unlinkLinkedNote(itemId: string): Promise<boolean> {
+  async function linkChoices(query: string) {
+    return dataSource.linkCandidates({ query })
+  }
+
+  async function changeLink(itemId: string, add: boolean): Promise<boolean> {
     if (editingEvent.value === null) return false
     const eventId = editingEvent.value.id
     linkedNotesSaving.value = true
     linkedNotesError.value = null
     try {
-      await dataSource.unlinkNote({ eventId, itemId })
+      if (add) await dataSource.linkNote({eventId, itemId})
+      else await dataSource.unlinkNote({ eventId, itemId })
       await loadLinkedNotes(eventId)
       return true
     } catch (caught) {
@@ -355,6 +361,20 @@ export const useCalendarStore = defineStore('calendar', () => {
   }
 
   /** 保存日程：新建无 id；改期/改时间带 id + expectedVersion。成功后重拉区间。 */
+  async function recognizeCourses(request: import('../../shared/courses').CourseRequest) {
+    if (!dataSource.recognizeCourses) throw new Error('请在桌面应用中使用 DeepSeek 课表识别')
+    return dataSource.recognizeCourses(request)
+  }
+
+  async function importCourses(input: import('../../shared/courses').CourseImport) {
+    if (!dataSource.importCourses) throw new Error('当前环境不支持课程导入')
+    const result = await dataSource.importCourses(input)
+    if (!input.rows.some(row => expandCourse(input.monday, row).some(slot =>
+      slot.eventDay >= queryRange.value.startDay && slot.eventDay <= queryRange.value.endDay))) focusDay(result.firstDay)
+    await load()
+    return result
+  }
+
   async function saveEvent(input: SaveEventInput): Promise<boolean> {
     saving.value = true
     error.value = null
@@ -600,7 +620,11 @@ export const useCalendarStore = defineStore('calendar', () => {
     closeEditor,
     loadLinkedNotes,
     createLinkedNote,
-    unlinkLinkedNote,
+    linkChoices,
+    linkExistingNote: (id: string) => changeLink(id, true),
+    unlinkLinkedNote: (id: string) => changeLink(id, false),
+    recognizeCourses,
+    importCourses,
     saveEvent,
     createEventSeries,
     skipEventOccurrence,

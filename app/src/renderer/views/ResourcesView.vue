@@ -23,11 +23,13 @@ import {
   splitSnippet,
 } from '../lib/resource'
 import { useResourcesStore } from '../stores/resources'
+import { useResourceExport } from '../composables/useResourceExport'
 import { useBoardStore } from '../stores/board'
 
 const props = defineProps<{ active: boolean }>()
 
 const store = useResourcesStore()
+const { exporting, exportResource, exportMessage, exportFailed } = useResourceExport()
 const board = useBoardStore()
 const {
   filter,
@@ -231,8 +233,11 @@ async function confirmReference(day: string): Promise<void> {
         </div>
       </div>
 
+      <p v-if="exportMessage" role="status" :class="exportFailed ? 'resources__error' : 'resources__notice is-success'">
+        {{ exportMessage }}
+      </p>
       <p
-        v-if="notice !== null"
+        v-else-if="notice !== null"
         class="resources__notice"
         :class="`is-${noticeTone}`"
         data-resource-notice
@@ -320,6 +325,11 @@ async function confirmReference(day: string): Promise<void> {
               @click="store.openResource(row.resource)"
             >
               {{ row.resource.kind === 'file' ? '打开副本' : '打开链接' }}
+            </button>
+            <button class="resource-row__action" data-resource-export type="button"
+              :aria-label="'导出 ' + row.resource.name" :disabled="exporting !== null"
+              @click="exportResource(row.resource)">
+              {{ exporting === row.resource.id ? '导出中' : '导出' }}
             </button>
             <button class="resource-row__action" data-resource-link type="button" @click="link(row.resource)">
               关联

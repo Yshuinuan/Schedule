@@ -10,14 +10,16 @@ import { memoryClearConfirmText } from '../lib/ai'
 import { useAiStore } from '../stores/ai'
 import { useBackgroundStore } from '../stores/background'
 import { usePageStore } from '../stores/page'
+import { useGuideStore } from '../stores/guide'
 
 const page = usePageStore()
+const guide = useGuideStore()
 const background = useBackgroundStore()
 const ai = useAiStore()
 const { presets, defaultPresetId, presetsLoading } = storeToRefs(background)
 const { memories, memoryBusy, error: aiError } = storeToRefs(ai)
 
-const category = ref<'board' | 'ai'>('board')
+const category = ref<'board' | 'ai' | 'general'>('board')
 
 /* ----------------------------- 白板：默认分区 ----------------------------- */
 const selectedPreset = ref('')
@@ -138,6 +140,8 @@ onMounted(() => {
 
       <div class="settings__layout">
         <nav class="settings__nav" aria-label="设置分类">
+          <button class="settings__nav-item" :class="{ 'is-active':category === 'general' }"
+            type="button" data-settings-category="general" @click="category = 'general'">常规</button>
           <button
             class="settings__nav-item"
             :class="{ 'is-active': category === 'board' }"
@@ -221,6 +225,22 @@ onMounted(() => {
             </button>
           </div>
 
+          <div v-else-if="category === 'general'" data-settings-general>
+            <h2 class="settings__title">常规</h2>
+            <label class="appearance-option">
+              <input type="checkbox" data-close-to-tray :checked="background.closeToTray"
+                :disabled="presetsLoading || background.traySaving"
+                @change="background.setCloseToTray(($event.target as HTMLInputElement).checked)" />
+              关闭窗口时最小化到系统托盘
+            </label>
+            <p class="settings__hint">开启后，点击右上角的 × 会隐藏窗口，番茄钟继续运行。单击托盘图标恢复窗口，右键选择「退出日程记录」可彻底退出。</p>
+            <p v-if="background.trayError" class="settings__error" role="alert">{{ background.trayError }}</p>
+            <h2 class="settings__title" style="margin-top:28px">使用帮助</h2>
+            <p class="settings__hint">按 F1 查看当前功能的图文说明。练习用的便签不会保存到白板。</p>
+            <button class="settings__button" type="button" data-replay-tour @click="guide.tour()">重温新手引导</button>
+            <button class="settings__button" type="button" @click="guide.manual('board')">使用手册</button>
+            <button class="settings__button" type="button" @click="guide.manual('changes')">最近更新</button>
+          </div>
           <div v-else data-settings-ai>
             <h2 class="settings__title">AI 助手 · 长期记忆</h2>
             <p class="settings__hint">

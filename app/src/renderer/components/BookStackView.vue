@@ -33,6 +33,7 @@ const emit = defineEmits<{
   close: []
   startDrag: [child: ItemDto, event: PointerEvent]
   openDetail: [child: ItemDto, event?: MouseEvent, mode?: string]
+  bookMenu: [book: BookSummaryDto, event: MouseEvent]
   addChild: [title: string]
   confirm: [confirmedRemaining: number]
   restore: []
@@ -136,7 +137,8 @@ function closeConfirm(): void {
           />
         </svg>
       </button>
-      <div class="book-view__heading">
+      <div class="book-view__heading" :title="readonly ? undefined : '右键修改便签本'"
+        @contextmenu.prevent.stop="!readonly && emit('bookMenu', book, $event)">
         <h3 class="book-view__title" data-book-view-title>{{ book.title }}</h3>
         <p class="book-view__sub">
           <span class="book-view__progress" data-book-view-progress>完成 {{ progress }}</span>
@@ -145,6 +147,7 @@ function closeConfirm(): void {
       </div>
     </header>
 
+    <p v-if="book.bodyMd" class="book-view__description" @contextmenu.prevent.stop="!readonly && emit('bookMenu', book, $event)">{{ book.bodyMd }}</p>
     <p v-if="readonly" class="book-view__readonly" data-book-readonly>已归档 · 只读</p>
 
     <div class="book-view__archive" :data-book-archive-actions="readonly || undefined">
@@ -223,6 +226,7 @@ function closeConfirm(): void {
           type="button"
           @pointerdown.stop
           @click="onStripClick(child)"
+          @contextmenu.prevent.stop="!readonly && emit('openDetail', child, $event)"
         >
           <span class="book-stack__strip-title">{{ child.title }}</span>
           <span class="book-stack__strip-status">{{ statusLabel(child.status) }}</span>
@@ -350,6 +354,7 @@ function closeConfirm(): void {
   min-width: 0;
 }
 
+.book-view__description { white-space:pre-wrap; overflow-wrap:anywhere; max-height:7em; overflow:auto; flex-shrink:0; margin:4px 0; font-size:13px; }
 .book-view__title {
   margin: 0;
   overflow: hidden;

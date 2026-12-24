@@ -174,6 +174,7 @@ function listDeadlines(
   return items.map((item) => ({
     itemId: item.id,
     dueDay: item.dueDay,
+    ...(item.dueTime ? { dueTime: item.dueTime } : {}),
     title: item.title,
     kind: item.kind as ItemKind,
     statusOnDay: foldStatusOnDay(
@@ -212,12 +213,17 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
         // 块按实际时间交集查：区间 = [startDay 00:00, endDay+1 00:00)；跨日块两天都命中。
         const rangeStartLocal = `${startDay}T00:00`
         const rangeEndLocal = `${endDayExclusive}T00:00`
+        const blocks = listPlanBlocksInTimeRange(db, rangeStartLocal, rangeEndLocal)
+        const titles = blocks.length ? db.prepare(
+          'SELECT id, title FROM item WHERE id IN (SELECT value FROM json_each(?))',
+        ).all(JSON.stringify([...new Set(blocks.map(block => block.itemId))])) as {id: string; title: string}[] : []
         return {
           startDay,
           endDay,
           events: listFixedEventsInRange(db, startDay, endDayExclusive),
           deadlines: listDeadlines(db, startDay, endDayExclusive),
-          blocks: listPlanBlocksInTimeRange(db, rangeStartLocal, rangeEndLocal),
+          blocks,
+          ...(titles.length ? { blockTitles: Object.fromEntries(titles.map(row => [row.id, row.title])) } : {}),
         }
       })
     },
@@ -267,7 +273,11 @@ export function createCalendarService({ db }: CalendarServiceDeps): CalendarServ
 
         // 单次日程改期时 origin_day 跟随 event_day；波 2 的重复实例保留生成键原发生日。
         const originDay = existing.seriesId === null ? eventDay : existing.originDay
+        if (existing.course && (allDay || input.isPoint)) {
+          throwAppError('INVALID_INPUT', '课程必须有上课和下课时间')
+        }
         const updatedRows = updateFixedEvent(db, {
+          course: existing.course ? input.course ?? existing.course : undefined,
           id: existing.id,
           originDay,
           title,

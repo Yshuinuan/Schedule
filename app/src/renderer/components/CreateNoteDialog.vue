@@ -100,6 +100,7 @@ const type = ref<NoteType>(props.initialType ?? typeOptions.value[0] ?? 'plain')
 const body = ref('')
 const title = ref('')
 const dueDay = ref('')
+const dueTime = ref('')
 const estimateMin = ref<string | number>('')
 const priority = ref(0)
 const quickList = ref('')
@@ -127,6 +128,7 @@ const taskForm = computed(() =>
     title: title.value,
     bodyMd: body.value,
     dueDay: dueDay.value,
+    dueTime: dueDay.value ? dueTime.value : undefined,
     estimateMin: estimateMin.value,
     priority: priority.value,
   }),
@@ -797,10 +799,16 @@ function onKeydown(event: KeyboardEvent): void {
                       class="create-dialog__clear"
                       data-clear-due
                       type="button"
-                      @click="dueDay = ''"
+                      @click="dueDay = ''; dueTime = ''"
                     >
                       清空
                     </button>
+                  </div>
+                  <div v-if="type === 'task' && dueDay" class="create-dialog__inline due-clock">
+                    <label for="create-due-time">截止时刻</label>
+                    <input id="create-due-time" type="time" v-model="dueTime" class="create-dialog__input create-dialog__input--single" />
+                    <button v-if="dueTime" type="button" class="create-dialog__clear" @click="dueTime = ''">改为全天</button>
+                    <span v-else>可选，留空全天</span>
                   </div>
                   <p
                     v-if="dueDayError"
@@ -886,8 +894,8 @@ function onKeydown(event: KeyboardEvent): void {
       </div>
 
       <footer class="create-dialog__footer">
-        <label v-if="type === 'plain' || type === 'task'" class="create-dialog__checkbox place-today" title="直接放到当前日期的白板上">
-          <input v-model="onBoard" data-place-today type="checkbox" /> 当日
+        <label v-if="type === 'plain' || type === 'task'" class="create-dialog__checkbox place-today" title="直接放到今天的白板上">
+          <input v-model="onBoard" data-place-today type="checkbox" /> 今天上板
         </label>
         <p class="create-dialog__hint" :class="{ 'is-warning': !canCreate && !saving }">
           <template v-if="saving">正在创建…</template>
@@ -1373,4 +1381,6 @@ function onKeydown(event: KeyboardEvent): void {
 .place-today { white-space:nowrap; cursor:pointer; }
 .place-today input { accent-color:#22272a; }
 .enter-key { font:600 11px var(--font-mono); border:1px solid currentColor; border-radius:2px; padding:1px 4px; opacity:.78; margin-left:4px; }
+.due-clock { margin-top:6px; font-size:12px; color:var(--color-muted); flex-wrap:wrap; }
+.due-clock .create-dialog__input { flex:0 1 102px; min-width:90px; }
 </style>

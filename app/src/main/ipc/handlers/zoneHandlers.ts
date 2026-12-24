@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { CHANNELS } from '../../../shared/channels'
 import type { PresetService } from '../../services/presetService'
+import type { TrayPreference } from '../../lifecycle/tray'
 import type { SettingsService } from '../../services/settingsService'
 import type { ZoneService } from '../../services/zoneService'
 import { registerHandler } from '../router'
@@ -34,9 +35,10 @@ export function registerPresetHandlers(presetService: PresetService): void {
   )
 }
 
-/** `settings.*`：D1 只有默认预设（只影响尚未建立的白板）。 */
-export function registerSettingsHandlers(settingsService: SettingsService): void {
-  registerHandler(CHANNELS.settings.get, z.void(), () => settingsService.get())
+/** 本机窗口行为与白板默认分区。 */
+export function registerSettingsHandlers(settingsService: SettingsService, tray: TrayPreference): void {
+  registerHandler(CHANNELS.settings.get, z.void(), () => ({ ...settingsService.get(), closeToTray:tray.enabled }))
+  registerHandler(CHANNELS.settings.setCloseToTray, z.boolean(), enabled => tray.setEnabled(enabled))
   registerHandler(CHANNELS.settings.setDefaultPreset, settingsSetDefaultPresetSchema, (input) =>
     settingsService.setDefaultPreset(input),
   )

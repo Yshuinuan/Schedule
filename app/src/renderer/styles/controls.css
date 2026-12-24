@@ -56,12 +56,14 @@
   background: var(--signal);
 }
 .app-shell :is(.tool-dock,.calendar-dock) > button:first-child:hover svg { color: inherit; }
+.app-shell .tool-dock__button.is-drop-target {
+  transform: none;
+  transition-duration: 70ms;
+}
 .app-shell :is(.tool-dock,.calendar-dock) > button:first-child:focus-visible { outline-color:var(--signal); outline-offset:-4px; }
 .tray-number { color:#667176; font: 12px var(--font-mono); padding-left: 8px; border-left:1px solid #939a9d72; }
 .is-active .tray-number { color:inherit; }
 .tool-dock__icon, .calendar-dock__icon { width: 22px; height: 22px; }
-.calendar-dock__button:nth-child(n + 3) { width: 46px; padding: 0; }
-.calendar-dock__button:last-child { margin-left: -9px; }
 .calendar-dock__button:not(:first-child) .calendar-dock__tip {
   position: absolute;
   bottom: calc(100% + 10px);

@@ -34,8 +34,10 @@ import type {
   RestoreResult,
   SaveDocumentInput,
   SeriesDto,
+  UpdateTaskRuleInput,
   TransitionInput,
   TransitionResult,
+  UpdateContentInput,
   UpdateDeadlineInput,
   WorkLogInput,
 } from '../../shared/api'
@@ -48,7 +50,7 @@ export interface BoardDataSource {
   createPlainNote(input: CreatePlainNoteInput): Promise<ItemDto>
   /** 新建独立任务（kind='task'），返回事项；新事项进入当前日便签框末位。 */
   createTask(input: CreateTaskInput): Promise<ItemDto>
-  /** 该日便签框内容：不在该日板上、未归档，按 trayOrder 排序。 */
+  /** 便签框按 trayOrder 排序。独立任务回框后可同时保留历史板卡。 */
   listTray(day: Day): Promise<ItemDto[]>
   /** 该日白板视图数据：卡片（zOrder, id 排序）+ 事项（含按日状态）。 */
   getBoard(day: Day): Promise<BoardViewData>
@@ -68,6 +70,7 @@ export interface BoardDataSource {
   detail(itemId: string): Promise<ItemDetailDto>
   /** 任务端改/清期限（只改 dueDay，不动状态/归档/排期）。 */
   updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto>
+  updateContent(input: UpdateContentInput): Promise<ItemDto>
   /** 新建便签本（可带快速列表子任务），返回本汇总。 */
   createBook(input: CreateBookInput): Promise<BookSummaryDto>
   /** 给本追加一个子任务。 */
@@ -79,6 +82,7 @@ export interface BoardDataSource {
   /** 整本确认归档；`confirmedRemaining` 与服务端重算不一致时按 STALE_VERSION 拒绝。 */
   confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto>
   /** 新建重复规则；成功返回序列（含规则标签）。当天实例由数据层在访问板面时物化。 */
+  updateTaskRule(input: UpdateTaskRuleInput): Promise<Day>
   createRepeat(input: CreateRepeatInput): Promise<SeriesDto>
   /** 删除某一次重复实例（保留屏蔽键，后续仍按规则出现）。 */
   skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void>

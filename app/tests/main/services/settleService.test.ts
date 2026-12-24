@@ -103,16 +103,20 @@ describe('跨日整理：五种 kind 各一条', () => {
     // 访问「今天」触发整理。
     boards.get(TEST_DAY)
 
-    // 昨天板：只剩 repeat（z0，物化时最先入板）、已完成 task、plain；5 → 3 张卡。
+    // 原有五张卡全部保留，顺序不变。
     const prevAfter = boards.get(TEST_DAY_PREV)
     expect(prevAfter.cards.map((card) => card.itemId)).toEqual([
       fixture.repeatId,
+      fixture.pendingTaskId,
       fixture.doneTaskId,
+      fixture.childId,
       fixture.plainId,
     ])
     expect(prevAfter.items.map((item) => item.id)).toEqual([
       fixture.repeatId,
+      fixture.pendingTaskId,
       fixture.doneTaskId,
+      fixture.childId,
       fixture.plainId,
     ])
     expect(
@@ -133,11 +137,12 @@ describe('跨日整理：五种 kind 各一条', () => {
     expect(tray.map((item) => item.id)).not.toContain(fixture.doneTaskId)
     expect(tray.every((item) => item.kind !== 'repeat')).toBe(true)
 
-    // child 回到本内（detail 仍含它）；卡片已从昨天板删除。
+    // 子任务仍在原本内，历史卡不变，不会变成独立任务。
     expect(books.detail(fixture.bookId).children.map((child) => child.id)).toEqual([
       fixture.childId,
     ])
-    expect(prevAfter.cards.map((card) => card.itemId)).not.toContain(fixture.childId)
+    expect(prevAfter.cards.map((card) => card.itemId)).toContain(fixture.childId)
+    expect(tray.map(item => item.id)).not.toContain(fixture.childId)
 
     // 每板只整理一次：closed_at 已写。
     const boardRow = temp.db
@@ -204,7 +209,7 @@ describe('跨日整理：五种 kind 各一条', () => {
 })
 
 describe('来源日取最近一次 / 再次跨日', () => {
-  it('同一任务在两个未整理旧板上：来源日取较近的那天，两张旧卡都删除', () => {
+  it('同一任务在两个未整理旧板上：来源日取较近的那天，保留两张旧卡，只回框一次', () => {
     const olderDay = '2026-12-08'
     const task = items.createTask({ title: '连续两天没做完' })
     boards.place({ day: olderDay, itemId: task.id, x: 0.1, y: 0.1, w: 0.2, h: 0.2 })
@@ -215,8 +220,9 @@ describe('来源日取最近一次 / 再次跨日', () => {
     expect(items.listTray(TEST_DAY).find((item) => item.id === task.id)).toMatchObject({
       returnedFromDay: TEST_DAY_PREV, // 12-09 比 12-08 更近
     })
-    expect(boards.get(olderDay).cards).toHaveLength(0)
-    expect(boards.get(TEST_DAY_PREV).cards).toHaveLength(0)
+    expect(boards.get(olderDay).cards).toMatchObject([{ itemId: task.id, x: .1 }])
+    expect(boards.get(TEST_DAY_PREV).cards).toMatchObject([{ itemId: task.id, x: .2 }])
+    expect(items.listTray(TEST_DAY)).toHaveLength(1)
   })
 
   it('回框后再放上今天的板、再次跨日：行为一致且来源日更新为今天', () => {
@@ -235,11 +241,41 @@ describe('来源日取最近一次 / 再次跨日', () => {
     temp.clock.setInstant(new Date(2026, 11, 11, 10, 0, 0))
     boards.get(TEST_DAY_NEXT)
 
-    expect(boards.get(TEST_DAY).cards).toHaveLength(0)
+    expect(boards.get(TEST_DAY).cards).toHaveLength(1)
     const tray = items.listTray(TEST_DAY_NEXT)
     expect(tray.find((item) => item.id === task.id)).toMatchObject({
       returnedFromDay: TEST_DAY, // 最近一次来源日更新为今天（12-10）
     })
     expect(tray.at(-1)?.id).toBe(task.id)
+  })
+
+  it('部分完成后次日继续做，保留原位置和当日状态，完成后不再回框', () => {
+    const task = items.createTask({ title: '跨天报告', dueDay: TEST_DAY_NEXT })
+    const card = boards.place({ day: TEST_DAY_PREV, itemId: task.id, x: .31, y: .21, w: .3, h: .22 })
+    activity.transition({ itemId: task.id, target: 'in_progress', effectiveDay: TEST_DAY_PREV, expectedVersion: task.version })
+    boards.get(TEST_DAY)
+    const [returned] = items.listTray(TEST_DAY)
+    expect(returned).toMatchObject({ id: task.id, status: 'in_progress', dueDay: TEST_DAY_NEXT })
+    expect(boards.get(TEST_DAY_PREV).cards).toEqual([card])
+    boards.place({ day: TEST_DAY, itemId: task.id, x: .6, y: .5, w: .25, h: .3 })
+    expect(items.listTray(TEST_DAY)).toEqual([])
+    activity.transition({ itemId: task.id, target: 'done', effectiveDay: TEST_DAY, expectedVersion: returned.version })
+    temp.clock.setInstant(new Date(2026, 11, 11, 10))
+    boards.get(TEST_DAY_NEXT)
+    expect(items.listTray(TEST_DAY_NEXT)).toEqual([])
+    expect(boards.get(TEST_DAY_PREV).items).toMatchObject([{ id: task.id, statusOnDay: 'in_progress' }])
+    expect(boards.get(TEST_DAY).items).toMatchObject([{ id: task.id, statusOnDay: 'done' }])
+  })
+
+  it('预先排在未来白板上的任务保留旧卡，不会提前回框；手动收回未来卡后可以再次排期', () => {
+    const task = items.createTask({ title: '已安排' })
+    for (const day of [TEST_DAY_PREV, TEST_DAY_NEXT]) {
+      boards.place({ day, itemId: task.id, x: .1, y: .1, w: .2, h: .2 })
+    }
+    boards.get(TEST_DAY)
+    expect(items.listTray(TEST_DAY)).toEqual([])
+    boards.remove({ day: TEST_DAY_NEXT, itemId: task.id })
+    expect(items.listTray(TEST_DAY)).toMatchObject([{ id: task.id }])
+    expect(boards.get(TEST_DAY_PREV).cards).toHaveLength(1)
   })
 })

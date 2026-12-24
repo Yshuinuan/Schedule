@@ -15,6 +15,9 @@ import type { CreateLinkedNoteInput, SaveEventInput } from '../shared/api'
 import { useBoardStore } from './stores/board'
 import { useCalendarStore } from './stores/calendar'
 import { usePageStore } from './stores/page'
+import { useGuideStore } from './stores/guide'
+import { contextTopic } from './guide/context'
+import GuideLayer from './guide/GuideLayer.vue'
 
 const shell = ref<HTMLElement>()
 const boardView = ref<InstanceType<typeof BoardView>>()
@@ -85,7 +88,14 @@ function imported(event: Event) {
     noticeTimer = setTimeout(() => { importMessage.value = '' }, 4500)
   }
 }
+const guide = useGuideStore()
+function helpKey(event: KeyboardEvent) {
+  if (event.key !== 'F1' || event.isComposing) return
+  event.preventDefault()
+  if (!guide.mode && !board.dragState) guide.manual(contextTopic(page.currentPage))
+}
 onMounted(() => {
+  window.addEventListener('keydown', helpKey, true)
   window.addEventListener('resource-import', imported)
   if (!shell.value || !tools.value) return
   if (typeof ResizeObserver !== 'undefined') {
@@ -103,6 +113,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', helpKey, true)
   window.removeEventListener('resource-import', imported)
   clearTimeout(noticeTimer)
   sizeObserver?.disconnect()
@@ -162,7 +173,7 @@ async function onEditorSave(input: SaveEventInput): Promise<void> {
 async function onEditorDelete(): Promise<void> {
   if (editingEvent.value === null) return
   await calendar.deleteEvent(editingEvent.value)
-  if (board.currentDay !== '') await calendar.loadBoardDay(board.currentDay)
+  await syncNotes()
 }
 
 async function onEditorSkip(): Promise<void> {
@@ -174,11 +185,20 @@ async function onEditorSkip(): Promise<void> {
 async function onCreateLinkedNote(
   input: Omit<CreateLinkedNoteInput, 'eventId'>,
 ): Promise<void> {
-  await calendar.createLinkedNote(input)
+  if (await calendar.createLinkedNote(input)) await syncNotes()
+}
+
+async function syncNotes() {
+  if (!board.currentDay) return
+  await Promise.all([board.refreshBoardSnapshot(), calendar.loadBoardDay(board.currentDay)])
+}
+
+async function onLinkNote(itemId: string) {
+  if (await calendar.linkExistingNote(itemId)) await syncNotes()
 }
 
 async function onUnlinkLinkedNote(itemId: string): Promise<void> {
-  await calendar.unlinkLinkedNote(itemId)
+  if (await calendar.unlinkLinkedNote(itemId)) await syncNotes()
 }
 </script>
 
@@ -194,7 +214,7 @@ async function onUnlinkLinkedNote(itemId: string): Promise<void> {
     <BoardView ref="boardView" v-show="currentPage === 'board'" :active="currentPage === 'board'" />
     <CalendarView v-show="currentPage === 'calendar'" :active="currentPage === 'calendar'" />
     <ResourcesView v-show="currentPage === 'resources'" :active="currentPage === 'resources'" />
-    <SettingsView v-if="currentPage === 'settings'" />
+    <SettingsView v-if="currentPage === 'settings' || guide.restore === 'settings'" v-show="currentPage === 'settings'" />
     <EventFormDialog
       v-if="editorOpen && editingEvent !== null"
       :event="editingEvent"
@@ -210,6 +230,8 @@ async function onUnlinkLinkedNote(itemId: string): Promise<void> {
       @delete="onEditorDelete"
       @skip="onEditorSkip"
       @create-linked-note="onCreateLinkedNote"
+      :search-notes="calendar.linkChoices"
+      @link-note="onLinkNote"
       @unlink-note="onUnlinkLinkedNote"
     />
     <PageSwitcher />
@@ -217,6 +239,7 @@ async function onUnlinkLinkedNote(itemId: string): Promise<void> {
       <TimerDock ref="timerDock" />
       <AiPanel ref="aiPanel" />
     </div>
+    <GuideLayer v-if="guide.mode" />
   </div>
 </template>
 

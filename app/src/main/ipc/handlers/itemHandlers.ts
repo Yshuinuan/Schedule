@@ -13,6 +13,7 @@ import {
   itemIdSchema,
   recordSchema,
   transitionSchema,
+  updateContentSchema,
   updateDeadlineSchema,
 } from './inputSchemas'
 
@@ -43,6 +44,9 @@ export function registerItemHandlers(
     activeBookChildCount: z.number().int().nonnegative().optional(),
   }), (input) =>
     archiveService.delete(input),
+  )
+  registerHandler(CHANNELS.item.updateContent, updateContentSchema, (input) =>
+    itemService.updateContent(input),
   )
   registerHandler(CHANNELS.item.updateDeadline, updateDeadlineSchema, (input) =>
     itemService.updateDeadline(input),

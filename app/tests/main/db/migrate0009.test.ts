@@ -4,7 +4,7 @@ import { createTempDatabase } from '../helpers/database'
 
 /**
  * 迁移 0009（resource_search FTS5 / index_state / file_gc）：
- * 十五级迁移成功、FTS5 可用、三张表就位、FTS MATCH 可查。
+ * 十六级迁移成功、FTS5 可用、三张表就位、FTS MATCH 可查。
  */
 
 const cleanupTasks: Array<() => void> = []
@@ -20,7 +20,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0009：资源检索与副本回收', () => {
-  it('十五级迁移成功：schema_migration 十五行、resource_search/index_state/file_gc 就位、FTS5 可用', async () => {
+  it('十六级迁移成功：schema_migration 十五行、resource_search/index_state/file_gc 就位、FTS5 可用', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -40,6 +40,8 @@ describe('迁移 0009：资源检索与副本回收', () => {
         { version: 13 },
         { version: 14 },
         { version: 15 },
+        { version: 16 },
+        { version: 17 },
     ])
 
     const compileOptions = (

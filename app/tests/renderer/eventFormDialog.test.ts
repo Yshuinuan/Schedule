@@ -164,7 +164,7 @@ describe('EventFormDialog：联建便签（R23）', () => {
     expect(notes[0]?.text()).toContain('普通便签')
     expect(notes[1]?.text()).toContain('写周报')
     expect(notes[1]?.text()).toContain('任务')
-    expect(wrapper.text()).toContain('只解除关联，便签仍在便签框')
+    expect(wrapper.text()).toContain('解除只会断开关联，保留便签、位置和排期')
     await notes[0]?.find('[data-linked-note-unlink]').trigger('click')
     expect(wrapper.emitted('unlinkNote')?.[0]?.[0]).toBe('n1')
     wrapper.unmount()

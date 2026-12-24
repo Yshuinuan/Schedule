@@ -11,6 +11,7 @@ export interface BackgroundDataSource {
   removePreset(id: string): Promise<void>
   applyPreset(presetId: string | null, day: Day): Promise<ZoneDto[]>
   settings(): Promise<AppSettingsDto>
+  setCloseToTray(enabled: boolean): Promise<void>
   setDefaultPreset(presetId: string | null): Promise<void>
 }
 

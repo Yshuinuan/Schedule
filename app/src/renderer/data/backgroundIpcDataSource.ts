@@ -33,6 +33,9 @@ export function createIpcBackgroundDataSource(api: AppApi): BackgroundDataSource
     async settings(): Promise<AppSettingsDto> {
       return unwrapResult(await api.settings.get())
     },
+    async setCloseToTray(enabled) {
+      unwrapResult(await api.settings.setCloseToTray(enabled))
+    },
     async setDefaultPreset(presetId: string | null): Promise<void> {
       return unwrapResult(await api.settings.setDefaultPreset({ presetId }))
     },

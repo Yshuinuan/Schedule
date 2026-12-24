@@ -4,7 +4,7 @@
  * 契约口径（P0n）：
  * - `calendar.range({ startDay, endDay })` **两端都含**；周视图传当周七天首尾、月视图传网格首尾；
  * - `allDay=true` 时 `startLocal/endLocal` 为 null；非全天为本地 `YYYY-MM-DDTHH:mm`，半开区间；
- * - `DeadlineDto` 只是 `due_day` 投影，只出现在全天行/月格摘要，**不占时间轴、不参与空闲计算**。
+ * - `DeadlineDto` 只是 `due_day` 投影，含时刻时在周时间轴显示，否则显示在全天行，**不占时间轴、不参与空闲计算**。
  */
 import type {
   BlockOverlapDto,
@@ -130,13 +130,24 @@ function timeToMinutes(local: string): number {
   return hour * 60 + minute
 }
 
-export interface WeekEventBlock {
-  event: FixedEventDto
+export interface TimedLayout {
+  lane?: number
+  laneCount?: number
   topPercent: number
   heightPercent: number
 }
 
 /** 周视图定时日程的纵向定位（相对 0–24 小时轨，半开区间；跨日截到 24:00）。 */
+export interface WeekEventBlock extends TimedLayout { event: FixedEventDto }
+export interface WeekDeadlineBlock extends TimedLayout { deadline: DeadlineDto }
+export function weekDeadlines(deadlines: DeadlineDto[]): WeekDeadlineBlock[] {
+  return deadlines.flatMap(deadline => {
+    if (!deadline.dueTime) return []
+    const [hour, minute] = deadline.dueTime.split(':').map(Number)
+    return [{ deadline, topPercent: (hour * 60 + minute) / 14.4, heightPercent: 1 / 14.4 }]
+  })
+}
+
 export function weekEventLayout(event: FixedEventDto): WeekEventBlock | null {
   if (event.allDay || event.startLocal === null || event.endLocal === null) return null
   const start = timeToMinutes(event.startLocal)
@@ -151,6 +162,27 @@ export function weekEventLayout(event: FixedEventDto): WeekEventBlock | null {
     topPercent: (clampedStart / (24 * 60)) * 100,
     heightPercent: ((clampedEnd - clampedStart) / (24 * 60)) * 100,
   }
+}
+
+// 一组相交日程按最早可用列排开，结束时刻等于下一项开始时可复用同列。
+export function layoutConcurrent<T extends TimedLayout>(blocks: T[]): (T & TimedLayout)[] {
+  const sorted = [...blocks].sort((a, b) => a.topPercent - b.topPercent)
+  const ends: number[] = []
+  let from = 0
+  function finish(until: number) {
+    for (let i = from; i < until; i++) sorted[i].laneCount = ends.length
+    ends.length = 0
+    from = until
+  }
+  sorted.forEach((item, index) => {
+    const start = Math.round(item.topPercent * 14.4)
+    if (ends.every(end => end <= start)) finish(index)
+    const free = ends.findIndex(end => end <= start)
+    item.lane = free === -1 ? ends.length : free
+    ends[item.lane] = start + Math.round(item.heightPercent * 14.4)
+  })
+  finish(sorted.length)
+  return sorted
 }
 
 /** 按日期分组（保留 order）。 */
@@ -194,7 +226,7 @@ export function allDayRowEntries(
       kind: 'event' as const,
       event,
     })),
-    ...deadlines.map((deadline) => ({ kind: 'deadline' as const, deadline })),
+    ...deadlines.filter(deadline => !deadline.dueTime).map((deadline) => ({ kind: 'deadline' as const, deadline })),
   ]
 }
 
@@ -233,7 +265,7 @@ export function monthCellSummary(
     items.push({
       kind: 'deadline',
       key: `deadline-${deadline.itemId}`,
-      text: deadlineLabel(deadline),
+      text: (deadline.dueTime ? deadline.dueTime + ' ' : '') + deadlineLabel(deadline),
       done: deadlineDone(deadline),
       deadlineItemId: deadline.itemId,
     })

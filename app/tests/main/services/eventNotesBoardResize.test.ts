@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { createItemActivityService } from '../../../src/main/services/transitionService'
 import type { AppError } from '../../../src/shared/api'
 import { AppErrorException } from '../../../src/shared/validation'
 import { createBoardService, type BoardService } from '../../../src/main/services/boardService'
@@ -58,6 +59,30 @@ function count(table: string): number {
 }
 
 describe('event.linkedNotes / createLinkedNote', () => {
+  it('已有任务可双向查看，重复关联幂等，不能抢占其它日程的便签', () => {
+    const event = createEvent()
+    const other = createEvent('其他日程')
+    const item = items.createTask({title:'准备报告',dueDay:TEST_DAY,dueTime:'17:30'})
+    const activity = createItemActivityService({db: temp.db, clock:temp.clock})
+    const card = boards.place({day:TEST_DAY,itemId:item.id,x:.1,y:.2,w:.25,h:.3})
+    expect(eventNotes.linkCandidates({query:'报告'}).map(row => row.id)).toEqual([item.id])
+    const link = {eventId:event.id,itemId:item.id}
+    eventNotes.linkNote(link)
+    eventNotes.linkNote(link)
+    expect(eventNotes.linkCandidates({query:'报告'})).toEqual([])
+    expect(eventNotes.linkedNotes({eventId:event.id}).notes).toMatchObject([{id:item.id,dueTime:'17:30'}])
+    expect(activity.detail(item.id).linkedEvent?.id).toBe(event.id)
+    expect(boards.get(TEST_DAY).items[0].linkedEventId).toBe(event.id)
+    expect(captureAppError(()=>eventNotes.linkNote({...link,eventId:other.id})).code).toBe('INVALID_INPUT')
+    eventNotes.unlinkNote(link)
+    expect(activity.detail(item.id).linkedEvent).toBeUndefined()
+    expect(boards.get(TEST_DAY).cards).toEqual([card])
+    eventNotes.linkNote(link)
+    calendar.deleteEvent({id:event.id,expectedVersion:event.version})
+    expect(boards.get(TEST_DAY).items[0].linkedEventId).toBeUndefined()
+    expect(boards.get(TEST_DAY).items[0].dueTime).toBe('17:30')
+  })
+
   it('无关联返回空数组；plain 便签收入便签框且不自动上板，可被 linkedNotes 查到', () => {
     const event = createEvent()
     expect(eventNotes.linkedNotes({ eventId: event.id })).toEqual({ eventId: event.id, notes: [] })

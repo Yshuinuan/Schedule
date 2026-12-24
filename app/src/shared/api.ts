@@ -3,6 +3,7 @@ export type ItemKind = 'plain' | 'task' | 'child' | 'repeat' | 'book';
 export type TaskStatus = 'pending' | 'in_progress' | 'done' | 'cancelled';
 
 export interface ItemDto {
+  linkedEventId?: string;
   id: string;
   kind: ItemKind;
   title: string;
@@ -10,6 +11,7 @@ export interface ItemDto {
   version: number;
   originDay: Day;
   dueDay: Day | null;
+  dueTime?: string | null;
   priority: number;                          // 0=未设置、1=低、2=中、3=高（D-010）
   estimateMin: number | null;                // 预计工作量，整数分钟；null = 未设置
   status: TaskStatus;
@@ -34,7 +36,8 @@ export interface BoardCardDto {
 }
 
 export interface BoardItemDto extends ItemDto {
-  workSummary?: { actualMin: number; workLogCount: number };
+  repeatSeries?: SeriesDto;
+  workSummary?: { dayMin?: number; actualMin: number; workLogCount: number };
   statusOnDay: TaskStatus;                   // 该日生效状态：历史板显示“当天那次完成”，不是“现在已完成”
   statusChangeDay: Day | null;               // 决定该状态的变更发生在哪一天（可补记历史）；从未变更为 null
   parentTitle: string | null;                // 仅 kind==='child' 有值：所属便签本的名字；其它情况为 null
@@ -77,7 +80,7 @@ export interface ZoneInput { name: string; color: string; x: number; y: number; 
 export interface ZonePresetDto { id: string; name: string; zones: ZoneInput[]; createdAt: string }
 
 /** 应用设置（D1 仅默认预设一项）；`defaultPresetId = null` = 不指定默认（新板不套预设）。 */
-export interface AppSettingsDto { defaultPresetId: string | null }
+export interface AppSettingsDto { defaultPresetId: string | null; closeToTray?: boolean }
 
 /* --------------------------------------------------------------------- *
  * 装饰与图片协议（D2，验收修复 D 第二段）
@@ -115,7 +118,7 @@ export interface PickedImageDto {
 }
 
 export interface CreatePlainNoteInput { bodyMd: string }
-export interface CreateTaskInput { title: string; bodyMd?: string; dueDay?: Day | null; priority?: number; estimateMin?: number | null }
+export interface CreateTaskInput { title: string; bodyMd?: string; dueDay?: Day | null; dueTime?: string | null; priority?: number; estimateMin?: number | null }
 export interface PlaceCardInput { day: Day; itemId: string; x: number; y: number; w: number; h: number }
 export interface MoveCardInput { cardId: string; x: number; y: number; expectedVersion: number }
 export interface RemoveCardInput { day: Day; itemId: string }
@@ -129,6 +132,7 @@ export interface DeleteInput { itemId: string; expectedVersion: number; trayDay?
  * `dueDay = null` = 清除期限；允许补记过去日期（合法本地日期即可），非法 → `INVALID_INPUT`。
  */
 export interface UpdateDeadlineInput {
+  dueTime?: string | null;
   priority?: number;
   itemId: string;
   dueDay: Day | null;
@@ -174,6 +178,7 @@ export interface WorkLogDto {
 export interface WorkTotalsDto { actualMin: number; workLogCount: number; plannedMin: number }
 export interface RecordResult { workLog: WorkLogDto; totals: WorkTotalsDto }
 export interface ItemDetailDto {
+  linkedEvent?: FixedEventDto;
   item: ItemDto;
   changes: TaskChangeDto[];                  // 按 effectiveDay, seq 升序
   workLogs: WorkLogDto[];                    // 按 workDay, createdAt 升序
@@ -195,6 +200,13 @@ export interface BookSummaryDto {
   remainingCount: number;                    // 仍需执行 = pending + in_progress（不含 cancelled 与 done）
   estimateMinTotal: number | null;           // 子任务预计之和；全部未设预计（均为 null）时为 null，而不是 0
   actualMinTotal: number;                    // 子任务实际投入分钟之和；必须先按子任务聚合 work_log 再求和，不得多表 join 直接 SUM（会把分钟重复累加）
+}
+
+export interface UpdateContentInput {
+  itemId: string;
+  title: string;
+  bodyMd: string;
+  expectedVersion: number;
 }
 
 export interface CreateBookInput {
@@ -249,6 +261,12 @@ export interface CreateEventSeriesInput {
   rule: RepeatRuleDto;              // 复用既有重复规则（weekdays 0=周日）
 }
 
+export interface UpdateTaskRuleInput {
+  seriesId: string;
+  expectedVersion: number;
+  rule: RepeatRuleDto;
+}
+
 export interface SeriesDto {
   id: string;
   kind: 'task' | 'event';           // 'task' = 重复任务（物化 item 实例）；'event' = 重复日程（物化日历事件）；既有重复任务调用方仍按 'task' 使用
@@ -263,6 +281,7 @@ export interface SeriesDto {
  * `allDay = false` 时两者**必填**，本地时间 `YYYY-MM-DDTHH:mm`，且 `endLocal > startLocal`（半开区间，不含 endLocal 那一刻）。
  */
 export interface FixedEventDto {
+  course?: import('./courses').CourseInfo;
   isPoint?: boolean;
   id: string;
   seriesId: string | null;          // 来自重复日程时为 series.id；单次日程为 null
@@ -297,10 +316,11 @@ export interface LinkedNotesDto { eventId: string; notes: ItemDto[] }
  * 截止提醒：只是 `item.due_day` 的**投影**，用于在日历上标截止（划线/提示）。
  * **不占时间轴、不参与空闲时间计算**；`statusOnDay` 沿用 `board.get` 的按日折叠口径（该日生效状态）。
  */export interface DeadlineDto {
+  dueTime?: string | null;
   itemId: string;
   dueDay: Day;
   title: string;
-  kind: ItemKind;                   // task / book / repeat（只有带 due_day 的事项会出现）
+  kind: ItemKind;                   // task / child / book / repeat（只有带 due_day 的事项会出现）
   statusOnDay: TaskStatus;          // 该日的生效状态，用于划线
 }
 
@@ -309,6 +329,7 @@ export interface LinkedNotesDto { eventId: string; notes: ItemDto[] }
  * 区间语义：`startDay` 与 `endDay` 两端都**含**（等价于查询 `[startDay, endDay + 1 天)` 的本地日期闭区间）。
  */
 export interface CalendarRangeDto {
+  blockTitles?: Record<string, string>;
   startDay: Day;                    // 含
   endDay: Day;                      // 含（查询语义为 [startDay, endDay + 1 天)）
   events: FixedEventDto[];
@@ -651,6 +672,7 @@ export interface AiKeyStatusDto { configured: boolean; model: string | null }
  * - `allDay = false`：`startLocal/endLocal` 必填，本地 `YYYY-MM-DDTHH:mm`，且 `endLocal > startLocal`。
  */
 export interface SaveEventInput {
+  course?: import('./courses').CourseInfo;
   isPoint?: boolean;
   id?: string;
   eventDay: Day;
@@ -771,6 +793,7 @@ export interface AppApi {
      * - `dueDay` 非法 → `INVALID_INPUT`；`expectedVersion` 不符 → `STALE_VERSION`（`conflict` 带最新事项）。
      */
     updateDeadline(input: UpdateDeadlineInput): Promise<Result<ItemDto>>;
+    updateContent(input: UpdateContentInput): Promise<Result<ItemDto>>;
   };
   board: {
     get(day: Day): Promise<Result<BoardSnapshotDto>>;
@@ -807,6 +830,7 @@ export interface AppApi {
     confirmDone(input: ConfirmBookDoneInput): Promise<Result<BookSummaryDto>>;
   };
   series: {
+    updateTaskRule(input: UpdateTaskRuleInput): Promise<Result<Day>>;
     create(input: CreateRepeatInput): Promise<Result<SeriesDto>>;
     skip(input: { seriesId: string; originDay: Day }): Promise<Result<void>>;
     /**
@@ -823,6 +847,8 @@ export interface AppApi {
      *   其 `statusOnDay` 沿用 `board.get` 的按日折叠口径。
      */
     range(input: { startDay: Day; endDay: Day }): Promise<Result<CalendarRangeDto>>;
+    recognizeCourses(input: import('./courses').CourseRequest): Promise<Result<import('./courses').CoursePreview>>;
+    importCourses(input: import('./courses').CourseImport): Promise<Result<import('./courses').CourseResult>>;
     saveEvent(input: SaveEventInput): Promise<Result<FixedEventDto>>;
     /**
      * 删除固定日程。
@@ -838,6 +864,8 @@ export interface AppApi {
   };
   event: {
     /** 某固定日程的联建便签（R23）；`notes` 按创建时间升序（同时刻按 id）。日程不存在 → `INVALID_INPUT`。 */
+    linkCandidates(input: { query: string }): Promise<Result<ItemDto[]>>;
+    linkNote(input: { eventId: string; itemId: string }): Promise<Result<void>>;
     linkedNotes(input: { eventId: string }): Promise<Result<LinkedNotesDto>>;
     /**
      * 新建联建便签并关联到固定日程（R23）。
@@ -941,6 +969,8 @@ export interface AppApi {
      * - 其它打开失败（文件关联缺失、系统调用失败等）→ `IO_FAILED`（可读 message）。
      */
     open(input: { resourceId: string }): Promise<Result<void>>;
+    /** 系统另存为，用户取消时返回 false。 */
+    export(input: { resourceId: string }): Promise<Result<boolean>>;
   };
   timer: TimerApi;
   ai: {
@@ -1032,6 +1062,7 @@ export interface AppApi {
      * `defaultPresetId` **只决定「尚未建立的白板」初始化**：不回溯修改历史板（边界 ④）。
      */
     get(): Promise<Result<AppSettingsDto>>;
+    setCloseToTray(enabled: boolean): Promise<Result<void>>;
     /**
      * 设置默认预设；`presetId = null` 清除默认。
      * 只影响**之后新建立的白板**，已存在的白板（含今日已有分区/卡片的板）不会被重排。

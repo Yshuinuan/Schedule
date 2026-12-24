@@ -37,6 +37,9 @@ export function createIpcResourceDataSource(api: AppApi): ResourceDataSource {
     async open(input: { resourceId: string }): Promise<void> {
       return unwrapResult(await api.resource.open(input))
     },
+    async export(input) {
+      return unwrapResult(await api.resource.export(input))
+    },
     async link(input: LinkResourceInput): Promise<void> {
       return unwrapResult(await api.resource.link(input))
     },

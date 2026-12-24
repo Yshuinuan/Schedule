@@ -37,8 +37,10 @@ import type {
   Result,
   SaveDocumentInput,
   SeriesDto,
+  UpdateTaskRuleInput,
   TransitionInput,
   TransitionResult,
+  UpdateContentInput,
   UpdateDeadlineInput,
   WorkLogInput,
 } from '../../shared/api'
@@ -166,6 +168,10 @@ export function createIpcDataSource(
       return unwrapResult(await api.item.detail(itemId))
     },
 
+    async updateContent(input: UpdateContentInput): Promise<ItemDto> {
+      return unwrapResult(await api.item.updateContent(input))
+    },
+
     async updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto> {
       return unwrapResult(await api.item.updateDeadline(input))
     },
@@ -188,6 +194,10 @@ export function createIpcDataSource(
 
     async confirmBookDone(input: ConfirmBookDoneInput): Promise<BookSummaryDto> {
       return unwrapResult(await api.book.confirmDone(input))
+    },
+
+    async updateTaskRule(input: UpdateTaskRuleInput): Promise<Day> {
+      return unwrapResult(await api.series.updateTaskRule(input))
     },
 
     async createRepeat(input: CreateRepeatInput): Promise<SeriesDto> {

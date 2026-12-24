@@ -1,6 +1,6 @@
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
-import type { Day, ItemDto, ItemKind, SchedulableItemDto, TaskStatus } from '../../../shared/api'
+import type { Day, ItemDto, ItemKind, SchedulableItemDto, TaskStatus, UpdateContentInput } from '../../../shared/api'
 
 /**
  * item 表仓储：只做 SQL 与 snake_case ↔ camelCase 映射，不嵌业务规则。
@@ -15,6 +15,7 @@ interface ItemRow {
   readonly version: number
   readonly origin_day: Day
   readonly due_day: Day | null
+  readonly due_time: string | null
   readonly priority: number
   readonly estimate_min: number | null
   readonly status: TaskStatus
@@ -22,12 +23,14 @@ interface ItemRow {
   readonly tray_order: number
   readonly parent_id: string | null
   readonly series_id: string | null
+  readonly linked_event_id?: string | null
   readonly returned_from_day: Day | null
 }
 
 const ITEM_COLUMNS = `
-  id, kind, title, body_md, version, origin_day, due_day, priority, estimate_min,
-  status, archived, tray_order, parent_id, series_id, returned_from_day
+  id, kind, title, body_md, version, origin_day, due_day, due_time, priority, estimate_min,
+  status, archived, tray_order, parent_id, series_id, returned_from_day,
+  (SELECT event_id FROM event_note WHERE item_id = item.id) AS linked_event_id
 `
 
 /** 其它仓储需要 JOIN item 时复用的列清单与行映射（保持 snake_case 边界只在这里）。 */
@@ -35,9 +38,10 @@ export { ITEM_COLUMNS as ITEM_SELECT_COLUMNS, mapItemRow as mapItemRowToDto }
 
 /** 与 board_card JOIN 时使用限定列名，避免 id 等同名列歧义。 */
 const ITEM_COLUMNS_QUALIFIED = `
-  item.id, item.kind, item.title, item.body_md, item.version, item.origin_day, item.due_day,
+  item.id, item.kind, item.title, item.body_md, item.version, item.origin_day, item.due_day, item.due_time,
   item.priority, item.estimate_min, item.status, item.archived, item.tray_order, item.parent_id,
-  item.series_id, item.returned_from_day
+  item.series_id, item.returned_from_day,
+  (SELECT event_id FROM event_note WHERE item_id = item.id) AS linked_event_id
 `
 
 function mapItemRow(row: ItemRow): ItemDto {
@@ -49,6 +53,7 @@ function mapItemRow(row: ItemRow): ItemDto {
     version: row.version,
     originDay: row.origin_day,
     dueDay: row.due_day,
+    ...(row.due_time ? { dueTime: row.due_time } : {}),
     priority: row.priority,
     // estimate_min 是「未设置 = NULL」的可空整数分钟；NULL 必须保持 null，不能变 0。
     estimateMin: row.estimate_min,
@@ -60,6 +65,7 @@ function mapItemRow(row: ItemRow): ItemDto {
     seriesId: row.series_id,
     // 跨日整理把未完成独立任务放回框时写入的来源日；未整理过为 null。
     returnedFromDay: row.returned_from_day,
+    ...(row.linked_event_id ? { linkedEventId: row.linked_event_id } : {}),
   }
 }
 
@@ -102,6 +108,7 @@ export function insertPlainNote(db: SqliteDatabase, params: InsertPlainNoteParam
 }
 
 export interface InsertTaskParams {
+  readonly dueTime?: string | null
   readonly id: string
   readonly title: string
   readonly bodyMd: string
@@ -120,15 +127,16 @@ export interface InsertTaskParams {
 export function insertTask(db: SqliteDatabase, params: InsertTaskParams): void {
   db.prepare(
     `INSERT INTO item
-       (id, kind, title, body_md, origin_day, due_day, priority, estimate_min, tray_order)
+       (id, kind, title, body_md, origin_day, due_day, due_time, priority, estimate_min, tray_order)
      VALUES
-       (@id, 'task', @title, @bodyMd, @originDay, @dueDay, @priority, @estimateMin, @trayOrder)`,
+       (@id, 'task', @title, @bodyMd, @originDay, @dueDay, @dueTime, @priority, @estimateMin, @trayOrder)`,
   ).run({
     id: params.id,
     title: params.title,
     bodyMd: params.bodyMd,
     originDay: params.originDay,
     dueDay: params.dueDay,
+    dueTime: params.dueTime ?? null,
     priority: params.priority,
     estimateMin: params.estimateMin,
     trayOrder: params.trayOrder,
@@ -137,7 +145,8 @@ export function insertTask(db: SqliteDatabase, params: InsertTaskParams): void {
 
 /**
  * 便签框读取：排除便签本与子任务（子任务只属于本内）、重复实例（只出现在板上）、
- * 已归档项，以及任意日期已在板上的事项。排序：tray_order, id（新收纳项排末）。
+ * 已归档项，以及仍在使用的板卡。独立任务已整理的历史卡不占用便签框；
+ * 普通便签仍按全部日期去重。排序：tray_order, id（新收纳项排末）。
  */
 export function listTrayItems(db: SqliteDatabase): ItemDto[] {
   const rows = db
@@ -146,12 +155,26 @@ export function listTrayItems(db: SqliteDatabase): ItemDto[] {
        WHERE kind NOT IN ('book', 'child', 'repeat')
          AND archived = 0
          AND NOT EXISTS (
-           SELECT 1 FROM board_card
-           WHERE board_card.item_id = item.id
+           SELECT 1 FROM board_card AS card JOIN board ON board.day = card.board_day
+           WHERE card.item_id = item.id
+             AND (item.kind <> 'task' OR item.status IN ('done', 'cancelled')
+               OR item.returned_from_day IS NULL OR card.board_day > item.returned_from_day
+               OR board.closed_at IS NULL)
          )
        ORDER BY tray_order ASC, id ASC`,
     )
     .all() as ItemRow[]
+  return rows.map(mapItemRow)
+}
+
+export function linkCandidates(db: SqliteDatabase, query: string): ItemDto[] {
+  const rows = db.prepare(
+    `SELECT ${ITEM_COLUMNS} FROM item
+     WHERE archived = 0 AND kind IN ('plain','task')
+       AND NOT EXISTS (SELECT 1 FROM event_note WHERE item_id = item.id)
+       AND (@q = '' OR instr(lower(title), lower(@q)) OR instr(lower(body_md), lower(@q)))
+     ORDER BY origin_day DESC, tray_order DESC, id LIMIT 50`,
+  ).all({ q: query.trim() }) as ItemRow[]
   return rows.map(mapItemRow)
 }
 
@@ -345,6 +368,7 @@ export function updateItemState(db: SqliteDatabase, params: UpdateItemStateParam
 }
 
 export interface UpdateItemDeadlineParams {
+  readonly dueTime: string | null
   readonly priority?: number
   readonly itemId: string
   readonly dueDay: Day | null
@@ -360,10 +384,15 @@ export function updateItemDeadline(db: SqliteDatabase, params: UpdateItemDeadlin
   return db
     .prepare(
       `UPDATE item
-       SET due_day = @dueDay, priority = COALESCE(@priority, priority), version = version + 1
+       SET due_day = @dueDay, due_time = @dueTime, priority = COALESCE(@priority, priority), version = version + 1
        WHERE id = @itemId AND version = @expectedVersion`,
     )
     .run({ ...params, priority: params.priority ?? null }).changes
+}
+
+export function updateItemContent(db: SqliteDatabase, input: UpdateContentInput): number {
+  return db.prepare(`UPDATE item SET title = @title, body_md = @bodyMd, version = version + 1
+    WHERE id = @itemId AND version = @expectedVersion AND archived = 0`).run(input).changes
 }
 
 export interface UpdateReturnedTaskInfoParams {
@@ -441,9 +470,10 @@ export function deleteItemRow(db: SqliteDatabase, itemId: string): number {
 /** 日历截止投影的一行（item.due_day 的只读投影，不占时间轴）。 */
 export interface DeadlineItemRow {
   readonly id: string
-  readonly kind: 'task' | 'book' | 'repeat'
+  readonly kind: 'task' | 'child' | 'book' | 'repeat'
   readonly title: string
   readonly dueDay: Day
+  readonly dueTime?: string
   readonly status: TaskStatus
 }
 
@@ -463,8 +493,8 @@ export function listDeadlineItemsInRange(
 ): DeadlineItemRow[] {
   const rows = db
     .prepare(
-      `SELECT id, kind, title, due_day, status FROM item
-       WHERE kind IN ('task', 'book', 'repeat')
+      `SELECT id, kind, title, due_day, due_time, status FROM item
+       WHERE kind IN ('task', 'child', 'book', 'repeat')
          AND due_day IS NOT NULL
          AND due_day >= @startDay
          AND due_day < @endDayExclusive
@@ -472,9 +502,10 @@ export function listDeadlineItemsInRange(
     )
     .all({ startDay, endDayExclusive }) as Array<{
     readonly id: string
-    readonly kind: 'task' | 'book' | 'repeat'
+    readonly kind: 'task' | 'child' | 'book' | 'repeat'
     readonly title: string
     readonly due_day: Day
+    readonly due_time: string | null
     readonly status: TaskStatus
   }>
   return rows.map((row) => ({
@@ -482,6 +513,7 @@ export function listDeadlineItemsInRange(
     kind: row.kind,
     title: row.title,
     dueDay: row.due_day,
+    ...(row.due_time ? { dueTime: row.due_time } : {}),
     status: row.status,
   }))
 }

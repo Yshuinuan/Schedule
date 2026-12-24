@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import PageSwitcher from '../../src/renderer/components/PageSwitcher.vue'
 import { usePageStore } from '../../src/renderer/stores/page'
+import { useGuideStore } from '../../src/renderer/stores/guide'
 
 function mountSwitcher() {
   setActivePinia(createPinia())
@@ -37,10 +38,15 @@ describe('PageSwitcher：白板 / 日历 / 资源库 / 设置', () => {
     wrapper.unmount()
   })
 
-  it('导航包含四个中文标签', () => {
+  it('帮助位于设置上方，打开手册保留所在页面', async () => {
     const wrapper = mountSwitcher()
     const labels = wrapper.findAll('.page-switcher__label').map((label) => label.text())
-    expect(labels).toEqual(['白板', '日历', '资源库', '设置'])
+    expect(labels).toEqual(['白板', '日历', '资源库', '帮助', '设置'])
+    usePageStore().goResources()
+    await wrapper.get('[data-help-open]').trigger('click')
+    expect(useGuideStore().mode).toBe('manual')
+    expect(useGuideStore().topic).toBe('resources')
+    expect(usePageStore().currentPage).toBe('resources')
     wrapper.unmount()
   })
 

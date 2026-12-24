@@ -8,6 +8,7 @@ import { setTrustedWindow } from '../ipc/router'
 import { registerAssetProtocolHandler } from '../protocol/assetProtocol'
 import { runLifecycleSteps } from './steps'
 import { initializeTimerHost, disposeTimerHost, settleTimerOnQuit } from './timerHost'
+import { installTray } from './tray'
 import { activateMainWindow, createMainWindow } from './window'
 
 /**
@@ -31,7 +32,7 @@ async function startApplication(): Promise<void> {
   setTrustedWindow(window)
   // 计时真源：先初始化计时服务再注册 IPC（handler 从单例取服务）。
   initializeTimerHost(window)
-  registerAllHandlers()
+  registerAllHandlers(installTray(window, userDataPath, activateMainWindow))
   console.log(`[lifecycle] 宿主就绪，userData=${userDataPath}`)
 }
 

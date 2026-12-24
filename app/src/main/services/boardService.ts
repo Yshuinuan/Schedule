@@ -31,7 +31,7 @@ import { loadAppSettings } from '../db/repositories/settingsRepository'
 import { deleteZonesForDay, findPresetById, insertZone } from '../db/repositories/zoneRepository'
 import { findDocumentById } from '../db/repositories/documentRepository'
 import { findItemById, listItemsOnBoard, listParentTitlesForBoardDay, nextTrayOrder, updateTrayOrder } from '../db/repositories/itemRepository'
-import { listRepeatLabelsForBoardDay } from '../db/repositories/seriesRepository'
+import { listRepeatSeriesForBoardDay } from '../db/repositories/seriesRepository'
 import type { Clock } from './clock'
 import { clampCardRect } from './cardGeometry'
 import { MIN_CARD_H, MIN_CARD_W } from './cardGeometry'
@@ -158,16 +158,16 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
         )
         // repeatLabel：仅 repeat 有值，规则标签唯一来源是 shared/repeat.ts 的纯函数
         // （批量一次查询 series，与本日卡片数无关，无 N+1）。
-        const repeatLabelByItemId = listRepeatLabelsForBoardDay(db, day)
-        const totals = db.prepare(`SELECT item_id, COALESCE(SUM(minutes), 0) actualMin, COUNT(*) workLogCount
+        const seriesByItemId = listRepeatSeriesForBoardDay(db, day)
+        const totals = db.prepare(`SELECT item_id, COALESCE(SUM(minutes), 0) actualMin, COUNT(*) workLogCount,
+          COALESCE(SUM(CASE WHEN work_day = ? THEN minutes END), 0) dayMin
           FROM work_log WHERE item_id IN (SELECT item_id FROM board_card WHERE board_day = ?)
-          GROUP BY item_id`).all(day) as { item_id: string; actualMin: number; workLogCount: number }[]
+          GROUP BY item_id`).all(day, day) as { item_id: string; actualMin: number; workLogCount: number; dayMin: number }[]
         const summaries = new Map(totals.map(({ item_id, ...rest }) => [item_id, rest]))
         const itemsWithDayStatus: BoardItemDto[] = items.map((item) => {
           const parentTitle =
             item.kind === 'child' ? (parentTitleByChildId.get(item.id) ?? null) : null
-          const repeatLabel =
-            item.kind === 'repeat' ? (repeatLabelByItemId.get(item.id) ?? null) : null
+          const repeatSeries = seriesByItemId.get(item.id)
           const status = statusByItemId.get(item.id)
           if (status === undefined) {
             throw new Error('按日状态折叠缺少事项，数据库状态异常')
@@ -178,7 +178,8 @@ export function createBoardService({ db, clock }: BoardServiceDeps): BoardServic
             statusOnDay: status.statusOnDay,
             statusChangeDay: status.statusChangeDay,
             parentTitle,
-            repeatLabel,
+            ...(repeatSeries ? { repeatSeries } : {}),
+            repeatLabel: repeatSeries?.ruleLabel ?? null,
           }
         })
         return { day, cards, items: itemsWithDayStatus }

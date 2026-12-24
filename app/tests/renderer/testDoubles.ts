@@ -60,6 +60,7 @@ import type {
   SaveEventInput,
   SchedulableItemDto,
   SeriesDto,
+  UpdateTaskRuleInput,
   TaskChangeDto,
   TaskStatus,
   TimerDurationsInput,
@@ -67,6 +68,7 @@ import type {
   TimerTogglesInput,
   TransitionInput,
   TransitionResult,
+  UpdateContentInput,
   UpdateDeadlineInput,
   WorkLogDto,
   WorkLogInput,
@@ -953,6 +955,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         state.lastDeleteInput = input
         return ok(undefined)
       },
+      updateContent: async input => ok(makeItem({ ...input, id: input.itemId, version: input.expectedVersion + 1 })),
       updateDeadline: async (input) => {
         calls.updateDeadline += 1
         state.lastUpdateDeadlineInput = input
@@ -1069,6 +1072,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       },
     },
     series: {
+      updateTaskRule: async input => ok(input.rule.startDay),
       create: async (input) => {
         calls.seriesCreate += 1
         state.lastCreateRepeatInput = input
@@ -1098,6 +1102,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       },
     },
     calendar: {
+      recognizeCourses: async () => ok({ monday: '', courses: [] }),
+      importCourses: async input => ok({ inserted: 0, skipped: 0, firstDay: input.monday }),
       range: async (input) => {
         calls.calendarRange += 1
         state.lastRangeInput = input
@@ -1137,6 +1143,8 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
       },
     },
     event: {
+      linkCandidates: async () => ok([]),
+      linkNote: async () => ok(undefined),
       linkedNotes: async (input) => {
         calls.eventLinkedNotes += 1
         state.lastEventLinkedNotesInput = input
@@ -1285,6 +1293,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         // 占位：默认无关联资源（合法空数组）；p2u 需要样本时覆盖此方法。
         return ok([] as ResourceDto[])
       },
+      export: async () => ok(true),
       open: async (input) => {
         calls.resourceOpen += 1
         state.lastResourceOpenInput = input
@@ -1471,6 +1480,7 @@ export function makeMockApi(): { api: AppApi; calls: MockApiCalls; state: MockAp
         calls.settingsGet += 1
         return ok({ defaultPresetId: null })
       },
+      setCloseToTray: async () => ok(undefined),
       setDefaultPreset: async (input) => {
         calls.settingsSetDefaultPreset += 1
         state.lastSetDefaultPresetInput = input
@@ -1751,6 +1761,10 @@ export class FakeBoardSource implements BoardDataSource {
     }
   }
 
+  async updateContent(input: UpdateContentInput): Promise<ItemDto> {
+    return makeItem({ ...input, id: input.itemId, version: input.expectedVersion + 1 })
+  }
+
   async updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto> {
     this.calls.updateDeadline += 1
     this.lastUpdateDeadlineInput = input
@@ -1961,6 +1975,8 @@ export class FakeBoardSource implements BoardDataSource {
   }
 
   /** 默认：返回一条 series（规则标签用 shared 纯函数现算），不模拟物化。 */
+  async updateTaskRule(input: UpdateTaskRuleInput): Promise<Day> { return input.rule.startDay }
+
   async createRepeat(input: CreateRepeatInput): Promise<SeriesDto> {
     this.calls.seriesCreate += 1
     this.lastCreateRepeatInput = input
@@ -2134,6 +2150,12 @@ export class FakeCalendarSource implements CalendarDataSource {
     if (this.deleteBlockImpl) return this.deleteBlockImpl(input)
   }
 
+  linkChoices: ItemDto[] = []
+  async linkCandidates() { return this.linkChoices }
+  async linkNote(input: { itemId: string }) {
+    const choice = this.linkChoices.find(item => item.id === input.itemId)
+    if (choice) this.linkedNotesResult.push(choice)
+  }
   async linkedNotes(input: { eventId: string }): Promise<LinkedNotesDto> {
     this.calls.linkedNotes += 1
     this.lastLinkedNotesInput = input
@@ -2237,6 +2259,9 @@ export class FakeResourceSource implements ResourceDataSource {
     return this.listForItemResult
   }
 
+  async export(): Promise<boolean> {
+    return true
+  }
   async open(input: { resourceId: string }): Promise<void> {
     this.calls.open += 1
     this.lastOpenInput = input
@@ -2575,6 +2600,10 @@ export class FakeBackgroundSource implements BackgroundDataSource {
     return { ...this.settingsResult }
   }
 
+  async setCloseToTray(enabled: boolean): Promise<void> {
+    this.trayEnabled = enabled
+  }
+  trayEnabled = false
   async setDefaultPreset(presetId: string | null): Promise<void> {
     this.calls.setDefaultPreset += 1
     this.settingsResult.defaultPresetId = presetId

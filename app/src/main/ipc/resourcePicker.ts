@@ -1,6 +1,20 @@
-import { dialog, type OpenDialogOptions } from 'electron'
+import { dialog, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
 
 import { getMainWindow } from '../lifecycle/window'
+
+/** 只有主进程能拿到用户在系统另存为窗口选定的路径。 */
+export async function pickResourceDestination(name: string): Promise<string | null> {
+  const options: SaveDialogOptions = {
+    title: '导出资源',
+    defaultPath: name,
+    properties: ['showOverwriteConfirmation'],
+  }
+  const window = getMainWindow()
+  const result = window
+    ? await dialog.showSaveDialog(window, options)
+    : await dialog.showSaveDialog(options)
+  return result.canceled ? null : result.filePath || null
+}
 
 /**
  * 主进程文件选择器（`resource.pickAndImport` 用）。

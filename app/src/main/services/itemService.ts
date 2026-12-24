@@ -7,6 +7,7 @@ import type {
   CreateTaskInput,
   Day,
   ItemDto,
+  UpdateContentInput,
   UpdateDeadlineInput,
 } from '../../shared/api'
 import { isValidDay } from '../../shared/date'
@@ -18,6 +19,7 @@ import {
   insertTask,
   listTrayItems,
   nextTrayOrder,
+  updateItemContent,
   updateItemDeadline,
 } from '../db/repositories/itemRepository'
 import type { Clock } from './clock'
@@ -56,6 +58,7 @@ export interface NormalizedTaskInput {
   readonly title: string
   readonly bodyMd: string
   readonly dueDay: Day | null
+  readonly dueTime: string | null
   readonly priority: number
   readonly estimateMin: number | null
 }
@@ -115,7 +118,15 @@ export function normalizeCreateTaskInput(input: CreateTaskInput): NormalizedTask
     }
   }
 
-  return { title, bodyMd, dueDay, priority, estimateMin }
+  return { title, bodyMd, dueDay, dueTime: validateTime(dueDay, input.dueTime), priority, estimateMin }
+}
+
+function validateTime(day: Day | null, time?: string | null): string | null {
+  if (time == null) return null
+  if (!day || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    throwAppError('INVALID_INPUT', '截止时刻需要日期，时间格式为 HH:mm', false)
+  }
+  return time
 }
 
 /** 事项服务对外接口（IPC handler 与后续 AI 工具共用）。 */
@@ -127,13 +138,14 @@ export interface ItemService {
    * tray_order 排到框末；可选正文/截止/优先级/预计工作量，单事务提交。
    */
   createTask(input: CreateTaskInput): ItemDto
-  /** 便签框：按 tray_order,id 排序；排除该日已有白板卡的事项与便签本。 */
+  /** 便签框按 tray_order,id 排序。已回框的任务可同时保留历史板卡。 */
   listTray(day: Day): ItemDto[]
   /**
    * 任务端改/清期限：`dueDay=null` 清除；只写 `due_day` 并 `version+1`，
    * 不动状态/归档/卡片/弹性块/系列。非法日期 INVALID_INPUT；版本不符 STALE_VERSION。
    */
   updateDeadline(input: UpdateDeadlineInput): ItemDto
+  updateContent(input: UpdateContentInput): ItemDto
 }
 
 /**
@@ -206,6 +218,7 @@ export function createItemService({ db, clock }: ItemServiceDeps): ItemService {
           bodyMd: normalized.bodyMd,
           originDay: clock.today(),
           dueDay: normalized.dueDay,
+          dueTime: normalized.dueTime,
           priority: normalized.priority,
           estimateMin: normalized.estimateMin,
           trayOrder: nextTrayOrder(db),
@@ -220,6 +233,28 @@ export function createItemService({ db, clock }: ItemServiceDeps): ItemService {
 
     listTray() {
       return listTrayItems(db)
+    },
+
+    updateContent(input) {
+      return withImmediateTransaction(db, () => {
+        const item = findItemById(db, input.itemId)
+        if (!item || item.archived || (item.parentId && findItemById(db, item.parentId)?.archived)) {
+          throwAppError('INVALID_INPUT', '不能修改已删除或归档的便签', false)
+        }
+        const title = item.kind === 'plain' ? item.title : input.title.trim()
+        if (item.kind === 'plain' ? !input.bodyMd.trim() : !title) {
+          throwAppError('INVALID_INPUT', item.kind === 'plain' ? '便签内容不能为空' : '名称不能为空', false)
+        }
+        if (title.length > MAX_TITLE_LENGTH || input.bodyMd.length > MAX_BODY_MD_LENGTH) {
+          throwAppError('INVALID_INPUT', '名称或正文过长', false)
+        }
+        if (!updateItemContent(db, { ...input, title })) {
+          throwAppError('STALE_VERSION', '内容已变化，请重新打开后修改', false, item)
+        }
+        const updated = findItemById(db, input.itemId)
+        if (!updated) throw new Error('保存后未能读取便签')
+        return updated
+      })
     },
 
     updateDeadline(input) {
@@ -239,6 +274,7 @@ export function createItemService({ db, clock }: ItemServiceDeps): ItemService {
           priority: input.priority,
           itemId: input.itemId,
           dueDay: input.dueDay,
+          dueTime: validateTime(input.dueDay, input.dueTime === undefined && input.dueDay ? item.dueTime : input.dueTime),
           expectedVersion: input.expectedVersion,
         })
         if (changes === 0) {

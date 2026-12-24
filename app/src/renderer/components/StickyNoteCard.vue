@@ -23,6 +23,7 @@ interface Props {
   /** 事项关联资源数（真实计数；缺省 0）。 */
   resourceCount?: number
   minutes?: number
+  dayMinutes?: number
   entries?: number
   resourceNames?: string
   boardDay?: string
@@ -35,6 +36,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
+  openLinked: [itemId: string]
   openDetail: [item: ItemDto, event: MouseEvent]
   action: [mode: string, trigger: HTMLElement, item: ItemDto]
 }>()
@@ -72,7 +74,7 @@ const repeatLabel = computed<string | null>(() => {
 })
 
 function onOpenDetail(event: MouseEvent): void {
-  if (!props.item || !isTaskLike.value || props.mode !== 'board') return
+  if (!props.item || (props.mode !== 'board' && props.mode !== 'tray')) return
   event.preventDefault()
   event.stopPropagation()
   emit('openDetail', props.item, event)
@@ -115,7 +117,7 @@ onMounted(() => {
   fitText()
   void document.fonts?.ready.then(fitText)
 })
-watch(() => [props.parentTitle, props.minutes, props.entries, props.resourceNames, props.item, attributes.value, bodyHtml.value, title.value], fitText, { deep: true, flush: 'post' })
+watch(() => [props.parentTitle, props.dayMinutes, props.minutes, props.entries, props.resourceNames, props.item, attributes.value, bodyHtml.value, title.value], fitText, { deep: true, flush: 'post' })
 onUnmounted(() => observer?.disconnect())
 </script>
 
@@ -176,6 +178,8 @@ onUnmounted(() => observer?.disconnect())
         <div v-if="!bodyEmpty" class="note__body" v-html="bodyHtml"></div>
         <p v-else-if="item.kind === 'plain'" class="note__placeholder">（空白便签）</p>
 
+        <button v-if="item.linkedEventId && mode === 'board'" class="note-origin" type="button" data-open-linked
+          @pointerdown.stop @click.stop="emit('openLinked', item.id)">↗ 返回关联日程</button>
         <div v-if="attributes.length" class="note__attrs" data-task-attrs>
           <span
             v-for="attribute in attributes"
@@ -187,13 +191,15 @@ onUnmounted(() => observer?.disconnect())
             <span class="note__key">{{ attribute.label }}<span class="note__separator"> · </span></span>{{ attribute.value }}
           </span>
         </div>
-        <div v-if="mode === 'board' && isTaskLike" class="paper-progress" @pointerdown.stop @click.stop>
-          <button v-if="resourceNames" class="paper-resource" type="button" :title="resourceNames" @click="act('关联资源',$event)">
+        <div v-if="mode === 'board' && (isTaskLike || resourceNames)" class="paper-progress" @pointerdown.stop @click.stop>
+          <button v-if="resourceNames" class="paper-resource" type="button" :title="(resourceCount ?? 0) > 1 ? '查看关联资源' : resourceNames" @click="act('关联资源',$event)">
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 10 4-4M5 7l-2 2a3 3 0 0 0 4 4l2-2M11 9l2-2a3 3 0 0 0-4-4L7 5" stroke="currentColor" stroke-width="1.4"/></svg>
-            {{ resourceNames }}
+            {{ (resourceCount ?? 0) > 1 ? `已关联 ${resourceCount} 项资源` : resourceNames }}
           </button>
-          <button class="paper-review" type="button" @click="act('复盘',$event)">
-            <span>复盘 · {{ entries ?? 0 }} 条</span><b>{{ minutes ?? 0 }} 分钟</b>
+          <button v-if="isTaskLike" class="paper-review" type="button" @click="act('复盘',$event)">
+            <span>复盘 · {{ entries ?? 0 }} 条</span>
+            <b v-if="dayMinutes != null && entries">当日 {{ dayMinutes }} · 累计 {{ minutes ?? 0 }} 分钟</b>
+            <b v-else>{{ minutes ?? 0 }} 分钟</b>
           </button>
         </div>
       </template>
@@ -501,7 +507,7 @@ onUnmounted(() => observer?.disconnect())
   flex-direction:column; align-items:stretch; margin-top:auto; padding-top:.32em;
   border-top:1px solid #2c424731; gap:.22em;
 }
-.paper-review { justify-content:space-between; flex-wrap:wrap; }
+.paper-review { justify-content:space-between; flex-wrap:wrap; gap:3px; }
 .paper-review b { font-variant-numeric:tabular-nums; }
 .paper-progress .paper-resource { text-align:left; overflow-wrap:anywhere; }
 .note--board:not(.note--plain) .note__paper.is-dense {
@@ -521,4 +527,6 @@ onUnmounted(() => observer?.disconnect())
   .paper-actions .paper-log { margin-left:auto; }
   .paper-actions .note__expand { margin-left:0; }
 }
+.note-origin { background:transparent; cursor:pointer; border:0; padding:1px 0; color:#205869; text-align:left; font:600 .82em var(--font-sans); }
+.note-origin:hover { text-decoration:underline; }
 </style>

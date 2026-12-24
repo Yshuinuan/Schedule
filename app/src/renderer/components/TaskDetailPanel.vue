@@ -11,6 +11,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { BoardItemDto, Day, ItemDetailDto, PlanBlockDto, ResourceDto, WorkLogInput } from '../../shared/api'
 import { READONLY_BANNER, formatArchiveDeleteConfirm } from '../lib/archive'
 import { resourceKindLabel } from '../lib/resource'
+import NoteResourcePicker from './NoteResourcePicker.vue'
 import {
   blockCrossDay,
   blockDurationMinutes,
@@ -25,6 +26,7 @@ import { formatDuration, formatWorkDayLabel, validateRecordForm } from '../lib/w
 interface Props {
   section?: string
   choices?: ResourceDto[]
+  choicesLoading?: boolean
   loading: boolean
   saving: boolean
   error: string | null
@@ -32,6 +34,7 @@ interface Props {
   detail: ItemDetailDto | null
   /** 记录投入表单的默认发生日（当前板日，且 ≤ 今天）。 */
   defaultDay: Day
+  boardDay?: Day
   today: Day
   actions: TaskAction[]
   hint: string
@@ -68,6 +71,7 @@ const emit = defineEmits<{
   pick: [section: string]
   priority: [level: number]
   link: [resourceId: string]
+  retryResources: []
   transition: [target: TaskActionTarget]
   record: [input: WorkLogInput]
   skip: []
@@ -75,14 +79,18 @@ const emit = defineEmits<{
   delete: []
   unlinkResource: [resourceId: string]
   openResource: [resourceId: string]
-  updateDeadline: [dueDay: Day | null]
+  updateDeadline: [dueDay: Day | null, dueTime?: string | null]
   scheduleBlock: [payload: { startLocal: string; endLocal: string }]
 }>()
 
 const sections = ['状态', '记录投入', '复盘', '优先级', '关联资源', '期限', '安排到日历']
 const show = (...names: string[]) => !props.section || props.readonly || names.includes(props.section)
-const choicesLeft = computed(() => (props.choices ?? []).filter(option =>
-  !props.resources.some(current => current.id === option.id)))
+const picking = computed(() => props.section === '关联资源' && !props.readonly)
+function onPanelContextMenu(event: MouseEvent): void {
+  if (!picking.value) return
+  event.stopPropagation()
+  event.preventDefault()
+}
 const reflection = ref('')
 function reflect() {
   if (props.saving || !reflection.value.trim()) return
@@ -133,7 +141,12 @@ const recordCheck = computed(() =>
 )
 const canSubmitRecord = computed(() => recordCheck.value.canSubmit && !props.saving)
 
-const workLogs = computed(() => props.detail?.workLogs ?? [])
+const workLogs = computed(() => {
+  const rows = props.detail?.workLogs ?? []
+  if (props.section !== '复盘') return rows
+  const day = props.boardDay ?? props.defaultDay
+  return [...rows].sort((a,b) => Number(b.workDay === day) - Number(a.workDay === day))
+})
 const totals = computed(
   () => props.detail?.totals ?? { actualMin: 0, workLogCount: 0, plannedMin: 0 },
 )
@@ -142,10 +155,12 @@ const plannedBlocks = computed<PlanBlockDto[]>(() => props.detail?.plannedBlocks
 /* ------------------------- 期限编辑 ------------------------- */
 const deadlineEditOpen = ref(false)
 const deadlineDraft = ref('')
+const timeDraft = ref('')
 const deadlineError = ref<string | null>(null)
 
 function beginEditDeadline(): void {
   deadlineDraft.value = props.item?.dueDay ?? ''
+  timeDraft.value = props.item?.dueTime ?? ''
   deadlineError.value = null
   deadlineEditOpen.value = true
 }
@@ -157,7 +172,8 @@ function saveDeadline(): void {
     return
   }
   deadlineError.value = null
-  emit('updateDeadline', deadlineDraft.value)
+  if (timeDraft.value || props.item?.dueTime) emit('updateDeadline', deadlineDraft.value, timeDraft.value || null)
+  else emit('updateDeadline', deadlineDraft.value)
   deadlineEditOpen.value = false
 }
 
@@ -195,6 +211,7 @@ watch(
   () => {
     deadlineEditOpen.value = props.section === '期限'
     deadlineDraft.value = props.item?.dueDay ?? ''
+    timeDraft.value = props.item?.dueTime ?? ''
     deadlineError.value = null
     scheduleOpen.value = props.section === '安排到日历'
     scheduleDay.value = props.defaultDay
@@ -270,7 +287,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <aside class="task-detail" :class="{ 'task-float': section && !readonly }" data-detail-panel :aria-label="section || '任务详情'">
+  <aside class="task-detail" :class="{ 'task-float': section && !readonly, 'resource-float': picking }"
+    data-detail-panel :aria-label="section || '任务详情'" @contextmenu="onPanelContextMenu">
     <header class="task-detail__header">
       <strong v-if="section && !readonly" class="task-section-name">{{ section }}</strong>
       <h2 class="task-detail__title" data-detail-title>
@@ -386,7 +404,7 @@ onUnmounted(() => {
           <dl v-if="!section || readonly" class="task-detail__meta">
             <div class="task-detail__meta-row">
               <dt>截止日期</dt>
-              <dd>{{ formatDueDay(item.dueDay) }}</dd>
+              <dd>{{ formatDueDay(item.dueDay) }} {{ item.dueTime }}</dd>
             </div>
             <div class="task-detail__meta-row">
               <dt>优先级</dt>
@@ -395,12 +413,13 @@ onUnmounted(() => {
           </dl>
         </section>
 
-        <section v-if="!readonly && show('关联资源')" class="task-detail__section" data-detail-resources>
+        <NoteResourcePicker v-if="picking" :choices="choices ?? []" :linked="resources"
+          :loading="loading || resourcesLoading || !!choicesLoading" :saving="saving"
+          :error="resourcesError || resourcesMessage"
+          @link="emit('link', $event)" @unlink="emit('unlinkResource', $event)"
+          @open="emit('openResource', $event)" @retry="emit('retryResources')" />
+        <section v-else-if="!readonly && !section" class="task-detail__section" data-detail-resources>
           <h3 class="task-detail__section-title">关联资源</h3>
-          <select v-if="section" class="task-detail__input" aria-label="选择关联资源" :disabled="saving" @change="emit('link', ($event.target as HTMLSelectElement).value)">
-            <option value="">{{ choicesLeft.length ? '选择资源加入便签…' : '暂无可选资源' }}</option>
-            <option v-for="r in choicesLeft" :key="r.id" :value="r.id">{{ r.name }}</option>
-          </select>
           <p v-if="resourcesLoading" class="task-detail__empty" data-detail-resources-loading>
             正在读取关联资源…
           </p>
@@ -475,7 +494,7 @@ onUnmounted(() => {
         <section v-if="!readonly && show('期限')" class="task-detail__section" data-detail-deadline>
           <h3 class="task-detail__section-title">期限</h3>
           <p class="task-detail__deadline" data-detail-deadline-current>
-            当前：{{ formatDueDay(item.dueDay) }}
+            当前：{{ formatDueDay(item.dueDay) }} {{ item.dueTime }}
           </p>
           <div class="task-detail__deadline-actions">
             <button
@@ -506,6 +525,12 @@ onUnmounted(() => {
               type="date"
               aria-label="截止日期"
             />
+            <input type="time" v-model="timeDraft" data-detail-deadline-time class="task-detail__input"
+              aria-label="截止时刻（可选）" :disabled="saving" />
+            <div class="time-hint">
+              <button v-if="timeDraft" type="button" @click="timeDraft = ''" class="task-detail__button">改为全天</button>
+              <span v-else>时刻可选，留空按全天提醒</span>
+            </div>
             <button class="task-detail__button" data-detail-deadline-cancel type="button" @click="deadlineEditOpen = false">
               取消
             </button>
@@ -629,7 +654,7 @@ onUnmounted(() => {
           <ul v-else class="task-detail__logs" data-work-logs>
             <li v-for="workLog in workLogs" :key="workLog.id" class="task-detail__log" data-work-log>
               <div class="task-detail__log-head">
-                <span>{{ formatWorkDayLabel(workLog.workDay) }}</span>
+                <span>{{ formatWorkDayLabel(workLog.workDay) }}<b v-if="section === '复盘' && workLog.workDay === (boardDay ?? defaultDay)" class="review-day">当日</b></span>
                 <span>{{ workLog.minutes === null ? '分钟未填' : formatDuration(workLog.minutes) }}</span>
               </div>
               <p v-if="workLog.activity" class="task-detail__log-line">{{ workLog.activity }}</p>
@@ -1318,6 +1343,11 @@ onUnmounted(() => {
 .task-section-name::before { content:''; width:5px; height:15px; background:var(--signal); transform:skew(-14deg); }
 .task-float .task-detail__title { font-weight:400; font-size:12px; color:#647077; }
 .task-float .task-detail__body { flex:0 1 auto; padding:13px 15px 15px; }
+.task-detail.resource-float {
+  left:50%; top:50%; transform:translate(-50%,-50%);
+  width:min(790px, 95%); height:min(640px, 94%); max-height:94%;
+}
+.resource-float .task-detail__body { display:flex; flex-direction:column; flex:1; }
 .task-float .task-detail__section:last-child { margin-bottom:0; }
 .task-float .task-detail__section > .task-detail__section-title:first-child:not(:has(+.reflection)) { display:none; }
 .task-float :is(button, input, select, textarea, .task-detail__log) { border-radius:2px; }
@@ -1348,4 +1378,6 @@ onUnmounted(() => {
 [aria-pressed="true"] .priority-mark { color:var(--signal); }
 .reflection { margin-bottom:12px; }
 .reflection textarea { width:100%; margin-bottom:6px; resize:vertical; }
+.time-hint { width:100%; color:var(--color-muted); font-size:12px; margin:3px 0 6px; }
+.review-day { margin-left:6px; padding:1px 4px; background:var(--signal); font-size:11px; color:#222; }
 </style>

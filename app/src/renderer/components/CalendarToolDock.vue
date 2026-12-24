@@ -1,8 +1,5 @@
 <script setup lang="ts">
-/**
- * 日历左下悬浮工具组（视觉 02/06 节与 R19）：顺序固定为
- * 「新建 → 周/月 → 上一期 → 下一期」，追加在全局「新建」之后。
- */
+/** 左下只保留新建和视图切换，翻页跟随顶部日期。 */
 import type { CalendarViewMode } from '../lib/calendar'
 
 interface Props {
@@ -14,8 +11,6 @@ defineProps<Props>()
 const emit = defineEmits<{
   create: []
   toggleView: []
-  prev: []
-  next: []
 }>()
 </script>
 
@@ -40,20 +35,6 @@ const emit = defineEmits<{
       <span class="calendar-dock__tip" aria-hidden="true">
         {{ view === 'week' ? '切换到月视图' : '切换到周视图' }}
       </span>
-    </button>
-
-    <button class="calendar-dock__button" data-calendar-prev type="button" aria-label="上一期" @click="emit('prev')">
-      <svg class="calendar-dock__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M12.2 4.8 7 10l5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
-      <span class="calendar-dock__tip" aria-hidden="true">上一期</span>
-    </button>
-
-    <button class="calendar-dock__button" data-calendar-next type="button" aria-label="下一期" @click="emit('next')">
-      <svg class="calendar-dock__icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M7.8 4.8 13 10l-5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
-      <span class="calendar-dock__tip" aria-hidden="true">下一期</span>
     </button>
 
   </div>

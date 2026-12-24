@@ -2,7 +2,6 @@ import type { Database as SqliteDatabase } from 'better-sqlite3'
 
 import type { Day, TaskStatus } from '../../shared/api'
 import {
-  deleteCardByDayAndItem,
   listCardItemEntries,
   listUnsettledBoardDays,
   markBoardClosed,
@@ -19,9 +18,9 @@ import { foldStatusesOnDay, groupChangesByItem } from './statusFold'
  * （覆盖「整天没打开白板」）。没有显式整理通道，UI 不触发。
  *
  * 范围：`board.day < 今天 AND closed_at IS NULL` 的板，逐板处理（每板只整理一次）：
- * - `task` 且当日折叠状态**不是** done/cancelled → 删除该日卡片、写
+ * - `task` 且当日折叠状态**不是** done/cancelled → 保留原卡并写
  *   `item.returned_from_day = 该板日期`（已有更近来源日则保留较近）、`tray_order` 排到框末；
- * - `child` → 只删该日卡片（回到本内，不写 returned_from_day）；
+ * - `child` → 保留原卡，次日仍从原便签本取用，不进独立便签框；
  * - `plain` → 保留原位（R02/R03：普通便签保留当日板面）；
  * - `repeat` → 保留（R15：保留当次未完成记录，不重复回收）；
  * - 整理完成后 `board.closed_at = now`。
@@ -37,7 +36,7 @@ export interface SettleResult {
   readonly closedBoardDays: readonly Day[]
   /** 被放回便签框的独立任务 id。 */
   readonly returnedItemIds: readonly string[]
-  /** 被移除当日卡片、回到本内的子任务 id。 */
+  /** 保留在历史白板、次日从本内取用的子任务 id。 */
   readonly returnedChildItemIds: readonly string[]
 }
 
@@ -98,7 +97,6 @@ export function settleOverdueBoards(db: SqliteDatabase, clock: Clock): SettleRes
       if (entry.kind === 'task') {
         // 完成/取消的独立任务保留原位（划线展示）；其余回框并带来源日。
         if (status !== 'done' && status !== 'cancelled') {
-          deleteCardByDayAndItem(db, day, entry.itemId)
           updateReturnedTaskInfo(db, {
             itemId: entry.itemId,
             returnedFromDay: day,
@@ -110,8 +108,7 @@ export function settleOverdueBoards(db: SqliteDatabase, clock: Clock): SettleRes
         continue
       }
       if (entry.kind === 'child') {
-        // 子任务回到本内：只删当日卡片，不写 returned_from_day。
-        deleteCardByDayAndItem(db, day, entry.itemId)
+        // 本内只隐藏当前白板已取出的子任务，历史板卡无需移除。
         returnedChildItemIds.push(entry.itemId)
       }
       // plain / repeat：保留原位。

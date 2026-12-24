@@ -5,6 +5,10 @@
  * 新建日程走统一「新建」面板的「日程」类型，不在本组件内。
  */
 import { computed, ref, watch } from 'vue'
+import { addDays, isValidDay } from '../../shared/date'
+import { expandCourse, resolveCourse } from '../../shared/courses'
+import { readPeriods } from '../lib/coursePeriods'
+import { calendarDataSource } from '../data'
 
 import type { CreateLinkedNoteInput, FixedEventDto, ItemDto, SaveEventInput } from '../../shared/api'
 import {
@@ -18,6 +22,7 @@ interface Props {
   saving: boolean
   error: string | null
   /** 联建便签（打开编辑时由页面先查；删除提示也用它）。 */
+  searchNotes?: (query: string) => Promise<ItemDto[]>
   linkedNotes?: ItemDto[]
   linkedNotesLoading?: boolean
   linkedNotesSaving?: boolean
@@ -40,6 +45,7 @@ const emit = defineEmits<{
   delete: []
   skip: []
   createLinkedNote: [input: Omit<CreateLinkedNoteInput, 'eventId'>]
+  linkNote: [itemId: string]
   unlinkNote: [itemId: string]
 }>()
 
@@ -48,11 +54,72 @@ function initialValues(): EventFormValues {
 }
 
 const form = ref<EventFormValues>(initialValues())
+const teacher = ref(props.event.course?.teacher ?? '')
+const room = ref(props.event.course?.location ?? '')
+const change = ref('')
+const editing = ref(false)
+const courseHint = ref('')
+const weekday = (day: string) => new Date(day + 'T00:00:00Z').getUTCDay() || 7
+const monday = computed(() => addDays(props.event.eventDay, 1 - weekday(props.event.eventDay) - 7 * ((props.event.course?.week ?? 1) - 1)))
+const week = computed(() => isValidDay(form.value.eventDay)
+  ? Math.floor((Date.parse(form.value.eventDay) - Date.parse(monday.value)) / 604800000) + 1 : 0)
+const badWeek = computed(() => !!props.event.course && (week.value < 1 || week.value > 53))
+
+async function editWithAi() {
+  if (!calendarDataSource.recognizeCourses || !change.value.trim() || editing.value) return
+  const originalId = props.event.id
+  editing.value = true
+  courseHint.value = ''
+  try {
+    const current = {
+      title: form.value.title, weeks: String(week.value), weekday: weekday(form.value.eventDay),
+      teacher: teacher.value, location: room.value, start: form.value.startTime, end: form.value.endTime,
+    }
+    const instruction = '只改这一节课，返回一个课次。保留未要求改变的内容。指定新节次时清空旧的 start 和 end，只返回新节次 first、last。原课次：' + JSON.stringify(current) + '。要求：' + change.value
+    const result = await calendarDataSource.recognizeCourses({ instruction })
+    if (props.event.id !== originalId) return
+    const draft = result.courses[0]
+    if (result.courses.length !== 1 || !draft) throw Error('这里只能调整一次课，多周课程请在日历中使用「＋ 课程」')
+    if (draft.first && draft.last) draft.start = draft.end = ''
+    const slots = expandCourse(monday.value, resolveCourse(draft, readPeriods()))
+    if (slots.length !== 1) throw Error('请指明单个教学周、星期和有效节次')
+    const slot = slots[0]
+    Object.assign(form.value, { title: slot.title, eventDay: slot.eventDay,
+      startTime: slot.startLocal.slice(11), endTime: slot.endLocal.slice(11) })
+    teacher.value = slot.course.teacher
+    room.value = slot.course.location
+    courseHint.value = '已填入建议，核对后点保存，仅修改这一次课。'
+  } catch (e) { courseHint.value = e instanceof Error ? e.message : '生成建议失败' }
+  finally { editing.value = false }
+}
 const deleteConfirmOpen = ref(false)
 const skipConfirmOpen = ref(false)
 
 /* 联建便签：新建表单（plain 无标题 / task 必填标题）。 */
 const noteFormOpen = ref(false)
+const picking = ref(false)
+const query = ref('')
+const results = ref<ItemDto[]>([])
+const fetching = ref(false)
+const searchError = ref('')
+watch([picking, query, () => props.linkedNotes], ([open], _, cleanup) => {
+  if (!open || !props.searchNotes) return
+  const search = props.searchNotes
+  let stale = false
+  fetching.value = true
+  searchError.value = ''
+  const timer = setTimeout(async () => {
+    try {
+      const items = await search(query.value.trim())
+      if (!stale) results.value = items
+    } catch {
+      if (!stale) searchError.value = '未能读取便签，请重新搜索'
+    } finally {
+      if (!stale) fetching.value = false
+    }
+  }, 150)
+  cleanup(() => { stale = true; clearTimeout(timer) })
+})
 const noteKind = ref<'plain' | 'task'>('plain')
 const noteTitle = ref('')
 const noteBody = ref('')
@@ -76,7 +143,12 @@ const deleteConfirmText = computed(() => {
 watch(
   () => props.event.id,
   () => {
+    picking.value = false
+    query.value = ''
     form.value = initialValues()
+    teacher.value = props.event.course?.teacher ?? ''
+    room.value = props.event.course?.location ?? ''
+    change.value = courseHint.value = ''
     deleteConfirmOpen.value = false
     skipConfirmOpen.value = false
     noteFormOpen.value = false
@@ -99,6 +171,7 @@ watch(
 )
 
 function openNoteForm(): void {
+  picking.value = false
   noteFormOpen.value = true
   noteError.value = null
   noteNotice.value = null
@@ -133,6 +206,8 @@ const validation = computed(() => {
 function submit(): void {
   const input = validation.value.input
   if (input === null || props.saving) return
+  if (badWeek.value || editing.value) return
+  if (props.event.course) input.course = { week: week.value, teacher: teacher.value.trim(), location: room.value.trim() }
   emit('save', input)
 }
 
@@ -162,7 +237,7 @@ function onKeydown(event: KeyboardEvent): void {
     <section class="event-dialog__panel" role="dialog" aria-modal="true" aria-labelledby="event-dialog-heading">
       <header class="event-dialog__header">
         <h2 id="event-dialog-heading" class="event-dialog__title" data-event-dialog-title>
-          编辑日程
+          {{ event.course ? '编辑课程 · 第 ' + week + ' 周' : '编辑日程' }}
         </h2>
       </header>
 
@@ -199,7 +274,7 @@ function onKeydown(event: KeyboardEvent): void {
             {{ validation.dayError }}
           </p>
         </div>
-        <div class="event-dialog__field event-dialog__field--allday">
+        <div v-if="!event.course" class="event-dialog__field event-dialog__field--allday">
           <label class="event-dialog__label" for="event-dialog-allday">全天</label>
           <label class="event-dialog__switch">
             <input id="event-dialog-allday" v-model="form.allDay" data-event-allday type="checkbox" />
@@ -208,7 +283,7 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
       </div>
 
-      <label v-if="!form.allDay"><input v-model="form.isPoint" type="checkbox" /> 时间点（DDL）</label>
+      <label v-if="!form.allDay && !event.course"><input v-model="form.isPoint" type="checkbox" /> 时间点（DDL）</label>
       <div v-if="!form.allDay" class="event-dialog__grid">
         <div class="event-dialog__field">
           <label class="event-dialog__label" for="event-dialog-start">开始时间</label>
@@ -238,7 +313,18 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
       </div>
 
-      <p v-if="form.allDay" class="event-dialog__hint">全天日程没有起止时间，只占当天全天行。</p>
+      <template v-if="event.course">
+        <div class="event-dialog__grid">
+          <label class="event-dialog__field">地点<input v-model="room" maxlength="200" class="event-dialog__input" /></label>
+          <label class="event-dialog__field">教师<input v-model="teacher" maxlength="200" class="event-dialog__input" /></label>
+        </div>
+        <div class="course-change">
+          <input v-model="change" maxlength="1500" class="event-dialog__input" placeholder="例：改到第 5 周周三第 3–4 节" />
+          <button class="event-dialog__button" :disabled="!change.trim() || editing || saving" @click="editWithAi">{{ editing ? '生成中' : 'AI 试改' }}</button>
+        </div>
+        <p class="event-dialog__hint">{{ badWeek ? '请选择本学期第 1–53 周内的日期' : courseHint || 'AI 试改会把当前课次和要求发送给 DeepSeek，保存后才生效。' }}</p>
+      </template>
+      <p v-if="form.allDay"  class="event-dialog__hint">全天日程没有起止时间，只占当天全天行。</p>
       <p v-if="event.seriesId !== null" class="event-dialog__hint" data-event-series-hint>
         这是重复日程的单次安排；可只跳过这一次，其它日期不受影响。
       </p>
@@ -246,6 +332,10 @@ function onKeydown(event: KeyboardEvent): void {
       <section class="event-dialog__linked" data-event-linked-notes>
         <div class="event-dialog__linked-header">
           <h3 class="event-dialog__linked-title">联建便签</h3>
+          <button v-if="searchNotes" class="event-dialog__button" type="button" data-link-existing
+            :aria-expanded="picking" @click="picking = !picking; noteFormOpen = false; noteNotice = null">
+            {{ picking ? '收起选择' : '关联已有便签' }}
+          </button>
           <button
             class="event-dialog__button"
             data-linked-note-new
@@ -255,6 +345,19 @@ function onKeydown(event: KeyboardEvent): void {
             新建便签
           </button>
         </div>
+        <div v-if="picking" class="link-picker">
+          <input v-model="query" maxlength="200" class="event-dialog__input" type="search" data-link-query
+            aria-label="搜索已有便签" placeholder="搜索未关联的便签或任务" @keydown.enter.prevent />
+          <p v-if="fetching" class="event-dialog__hint">查找中…</p>
+          <p v-else-if="searchError || !results.length" class="event-dialog__hint">{{ searchError || '没有匹配的未关联便签' }}</p>
+          <div v-else class="link-results">
+            <button v-for="choice in results" :key="choice.id" type="button" :disabled="linkedNotesSaving"
+              :data-link-choice="choice.id" @click="emit('linkNote',choice.id)">
+              <small>{{ choice.kind === 'task' ? '任务' : '便签' }}</small>
+              <span>{{ noteTitleOf(choice) }}</span><small>{{ choice.originDay }}</small><b>＋</b>
+            </button>
+          </div>
+        </div>
         <p v-if="linkedNotesLoading" class="event-dialog__hint" data-linked-notes-loading>
           正在读取联建便签…
         </p>
@@ -262,7 +365,7 @@ function onKeydown(event: KeyboardEvent): void {
           {{ linkedNotesError }}
         </p>
         <p v-else-if="linkedNotes.length === 0" class="event-dialog__hint" data-linked-notes-empty>
-          还没有联建便签；新建的便签会收入便签框，由你决定放到哪天。
+          可以关联已有便签，或新建一张收入便签框。
         </p>
         <ul v-else class="event-dialog__linked-list" data-linked-note-list>
           <li
@@ -274,7 +377,7 @@ function onKeydown(event: KeyboardEvent): void {
             :data-linked-note-kind="note.kind"
           >
             <span class="event-dialog__linked-name">{{ noteTitleOf(note) }}</span>
-            <span class="event-dialog__linked-kind">{{ note.kind === 'task' ? '任务' : '普通便签' }}</span>
+            <span class="event-dialog__linked-kind">{{ note.kind === 'task' ? '任务 · ' + ({ pending:'未完成', in_progress:'部分完成', done:'已完成', cancelled:'已取消' })[note.status] : '普通便签' }}</span>
             <button
               class="event-dialog__button"
               data-linked-note-unlink
@@ -286,7 +389,7 @@ function onKeydown(event: KeyboardEvent): void {
             </button>
           </li>
         </ul>
-        <p class="event-dialog__hint">解除只解除关联，便签仍在便签框。</p>
+        <p class="event-dialog__hint">解除只会断开关联，保留便签、位置和排期。</p>
 
         <div v-if="noteFormOpen" class="event-dialog__note-form" data-linked-note-form>
           <div class="event-dialog__grid">
@@ -416,7 +519,7 @@ function onKeydown(event: KeyboardEvent): void {
           class="event-dialog__button event-dialog__button--primary"
           data-event-save
           type="button"
-          :disabled="!validation.canSave || saving"
+          :disabled="!validation.canSave || saving || badWeek || editing"
           @click="submit"
         >
           保存
@@ -695,4 +798,15 @@ function onKeydown(event: KeyboardEvent): void {
   cursor: not-allowed;
   opacity: 0.42;
 }
+.course-change { display:flex; gap:8px; align-items:center; }
+.course-change button { white-space:nowrap; }
+.link-picker { padding:10px; background:#edf1ef; border-left:3px solid var(--signal); }
+.link-picker input { width:100%; }
+.link-results { max-height:155px; overflow:auto; margin-top:5px; }
+.link-results button { display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr) auto 18px; gap:8px; text-align:left; width:100%; border:0; padding:8px; background:transparent; color:var(--color-ink); cursor:pointer; }
+.link-results span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.link-results small { opacity:.65; }
+.link-results button:hover { background:#222629; color:white; }
+.link-results button:hover b { color:var(--signal); }
+.event-dialog__linked-header { flex-wrap:wrap; gap:5px; }
 </style>

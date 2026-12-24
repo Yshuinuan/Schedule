@@ -75,6 +75,11 @@ function insertInstanceAndCard(
     priority: series.template.priority,
     estimateMin: series.template.estimateMin,
   })
+  attachCard(db, instanceId, day, nowIso, cardIndex, zOrder)
+  return instanceId
+}
+
+function attachCard(db: SqliteDatabase, instanceId: string, day: Day, nowIso: string, cardIndex: number, zOrder: number) {
   ensureBoardRow(db, day, nowIso)
   const rect = repeatCardRect(cardIndex)
   insertCard(db, {
@@ -88,7 +93,36 @@ function insertInstanceAndCard(
     h: rect.h,
     zOrder,
   })
-  return instanceId
+}
+
+/** 已经打开过的日期立即对齐，未访问的日期继续在首次打开时生成。 */
+export function reconcileTaskCards(db: SqliteDatabase, series: TaskSeriesRecord, first: Day, now: string) {
+  const instances = db.prepare(`SELECT i.id, i.origin_day AS day, c.id AS card
+    FROM item i LEFT JOIN board_card c ON c.item_id=i.id AND c.board_day=i.origin_day
+    WHERE i.series_id=? AND i.kind='repeat'`).all(series.id) as { id:string; day:Day; card:string | null }[]
+  const known = new Set(instances.map(i => i.day))
+  const remove = db.prepare('DELETE FROM board_card WHERE id = ?')
+  // 只清理从未编辑且无引用的自动实例。投入、状态、排期、关联及手写内容留在原日期。
+  const discard = db.prepare(`DELETE FROM item WHERE id=? AND version=1 AND status='pending'
+    AND NOT EXISTS (SELECT 1 FROM work_log WHERE item_id=item.id)
+    AND NOT EXISTS (SELECT 1 FROM task_change WHERE item_id=item.id)
+    AND NOT EXISTS (SELECT 1 FROM plan_block WHERE item_id=item.id)
+    AND NOT EXISTS (SELECT 1 FROM item_resource WHERE item_id=item.id)
+    AND NOT EXISTS (SELECT 1 FROM event_note WHERE item_id=item.id)
+    AND NOT EXISTS (SELECT 1 FROM board_card WHERE item_id=item.id)`)
+  for (const row of instances) {
+    if (!isSeriesDueOnDay(series.rule, row.day)) {
+      if (row.card) remove.run(row.card)
+      discard.run(row.id)
+    } else if (!row.card && !listSkippedSeriesIdsForDay(db, row.day).has(series.id)) {
+      attachCard(db, row.id, row.day, now, countCardsOnBoard(db, row.day), nextZOrder(db, row.day))
+    }
+  }
+  const days = db.prepare('SELECT day FROM board WHERE day >= ? AND (? IS NULL OR day <= ?)')
+    .pluck().all(series.rule.startDay, series.rule.untilDay, series.rule.untilDay) as Day[]
+  for (const day of new Set([first, ...days])) {
+    if (!known.has(day)) materializeSeriesOnDay(db, series, day, now)
+  }
 }
 
 /**

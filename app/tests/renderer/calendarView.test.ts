@@ -159,8 +159,8 @@ describe('CalendarView：周视图布局', () => {
     const height = Number.parseFloat(
       block.attributes('style')?.match(/height: ([\d.]+)%/)?.[1] ?? '0',
     )
-    expect(top).toBeCloseTo((480 / 864) * 100, 1)
-    expect(height).toBeCloseTo((72 / 864) * 100, 1)
+    expect(top).toBeCloseTo((468 / 864) * 100, 1)
+    expect(height).toBeCloseTo((75 / 864) * 100, 1)
 
     const allDayEvent = wrapper.find('[data-allday-event]')
     expect(allDayEvent.text()).toBe('生日')
@@ -189,13 +189,25 @@ describe('CalendarView：周视图布局', () => {
     wrapper.unmount()
   })
 
-  it('双击日期表头跳白板，日历锚点留在该日', async () => {
-    const { store, page } = await setup()
+  it.each([
+    ['2026-12-07', '.cal-week__day-date'],
+    [TEST_DAY, ''],
+    ['2026-12-13', '.cal-week__day-weekday'],
+  ] as const)('单击 %s 表头的日期、空白或星期打开对应白板，返回时保留日历锚点', async (day, part) => {
+    const { store, page, board } = await setup()
+    const source = new FakeBoardSource()
+    await board.init(source)
+    page.goCalendar()
     const wrapper = mountCalendar()
-    await wrapper.findAll('[data-week-day-header]')[2]?.trigger('dblclick')
+    const header = wrapper.get(`[data-week-day-header][data-day="${day}"]`)
+    expect(header.attributes('title')).toContain('白板')
+    await (part ? header.get(part) : header).trigger('click')
     await flush()
-    expect(store.anchorDay).toBe('2026-12-09')
     expect(page.currentPage).toBe('board')
+    expect(board.currentDay).toBe(day)
+    expect(source.lastBoardDay).toBe(day)
+    page.goCalendar()
+    expect(store.anchorDay).toBe(day)
     wrapper.unmount()
   })
 })
@@ -238,6 +250,8 @@ describe('CalendarView：日历悬浮工具', () => {
     const { store, source } = await setup()
     const wrapper = mountCalendar()
     const rangeCallsBefore = source.calls.range
+    expect(wrapper.find('[data-calendar-dock] [data-calendar-prev]').exists()).toBe(false)
+    expect(wrapper.get('header [data-calendar-next]').attributes('aria-label')).toBe('下一周')
 
     await wrapper.find('[data-calendar-view-toggle]').trigger('click')
     await flush()
@@ -248,6 +262,8 @@ describe('CalendarView：日历悬浮工具', () => {
     await wrapper.find('[data-calendar-next]').trigger('click')
     await flush()
     expect(store.anchorDay).toBe('2027-01-01')
+    expect(wrapper.get('header [data-calendar-prev]').attributes('aria-label')).toBe('上个月')
+    expect(wrapper.get('[data-month-day][data-day="2027-01-01"] [data-day-hint]').text()).toContain('元旦')
     await wrapper.find('[data-calendar-prev]').trigger('click')
     await flush()
     expect(store.anchorDay).toBe('2026-12-01')
@@ -310,8 +326,8 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     expect(flex.text()).toContain('14:00 – 15:30')
     expect(flex.classes()).toContain('is-done')
     expect(flex.find('[data-block-done]').exists()).toBe(true)
-    // 完成不影响位置：仍在 14:00（55.56%）且高度 8.33%。
-    expect(flex.attributes('style')).toContain('top: 55.5556%')
+    // 完成不影响位置：仍在 14:00（54.17%）且高度 8.68%。
+    expect(flex.attributes('style')).toContain('top: 54.1667%')
     wrapper.unmount()
   })
 
@@ -334,17 +350,32 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     wrapper.unmount()
   })
 
+  it('跨过凌晨 4 点的压缩边界仍按实际时刻选取', async () => {
+    const { store } = await setup({ boardSource: makeTaskBoardSource('pending') })
+    const wrapper = mountCalendar()
+    const column = wrapper.get(`[data-week-day][data-day="${TEST_DAY}"]`)
+    stubColumnRect(column.element)
+    // 864px 视口中 00–04 每小时 18px，04–08 每小时 24px。
+    column.element.dispatchEvent(pointerEvent('pointerdown', 54))
+    column.element.dispatchEvent(pointerEvent('pointermove', 96))
+    column.element.dispatchEvent(pointerEvent('pointerup', 96))
+    await flush()
+    expect(store.draftBlock?.startLocal).toBe(`${TEST_DAY}T03:00`)
+    expect(store.draftBlock?.endLocal).toBe(`${TEST_DAY}T05:00`)
+    wrapper.unmount()
+  })
+
   it('空白拖选 → 实时选区 → 15 分钟吸附 → 打开任务选择框', async () => {
     const { store } = await setup({ boardSource: makeTaskBoardSource('pending') })
     const wrapper = mountCalendar()
     const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
     stubColumnRect(column.element)
-    // 夜间压缩后 14:00 对应 480px，每小时 48px。
-    column.element.dispatchEvent(pointerEvent('pointerdown', 486))
-    column.element.dispatchEvent(pointerEvent('pointermove', 546))
+    // 夜间压缩后 14:00 对应 468px，每小时 50px。
+    column.element.dispatchEvent(pointerEvent('pointerdown', 474))
+    column.element.dispatchEvent(pointerEvent('pointermove', 537))
     await flush()
     expect(wrapper.find('[data-block-selection]').exists()).toBe(true)
-    column.element.dispatchEvent(pointerEvent('pointerup', 546))
+    column.element.dispatchEvent(pointerEvent('pointerup', 537))
     await flush()
     expect(store.blockPickerOpen).toBe(true)
     expect(store.draftBlock?.startLocal).toBe(`${TEST_DAY}T14:00`)
@@ -369,9 +400,9 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
     stubColumnRect(column.element)
     const flex = wrapper.find('[data-block][data-block-id="block-1"]')
-    flex.element.dispatchEvent(pointerEvent('pointerdown', 480))
-    window.dispatchEvent(pointerEvent('pointermove', 528)) // +48px = +60min → 15:00
-    window.dispatchEvent(pointerEvent('pointerup', 528))
+    flex.element.dispatchEvent(pointerEvent('pointerdown', 468))
+    window.dispatchEvent(pointerEvent('pointermove', 518)) // +50px = +60min → 15:00
+    window.dispatchEvent(pointerEvent('pointerup', 518))
     await flush()
     await flush()
     expect(source.calls.saveBlock).toBe(1)
@@ -401,9 +432,9 @@ describe('CalendarView：弹性块渲染与交互（波 2）', () => {
     const column = wrapper.find(`[data-week-day][data-day="${TEST_DAY}"]`)
     stubColumnRect(column.element)
     const handle = wrapper.find('[data-block-resize="end"]')
-    handle.element.dispatchEvent(pointerEvent('pointerdown', 552))
-    window.dispatchEvent(pointerEvent('pointermove', 576)) // +24px = +30min → 16:00
-    window.dispatchEvent(pointerEvent('pointerup', 576))
+    handle.element.dispatchEvent(pointerEvent('pointerdown', 543))
+    window.dispatchEvent(pointerEvent('pointermove', 568)) // +25px = +30min → 16:00
+    window.dispatchEvent(pointerEvent('pointerup', 568))
     await flush()
     await flush()
     expect(source.lastSaveBlockInput).toMatchObject({

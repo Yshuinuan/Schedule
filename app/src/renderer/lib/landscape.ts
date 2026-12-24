@@ -71,10 +71,35 @@ export function skyAtMinute(minute: number, times: SolarWindow) {
     moonOpacity: smooth((18 - daylightMinutes) / 40),
     twilight: warmth * smooth(1 + daylightMinutes / 36),
     night: 1 - smooth((daylightMinutes + 44) / 88),
-    sunTop: `hsl(${51 - 37 * warmth} 100% 51%)`,
-    sunBase: `hsl(${54 - 21 * warmth} 100% 70%)`,
+    sunTop: `hsl(${45 - 32 * warmth} 100% 51%)`,
+    sunBase: `hsl(${47 - 21 * warmth} 100% 52%)`,
   }
 }
+
+// 将同半径网点合为一条路径，圆头零长度线段即一个点。日月共用静态网版。
+function makeHalftone() {
+  const bands = Array.from({ length: 32 }, (_, i) => {
+    const distance = i / 31
+    // 太阳在半径一半处仍保留约九成点径，月面从中心开始更早收细。
+    return {
+      path: '',
+      sunDiameter: 2.72 - 2.3 * distance ** 3.35,
+      moonDiameter: 2.72 - 2.3 * distance ** 1.45,
+      opacity: 1 - distance ** 4,
+    }
+  })
+  for (let row = -33; row <= 33; row++) {
+    for (let col = -33; col <= 33; col++) {
+      const distance = Math.hypot(col, row) * 3.2 / 106
+      if (distance >= 1) continue
+      const band = bands[Math.floor(distance * bands.length)]
+      band.path += `M${(col * 3.2).toFixed(1)} ${(row * 3.2).toFixed(1)}h0`
+    }
+  }
+  return bands
+}
+
+export const halftone = makeHalftone()
 
 export function dayIndex(day: string) {
   const year = Number(day.slice(0, 4))

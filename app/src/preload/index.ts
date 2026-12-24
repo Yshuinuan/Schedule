@@ -108,6 +108,8 @@ const api: WindowApi = {
     listArchived: () => invoke<ArchivedItemsDto>(CHANNELS.item.listArchived),
     restore: (input) => invokeWithInput<RestoreResult, typeof input>(CHANNELS.item.restore, input),
     delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.item.delete, input),
+    updateContent: (input) =>
+      invokeWithInput<ItemDto, typeof input>(CHANNELS.item.updateContent, input),
     updateDeadline: (input) =>
       invokeWithInput<ItemDto, typeof input>(CHANNELS.item.updateDeadline, input),
   },
@@ -132,6 +134,7 @@ const api: WindowApi = {
       invokeWithInput<BookSummaryDto, typeof input>(CHANNELS.book.confirmDone, input),
   },
   series: {
+    updateTaskRule: input => invokeWithInput<Day, typeof input>(CHANNELS.series.updateTaskRule, input),
     create: (input) => invokeWithInput<SeriesDto, typeof input>(CHANNELS.series.create, input),
     skip: (input) => invokeWithInput<void, typeof input>(CHANNELS.series.skip, input),
     createEvent: (input) =>
@@ -139,6 +142,8 @@ const api: WindowApi = {
   },
   calendar: {
     range: (input) => invokeWithInput<CalendarRangeDto, typeof input>(CHANNELS.calendar.range, input),
+    recognizeCourses: (input) => invokeWithInput<import('../shared/courses').CoursePreview, typeof input>(CHANNELS.calendar.recognizeCourses, input),
+    importCourses: (input) => invokeWithInput<import('../shared/courses').CourseResult, typeof input>(CHANNELS.calendar.importCourses, input),
     saveEvent: (input) =>
       invokeWithInput<FixedEventDto, typeof input>(CHANNELS.calendar.saveEvent, input),
     deleteEvent: (input) =>
@@ -146,6 +151,8 @@ const api: WindowApi = {
     candidates: () => invoke<SchedulableItemDto[]>(CHANNELS.calendar.candidates),
   },
   event: {
+    linkCandidates: input => invokeWithInput<ItemDto[], typeof input>(CHANNELS.event.linkCandidates, input),
+    linkNote: input => invokeWithInput<void, typeof input>(CHANNELS.event.linkNote, input),
     linkedNotes: (input) =>
       invokeWithInput<LinkedNotesDto, typeof input>(CHANNELS.event.linkedNotes, input),
     createLinkedNote: (input) =>
@@ -177,6 +184,7 @@ const api: WindowApi = {
     unlink: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.unlink, input),
     delete: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.delete, input),
     open: (input) => invokeWithInput<void, typeof input>(CHANNELS.resource.open, input),
+    export: (input) => invokeWithInput<boolean, typeof input>(CHANNELS.resource.export, input),
   },
   timer: {
     get: () => invoke<TimerSnapshotDto>(CHANNELS.timer.get),
@@ -242,6 +250,7 @@ const api: WindowApi = {
   },
   settings: {
     get: () => invoke<AppSettingsDto>(CHANNELS.settings.get),
+    setCloseToTray: enabled => invokeWithInput<void, boolean>(CHANNELS.settings.setCloseToTray, enabled),
     setDefaultPreset: (input) =>
       invokeWithInput<void, typeof input>(CHANNELS.settings.setDefaultPreset, input),
   },

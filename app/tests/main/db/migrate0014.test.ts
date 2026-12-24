@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTempDatabase } from '../helpers/database'
 
 /**
- * 迁移 0014（decor_version / decor_entry）：十五级迁移、版本日唯一、条目级联与 CHECK。
+ * 迁移 0014（decor_version / decor_entry）：十六级迁移、版本日唯一、条目级联与 CHECK。
  */
 
 const cleanupTasks: Array<() => void> = []
@@ -19,7 +19,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0014：装饰版本', () => {
-  it('十五级迁移成功；decor_version/decor_entry、唯一版本日、索引与级联就位', async () => {
+  it('十六级迁移成功；decor_version/decor_entry、唯一版本日、索引与级联就位', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -39,6 +39,8 @@ describe('迁移 0014：装饰版本', () => {
       { version: 13 },
       { version: 14 },
       { version: 15 },
+      { version: 16 },
+      { version: 17 },
     ])
 
     const versionColumns = (

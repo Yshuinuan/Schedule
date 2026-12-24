@@ -10,7 +10,7 @@
  *
  * 测试（tests/renderer）通过 `options.geometry` 注入固定矩形，避免依赖 jsdom 布局。
  */
-import { getCurrentScope, onScopeDispose } from 'vue'
+import { getCurrentScope, onScopeDispose, reactive } from 'vue'
 
 import type { BoardCardDto, ItemDto } from '../../shared/api'
 import {
@@ -39,6 +39,7 @@ export interface UseCardDragOptions {
 }
 
 export interface CardDrag {
+  readonly returning: ReadonlySet<string>
   /** 从便签框条目开始拖出。 */
   startTrayDrag(item: ItemDto, event: PointerEvent): void
   /** 从板内卡片开始拖动。 */
@@ -71,6 +72,8 @@ function pointerPoint(event: PointerEvent): Point {
 export function useCardDrag(options: UseCardDragOptions = {}): CardDrag {
   const store = useBoardStore()
   const geometry = options.geometry ?? defaultGeometry()
+  // 松手后先隐藏原卡，避免等待写入时闪回白板。写入失败则原位恢复。
+  const returning = reactive(new Set<string>())
 
   let active = false
   let dragItem: ItemDto | null = null
@@ -139,7 +142,10 @@ export function useCardDrag(options: UseCardDragOptions = {}): CardDrag {
     if (overDock && !overTray) return
     // 1. 拖到左下便签框图标：收纳（只有板上的卡片可以收纳；框内拖回图标 = 取消）。
     if (overTray) {
-      if (state.kind === 'board' && card) void store.recycleCard(card)
+      if (state.kind === 'board' && card) {
+        returning.add(card.id)
+        void store.recycleCard(card).finally(() => returning.delete(card.id))
+      }
       return
     }
     // 2. 从框拖出：落在板内即放置，成功后方自动重新展开。
@@ -267,5 +273,5 @@ export function useCardDrag(options: UseCardDragOptions = {}): CardDrag {
     })
   }
 
-  return { startTrayDrag, startCardDrag, cancelDrag }
+  return { startTrayDrag, startCardDrag, cancelDrag, returning }
 }

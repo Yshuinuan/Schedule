@@ -1,3 +1,4 @@
+import { courseInfoSchema } from '../../../shared/courses'
 import { z } from 'zod'
 
 import { daySchema } from '../../../shared/validation'
@@ -59,6 +60,7 @@ export const createTaskSchema = z.object({
     .max(MAX_BODY_MD_LENGTH, `正文不能超过 ${MAX_BODY_MD_LENGTH} 字符`)
     .optional(),
   dueDay: daySchema.nullable().optional(),
+  dueTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
   priority: z
     .number()
     .int()
@@ -117,6 +119,13 @@ export const removeDocumentSchema = z.object({
 /** 事项 id 入参（`item.detail` 直接传字符串）。 */
 export const itemIdSchema = idSchema
 
+export const updateContentSchema = z.object({
+  itemId: idSchema,
+  expectedVersion: z.number().int().positive(),
+  title: z.string().trim().max(MAX_TITLE_LENGTH),
+  bodyMd: z.string().max(MAX_BODY_MD_LENGTH),
+})
+
 const taskStatusSchema = z.enum(['pending', 'in_progress', 'done', 'cancelled'])
 
 function workLogTextSchema(label: string) {
@@ -138,6 +147,7 @@ export const updateDeadlineSchema = z.object({
   priority: z.number().int().min(0).max(3).optional(),
   itemId: idSchema,
   dueDay: daySchema.nullable(),
+  dueTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
   expectedVersion: z.number().int().min(1, '版本号必须为正整数'),
 })
 
@@ -265,6 +275,12 @@ export const createRepeatSchema = z.object({
   rule: repeatRuleSchema,
 })
 
+export const updateTaskRuleSchema = z.object({
+  seriesId: idSchema,
+  expectedVersion: z.number().int().positive(),
+  rule: repeatRuleSchema,
+})
+
 /** `series.skip` 入参。 */
 export const seriesSkipSchema = z.object({
   seriesId: idSchema,
@@ -307,6 +323,7 @@ export const calendarRangeSchema = z.object({
  * 时间边界（allDay 两态、半开区间、eventDay 与开始日期一致）在服务层做语义校验。
  */
 export const saveEventSchema = z.object({
+  course: courseInfoSchema.optional(),
   isPoint: z.boolean().optional(),
   id: z.string().min(1, '日程 ID 不能为空').max(100, '日程 ID 过长').optional(),
   eventDay: daySchema,

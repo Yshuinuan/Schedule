@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { resourceDataSource } from '../../src/renderer/data'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -64,6 +65,23 @@ async function mountView() {
 }
 
 describe('ResourcesView：列表按 kind 渲染', () => {
+  it('资源行可直接导出，失败时可以重试', async () => {
+    setup([makeResource({id:'file', name:'资料.pdf'})])
+    const save = vi.spyOn(resourceDataSource, 'export').mockRejectedValueOnce(new Error('写入失败')).mockResolvedValueOnce(true)
+    const wrapper = await mountView()
+    try {
+      await wrapper.get('[data-resource-export]').trigger('click')
+      await flush()
+      expect(wrapper.text()).toContain('写入失败')
+      await wrapper.get('[data-resource-export]').trigger('click')
+      await flush()
+      expect(wrapper.text()).toContain('已导出「资料.pdf」')
+      expect(save).toHaveBeenCalledWith({resourceId:'file'})
+    } finally {
+      save.mockRestore()
+      wrapper.unmount()
+    }
+  })
   it('文件显示大小与类型、网址显示域名、Markdown 显示类型；关联数/操作列正确', async () => {
     setup([
       makeResource({ id: 'r-file', kind: 'file', name: '讲义.pdf', sizeBytes: 2048, mediaType: 'application/pdf' }),

@@ -17,6 +17,7 @@ const ITEM_COLUMNS_FROM_EVENT_NOTE = [
   'item.version AS version',
   'item.origin_day AS origin_day',
   'item.due_day AS due_day',
+  'item.due_time AS due_time',
   'item.priority AS priority',
   'item.estimate_min AS estimate_min',
   'item.status AS status',

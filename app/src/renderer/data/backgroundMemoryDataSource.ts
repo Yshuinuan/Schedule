@@ -9,6 +9,7 @@ function clone<T>(value: T): T {
 
 export function createMemoryBackgroundDataSource(): BackgroundDataSource {
   let seq = 0
+  let closeToTray = false
   const zonesByDay = new Map<Day, ZoneDto[]>()
   const presets: ZonePresetDto[] = []
   let defaultPresetId: string | null = null
@@ -81,8 +82,9 @@ export function createMemoryBackgroundDataSource(): BackgroundDataSource {
       return clone(zones)
     },
     async settings(): Promise<AppSettingsDto> {
-      return { defaultPresetId }
+      return { defaultPresetId, closeToTray }
     },
+    async setCloseToTray(enabled) { closeToTray = enabled },
     async setDefaultPreset(presetId: string | null): Promise<void> {
       if (presetId !== null && !presets.some((preset) => preset.id === presetId)) {
         throw new Error('预设不存在')

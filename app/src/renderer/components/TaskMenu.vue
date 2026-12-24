@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { ItemDto, BoardItemDto } from '../../shared/api'
+import type { ItemDto, BoardItemDto, BookSummaryDto } from '../../shared/api'
 import { formatPriority } from '../lib/taskNote'
 import { statusLabel } from '../lib/taskStatus'
 
 const props = defineProps<{
-  item: ItemDto
+  item: ItemDto | BookSummaryDto
   anchor: HTMLElement
   point?: { x: number; y: number }
   resources: number
@@ -13,11 +13,17 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ pick: [section: string]; close: [] }>()
 const menu = ref<HTMLElement>()
-const status = computed(() => (props.item as Partial<BoardItemDto>).statusOnDay ?? props.item.status)
-const options = computed(() => [
+const task = computed(() => 'kind' in props.item ? props.item : null)
+const heading = computed(() => !task.value ? '便签本操作' : task.value.kind === 'plain' ? '便签操作' : '任务操作')
+const status = computed(() => (task.value as BoardItemDto | null)?.statusOnDay ?? task.value?.status ?? 'pending')
+const edit = ['修改内容', '', 'M14 5l5 5M4 20l5-1L21 7l-5-5L4 14zM12 21h9'] as const
+const resourceOption = computed(() => ['关联资源', props.resources ? String(props.resources) : '', 'M10 14l4-4M8 11l-2 2a4 4 0 0 0 6 6l3-3M16 13l2-2a4 4 0 0 0-6-6L9 8'] as const)
+const options = computed(() => !task.value ? [edit] : task.value.kind === 'plain' ? [edit, resourceOption.value] : [
+  edit,
+  ...(task.value.kind === 'repeat' ? [['修改重复日期', '', 'M4 12a8 8 0 0 1 14-5l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 4l-2-3m0 6v-6h6'] as const] : []),
   ['优先级', formatPriority(props.item.priority), 'M4 19v-4h3v4zM11 19v-9h3v9zM18 19V5h3v14z'],
-  ['期限', props.item.dueDay?.slice(5).replace('-', '/') ?? '', 'M3 5h18v16H3zM3 10h18M7 2v6M17 2v6M7 15h7'],
-  ['关联资源', props.resources ? String(props.resources) : '', 'M10 14l4-4M8 11l-2 2a4 4 0 0 0 6 6l3-3M16 13l2-2a4 4 0 0 0-6-6L9 8'],
+  ['期限', [props.item.dueDay?.slice(5).replace('-', '/'), task.value.dueTime].filter(Boolean).join(' '), 'M3 5h18v16H3zM3 10h18M7 2v6M17 2v6M7 15h7'],
+  resourceOption.value,
   ['安排到日历', '', 'M12 3a9 9 0 1 1-.01 0M12 7v6l4 2'],
   ['状态', status.value === 'pending' ? '未完成' : statusLabel(status.value), 'M12 3a9 9 0 1 1-.01 0M7 12l4 4 6-8'],
   ['记录投入', '', 'M4 20h4L21 7l-4-4L4 16zM14 6l4 4'],
@@ -72,9 +78,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="menu" class="task-menu" role="menu" aria-label="任务操作" data-task-menu
+  <div ref="menu" class="task-menu" role="menu" :aria-label="heading" data-task-menu
     @keydown="keyboard" @contextmenu.prevent @click.stop>
-    <div class="task-menu__head"><b>任务操作</b><span>TASK</span></div>
+    <div class="task-menu__head"><b>{{ heading }}</b><span>{{ !task ? 'BOOK' : task.kind === 'plain' ? 'NOTE' : 'TASK' }}</span></div>
     <button v-for="[name, value, icon] in options" :key="name" role="menuitem"
       type="button" :data-task-option="name" @click="emit('pick',name)">
       <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path :d="icon"/></svg>

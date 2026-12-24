@@ -9,8 +9,10 @@ import type {
   RepeatFrequency,
   RepeatRuleDto,
   SeriesDto,
+  UpdateTaskRuleInput,
 } from '../../shared/api'
 import { isValidDay } from '../../shared/date'
+import { firstOccurrence } from '../../shared/repeatRule'
 import { formatRepeatRule } from '../../shared/repeat'
 import { throwAppError } from '../../shared/validation'
 import { withImmediateTransaction } from '../db/connection'
@@ -36,7 +38,7 @@ import {
   PRIORITY_VALUES,
 } from './itemService'
 import { isValidHourMinute } from './localDateTime'
-import { materializeEventSeriesOnDay, materializeSeriesOnDay } from './seriesMaterializer'
+import { materializeEventSeriesOnDay, materializeSeriesOnDay, reconcileTaskCards } from './seriesMaterializer'
 
 /**
  * 重复任务规则服务（阶段 2 子波 7）。
@@ -212,6 +214,7 @@ function normalizeEventDescription(raw: unknown): string {
 /** 重复规则服务对外接口（IPC handler 消费）。 */
 export interface SeriesService {
   create(input: CreateRepeatInput): SeriesDto
+  updateTaskRule(input: UpdateTaskRuleInput): Day
   createEvent(input: CreateEventSeriesInput): SeriesDto
   skip(input: { seriesId: string; originDay: Day }): void
 }
@@ -303,6 +306,26 @@ export function createSeriesService({ db, clock }: SeriesServiceDeps): SeriesSer
           ruleLabel: formatRepeatRule(rule),
           version: 1,
         }
+      })
+    },
+
+    updateTaskRule(input) {
+      const rule = normalizeRepeatRule(input.rule)
+      return withImmediateTransaction(db, () => {
+        const series = findSeriesById(db, input.seriesId)
+        if (!series || series.kind !== 'task') throwAppError('INVALID_INPUT', '找不到该重复任务', false)
+        if (series.version !== input.expectedVersion) {
+          throwAppError('STALE_VERSION', '重复日期已变化，请重新打开后修改', false)
+        }
+        const skipped = db.prepare('SELECT origin_day FROM series_skip WHERE series_id = ?')
+          .pluck().all(series.id) as Day[]
+        const first = firstOccurrence(rule, new Set(skipped))
+        if (!first) throwAppError('INVALID_INPUT', '所选范围内没有可生成的便签，请检查星期、结束日和已跳过的日期', false)
+        db.prepare(`UPDATE series SET start_day = @startDay, until_day = @untilDay,
+          frequency = @frequency, interval_n = @intervalN, weekdays = @weekdays, version = version + 1
+          WHERE id = @id`).run({ ...rule, id:series.id, weekdays:JSON.stringify(rule.weekdays) })
+        reconcileTaskCards(db, { ...series, rule }, first, clock.now().toISOString())
+        return first
       })
     },
 

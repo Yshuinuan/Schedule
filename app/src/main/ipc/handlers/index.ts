@@ -1,7 +1,9 @@
 import { app, nativeImage, shell } from 'electron'
 
+import type { TrayPreference } from '../../lifecycle/tray'
 import { getCurrentDatabase } from '../../db/connection'
 import { createAiService } from '../../services/aiService'
+import { registerCourseHandlers } from './courseHandlers'
 import { createDeepSeekAdapter } from '../../services/ai/deepseekAdapter'
 import { createSafeStorageSecretStore } from '../../services/ai/safeStorageSecretStore'
 import { createArchiveService } from '../../services/archiveService'
@@ -20,7 +22,7 @@ import { createSettingsService } from '../../services/settingsService'
 import { createSystemClock } from '../../services/clock'
 import { createItemActivityService } from '../../services/transitionService'
 import { createZoneService } from '../../services/zoneService'
-import { pickResourceFiles } from '../resourcePicker'
+import { pickResourceFiles, pickResourceDestination } from '../resourcePicker'
 import { pickDecorImageFiles } from '../decorImagePicker'
 import { registerAppHandlers } from './appHandlers'
 import { registerAiHandlers } from './aiHandlers'
@@ -51,7 +53,7 @@ import {
  * 依赖注入：数据库句柄来自启动步骤登记的单写连接；时钟用系统实现（后续阶段
  * 可换成可注入时钟以支持测试）。
  */
-export const registerAllHandlers = (): void => {
+export const registerAllHandlers = (tray: TrayPreference): void => {
   const { db } = getCurrentDatabase()
   const clock = createSystemClock()
 
@@ -69,6 +71,7 @@ export const registerAllHandlers = (): void => {
     clock,
     userDataPath: app.getPath('userData'),
     pickFiles: pickResourceFiles,
+    pickDestination: pickResourceDestination,
     // 打开交给系统：file 走库内副本（service 内解析路径），url 走系统浏览器。
     openPath: (absolutePath) => shell.openPath(absolutePath),
     openExternal: (url) => shell.openExternal(url),
@@ -84,7 +87,7 @@ export const registerAllHandlers = (): void => {
   registerEventHandlers(eventNoteService)
   registerZoneHandlers(createZoneService({ db, clock }))
   registerPresetHandlers(createPresetService({ db, clock }))
-  registerSettingsHandlers(createSettingsService({ db }))
+  registerSettingsHandlers(createSettingsService({ db }), tray)
   registerDecorHandlers(
     createDecorService({
       db,
@@ -110,6 +113,7 @@ export const registerAllHandlers = (): void => {
 
   // 阶段 6：AI 助手（Key 只经 safeStorage；适配器按 Key 是否存在选择真实 DeepSeek）。
   const secretStore = createSafeStorageSecretStore(app.getPath('userData'))
+  registerCourseHandlers(db, secretStore)
   const aiService = createAiService({
     db,
     clock,

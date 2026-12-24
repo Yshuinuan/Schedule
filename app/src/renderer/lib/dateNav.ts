@@ -54,7 +54,7 @@ export function isOutsideDayWindow(current: Day, today: Day): boolean {
 /**
  * 白板日期导航（日历跳转后扩展）：
  * - 在昨天/今天/明天窗口内：保持原来的三窗口边界语义；
- * - 窗口外（从日历双击跳到某日）：按 ±1 自由翻动，便于继续看相邻日期。
+ * - 窗口外（从日历跳到某日）：按 ±1 自由翻动，便于继续看相邻日期。
  */
 export function stepBoardDay(current: Day, today: Day, delta: -1 | 1): Day {
   if (isOutsideDayWindow(current, today)) return addDays(current, delta)

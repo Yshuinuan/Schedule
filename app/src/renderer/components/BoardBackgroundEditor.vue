@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 白板背景编辑（D1）：分区绘制/移动/缩放/层级/删除 + 一次保存 + 预设。
- * 编辑态铺一层「只命中背景」的覆盖层，便签仍在原位但不会接收点击。
+ * 编辑时日程和便签保持显示，父组件用 inert 让指针穿透到背景。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
@@ -264,7 +264,7 @@ const selected = computed(() => store.selectedZone)
       />
     </div>
 
-    <!-- 编辑态：只命中背景的覆盖层；便签仍在原位但不接收点击。 -->
+    <!-- 编辑时装饰仍在日程和便签下方，选框和控制面板在上方。 -->
     <div v-if="store.editOpen" class="board-bg__editor" data-board-background-editor>
       <div
         class="board-bg__canvas"
@@ -620,7 +620,7 @@ const selected = computed(() => store.selectedZone)
 
 .board-bg__selection {
   position: absolute;
-  z-index: 5;
+  z-index: 6;
   pointer-events: none;
   outline: 1px solid #22272a;
   box-shadow: inset 0 0 0 1px white;
@@ -677,16 +677,15 @@ const selected = computed(() => store.selectedZone)
   object-fit: cover;
 }
 
+/* 与白板共用层叠上下文：装饰 3、日程 4、便签 5、选框 6、面板 30。 */
 .board-bg__editor {
   position: absolute;
   inset: 0;
-  z-index: 30;
   pointer-events: none;
 }
 
 .board-bg__canvas {
   position: absolute;
-  isolation: isolate;
   inset: 0;
   background: rgba(22, 32, 28, 0.06);
   cursor: crosshair;
@@ -718,7 +717,7 @@ const selected = computed(() => store.selectedZone)
   top: 10px;
   right: 10px;
   bottom: var(--board-clearance);
-  z-index: 2;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   width: min(260px, calc(100% - 20px));

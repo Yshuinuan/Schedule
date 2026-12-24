@@ -37,6 +37,22 @@ async function setup(options: { defaultPresetId?: string | null } = {}) {
   return { wrapper, background, ai, page, bgSource, aiSource }
 }
 
+describe('SettingsView：常规', () => {
+  it('关闭到托盘默认关闭，可以即时切换', async () => {
+    const { wrapper, bgSource } = await setup()
+    await wrapper.get('[data-settings-category=general]').trigger('click')
+    const toggle = wrapper.get<HTMLInputElement>('[data-close-to-tray]')
+    expect(toggle.element.checked).toBe(false)
+    await toggle.setValue(true)
+    await flush()
+    expect(bgSource.trayEnabled).toBe(true)
+    await toggle.setValue(false)
+    await flush()
+    expect(bgSource.trayEnabled).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 describe('SettingsView：白板默认分区', () => {
   it('列表/预览/保存默认预设；返回恢复原页面', async () => {
     const { wrapper, bgSource, page } = await setup()

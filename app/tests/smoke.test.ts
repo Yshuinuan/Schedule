@@ -33,7 +33,7 @@ describe('shared/date 纯函数', () => {
 
 describe('IPC 通道', () => {
   it('通道名唯一且与 AppApi 的 86 个方法和文件拖入通道一一对应、顺序一致', () => {
-    expect(ALL_CHANNELS).toHaveLength(87)
+    expect(ALL_CHANNELS).toHaveLength(95)
     expect(new Set(ALL_CHANNELS).size).toBe(ALL_CHANNELS.length)
     expect(ALL_CHANNELS).toEqual([
       'app.today',
@@ -47,6 +47,7 @@ describe('IPC 通道', () => {
       'item.restore',
       'item.delete',
       'item.updateDeadline',
+      'item.updateContent',
       'board.get',
       'board.place',
       'board.move',
@@ -61,11 +62,16 @@ describe('IPC 通道', () => {
       'book.confirmDone',
       'series.create',
       'series.skip',
+      'series.updateTaskRule',
       'series.createEvent',
       'calendar.range',
+      'calendar.recognizeCourses',
+      'calendar.importCourses',
       'calendar.saveEvent',
       'calendar.deleteEvent',
       'calendar.candidates',
+      'event.linkCandidates',
+      'event.linkNote',
       'event.linkedNotes',
       'event.createLinkedNote',
       'event.unlinkNote',
@@ -86,6 +92,7 @@ describe('IPC 通道', () => {
       'resource.unlink',
       'resource.delete',
       'resource.open',
+      'resource.export',
       'timer.get',
       'timer.start',
       'timer.pause',
@@ -120,6 +127,7 @@ describe('IPC 通道', () => {
       'preset.applyToDay',
       'settings.get',
       'settings.setDefaultPreset',
+      'settings.setCloseToTray',
       'decor.list',
       'decor.pickImage',
       'decor.saveToday',

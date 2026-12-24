@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { findFixedEventById } from '../db/repositories/eventRepository'
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
 import type {
@@ -245,6 +246,7 @@ export function createItemActivityService({
       const item = requireItem(db, itemId)
       return {
         item,
+        ...(item.linkedEventId ? { linkedEvent: findFixedEventById(db, item.linkedEventId) ?? undefined } : {}),
         changes: listChangesByItem(db, item.id),
         workLogs: listWorkLogsByItem(db, item.id),
         totals: getWorkTotals(db, item.id),

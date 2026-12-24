@@ -71,9 +71,10 @@ const createTaskArgs = z.object({
   title: z.string().min(1),
   bodyMd: z.string().optional(),
   dueDay: daySchema.nullable().optional(),
+  dueTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
   priority: z.number().int().min(0).max(3).optional(),
   estimateMin: z.number().int().min(0).nullable().optional(),
-})
+}).refine(input => !input.dueTime || !!input.dueDay, { message: '指定截止时刻时需要截止日期' })
 const transitionArgs = z.object({
   itemId: z.string().min(1),
   target: z.enum(['done', 'cancelled', 'pending']),
@@ -191,6 +192,7 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
         title: { type: 'string' },
         bodyMd: { type: 'string' },
         dueDay: { type: 'string' },
+        dueTime: { type: 'string', description: '截止时刻 HH:mm，必须同时提供 dueDay。未指定时刻则省略。' },
         priority: { type: 'number' },
         estimateMin: { type: 'number' },
       },
@@ -671,6 +673,7 @@ export function executeWriteTool(
         title: String(preview.after.title),
         bodyMd: preview.after.bodyMd as string | undefined,
         dueDay: (preview.after.dueDay as Day | null | undefined) ?? null,
+        ...(preview.after.dueTime ? { dueTime: String(preview.after.dueTime) } : {}),
         priority: preview.after.priority as number | undefined,
         estimateMin: preview.after.estimateMin as number | null | undefined,
       })

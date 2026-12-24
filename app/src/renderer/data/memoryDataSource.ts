@@ -4,7 +4,7 @@
  *
  * - 数据在内存结构里维护并整体写入 localStorage，刷新页面不丢；本文件不触碰 IPC；
  * - 方法返回已解包的 DTO 克隆，失败时 reject：错误展示由 store 统一处理；
- * - 便签框规则：该日板上已有卡片、或已归档的事项不出现；新收纳项排框末位；
+ * - 已整理的未完成任务保留历史卡并回框。普通便签仍按全部日期去重；
  * - 状态语义与 P1d 契约一致：`statusOnDay` 由 `effectiveDay <= 板日` 的 change 折叠而来，
  *   `statusChangeDay` 是决定该状态的那条 change 的发生日；从未变更过为 null。
  */
@@ -21,6 +21,7 @@ import type {
   CreateRepeatInput,
   CreateTaskInput,
   Day,
+  FixedEventDto,
   DeleteInput,
   DocumentDetailDto,
   DocumentDto,
@@ -36,18 +37,22 @@ import type {
   RestoreResult,
   SaveDocumentInput,
   SeriesDto,
+  UpdateTaskRuleInput,
   TaskChangeDto,
   TaskStatus,
   TransitionInput,
   TransitionResult,
+  UpdateContentInput,
   UpdateDeadlineInput,
   WorkLogDto,
   WorkLogInput,
   WorkTotalsDto,
 } from '../../shared/api'
-import { addDays, isValidDay, todayOf } from '../../shared/date'
+import { isValidDay, todayOf } from '../../shared/date'
+import { firstOccurrence, isSeriesDueOnDay as ruleDueOn } from '../../shared/repeatRule'
 import { formatRepeatRule } from '../../shared/repeat'
 import { firstNonEmptyLine, stripInlineMarkdown } from '../lib/noteText'
+import { filterTrayItems } from '../lib/tray'
 import type { BoardDataSource } from './BoardDataSource'
 import type { BoardViewData } from './types'
 
@@ -74,6 +79,7 @@ interface MemoryDb {
   workLogSeq: number
   items: ItemDto[]
   cards: BoardCardDto[]
+  closedDays: Day[]
   changes: TaskChangeDto[]
   workLogs: WorkLogDto[]
   series: MemorySeries[]
@@ -102,6 +108,7 @@ function emptyDb(): MemoryDb {
     workLogSeq: 0,
     items: [],
     cards: [],
+    closedDays: [],
     changes: [],
     workLogs: [],
     series: [],
@@ -145,6 +152,7 @@ function normalizeDb(parsed: Record<string, unknown>): MemoryDb {
     workLogSeq: typeof parsed.workLogSeq === 'number' ? parsed.workLogSeq : 0,
     items: (parsed.items as ItemDto[]) ?? [],
     cards: (parsed.cards as BoardCardDto[]) ?? [],
+    closedDays: (parsed.closedDays as Day[]) ?? [],
     changes: Array.isArray(parsed.changes) ? (parsed.changes as TaskChangeDto[]) : [],
     workLogs: Array.isArray(parsed.workLogs) ? (parsed.workLogs as WorkLogDto[]) : [],
     series: Array.isArray(parsed.series) ? (parsed.series as MemorySeries[]) : [],
@@ -226,7 +234,14 @@ function normalizeCreateTaskInput(input: CreateTaskInput): {
   return { title, bodyMd, dueDay, priority, estimateMin }
 }
 
-export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): BoardDataSource {
+export interface MemoryBoard extends BoardDataSource {
+  itemsForCalendar(): ItemDto[]
+  setEventLink(id: string, event?: FixedEventDto): void
+  statusAt(id: string, day: Day): TaskStatus
+}
+
+export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): MemoryBoard {
+  const linkedEvents = new Map<string, FixedEventDto>()
   const storage = options.storage === undefined ? resolveStorage() : options.storage
   const storageKey = options.storageKey ?? MEMORY_STORAGE_KEY
   const readToday = options.today ?? (() => todayOf(new Date()))
@@ -246,7 +261,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
   function persist(): void {
     if (!storage) return
     try {
-      storage.setItem(storageKey, JSON.stringify(db))
+      storage.setItem(storageKey, JSON.stringify(db, (key, value) => key === 'linkedEventId' ? undefined : value))
     } catch {
       // 存储不可用时仍保留内存态；错误在真实实现里会以 IO_FAILED 上报。
     }
@@ -277,13 +292,6 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
   function sortCards(cards: BoardCardDto[]): BoardCardDto[] {
     return [...cards].sort((a, b) => {
       if (a.zOrder !== b.zOrder) return a.zOrder - b.zOrder
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-    })
-  }
-
-  function sortTray(items: ItemDto[]): ItemDto[] {
-    return [...items].sort((a, b) => {
-      if (a.trayOrder !== b.trayOrder) return a.trayOrder - b.trayOrder
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     })
   }
@@ -392,41 +400,6 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
 
   // ── 重复任务（物化语义与 P1f 对齐：访问即生成、幂等、skip 后不再生成）──
 
-  /** 星期（0 = 周日）。 */
-  function weekdayOfDay(day: Day): number {
-    return new Date(
-      Number(day.slice(0, 4)),
-      Number(day.slice(5, 7)) - 1,
-      Number(day.slice(8, 10)),
-    ).getDay()
-  }
-
-  /** 以周一为一周起点，返回该周周一。 */
-  function mondayOf(day: Day): Day {
-    return addDays(day, -((weekdayOfDay(day) + 6) % 7))
-  }
-
-  /** 两个本地日之间的整天数差。 */
-  function daysBetween(from: Day, to: Day): number {
-    const parse = (day: Day): number =>
-      Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))) /
-      86_400_000
-    return parse(to) - parse(from)
-  }
-
-  /** 规则是否在 `day` 有实例（起止日包含、跳过由调用方判断）。 */
-  function ruleDueOn(rule: RepeatRuleDto, day: Day): boolean {
-    if (!isValidDay(rule.startDay) || !isValidDay(day)) return false
-    if (day < rule.startDay) return false
-    if (rule.untilDay !== null && day > rule.untilDay) return false
-    if (rule.frequency === 'daily') {
-      return daysBetween(rule.startDay, day) % rule.intervalN === 0
-    }
-    const weeks = daysBetween(mondayOf(rule.startDay), mondayOf(day)) / 7
-    if (weeks % rule.intervalN !== 0) return false
-    return rule.weekdays.includes(weekdayOfDay(day))
-  }
-
   function seriesLabel(series: MemorySeries): string {
     return formatRepeatRule(series.rule)
   }
@@ -447,9 +420,9 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         (item) =>
           item.kind === 'repeat' && item.seriesId === series.id && item.originDay === day,
       )
-      if (existing) continue
+      if (existing && db.cards.some(card => card.itemId === existing.id && card.boardDay === day)) continue
 
-      const item: ItemDto = {
+      const item: ItemDto = existing ?? {
         id: nextId('item'),
         kind: 'repeat',
         title: series.title,
@@ -467,7 +440,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         // 重复实例不会有跨日整理来源日（只有独立任务可能有）。
         returnedFromDay: null,
       }
-      db.items.push(item)
+      if (!existing) db.items.push(item)
       // 默认瀑布位置（与 P1f 规则一致）：p2 侧不参与算位置。
       const existingCards = db.cards.filter((card) => card.boardDay === day).length
       const w = 0.18
@@ -534,20 +507,28 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
     db.items = db.items.filter((candidate) => candidate.id !== item.id)
   }
 
+  function settleBefore(today: Day): void {
+    const closed = new Set(db.closedDays)
+    const overdue = db.cards.filter(card => card.boardDay < today && !closed.has(card.boardDay))
+    if (!overdue.length) return
+    const items = new Map(db.items.map(item => [item.id, item]))
+    for (const { boardDay, itemId } of overdue.sort((a,b) => a.boardDay.localeCompare(b.boardDay))) {
+      closed.add(boardDay)
+      const item = itemId && items.get(itemId)
+      if (!item || item.kind !== 'task') continue
+      const { statusOnDay: status } = statusOnDay(item.id, boardDay)
+      if (status === 'done' || status === 'cancelled') continue
+      if (!item.returnedFromDay || boardDay > item.returnedFromDay) item.returnedFromDay = boardDay
+      item.trayOrder = nextTrayOrder()
+    }
+    db.closedDays = [...closed]
+    persist()
+  }
+
   function trayForDay(day: Day): ItemDto[] {
     assertDay(day)
-    const placed = new Set(
-      db.cards.map((card) => card.itemId),
-    )
-    const visible = db.items.filter(
-      (item) =>
-        !item.archived &&
-        item.kind !== 'book' &&
-        item.kind !== 'child' &&
-        item.kind !== 'repeat' &&
-        !placed.has(item.id),
-    )
-    return clone(sortTray(visible))
+    const visible = db.items.filter(item => !item.archived && (item.kind === 'task' || item.kind === 'plain'))
+    return clone(filterTrayItems(visible, db.cards))
   }
 
   function requireArchivedItem(itemId: string, action: string): ItemDto {
@@ -558,6 +539,19 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
   }
 
   return {
+    itemsForCalendar: () => clone(db.items),
+    statusAt: (id, day) => statusOnDay(id, day).statusOnDay,
+    setEventLink(id, event) {
+      const item = db.items.find(row => row.id === id)
+      if (!item) return
+      if (event) {
+        linkedEvents.set(id, event)
+        item.linkedEventId = event.id
+      } else {
+        linkedEvents.delete(id)
+        delete item.linkedEventId
+      }
+    },
     async today(): Promise<Day> {
       return readToday()
     },
@@ -599,6 +593,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         version: 1,
         originDay: readToday(),
         dueDay: normalized.dueDay,
+        ...(input.dueTime ? { dueTime: input.dueTime } : {}),
         priority: normalized.priority,
         estimateMin: normalized.estimateMin,
         status: 'pending',
@@ -619,6 +614,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
 
     async getBoard(day: Day): Promise<BoardViewData> {
       assertDay(day)
+      if (day === readToday()) settleBefore(day)
       // 访问即物化：按规则生成当天重复任务实例（幂等）。
       materialize(day)
       const cards = sortCards(db.cards.filter((card) => card.boardDay === day))
@@ -627,9 +623,15 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         if (card.itemId === null) continue
         const item = db.items.find((candidate) => candidate.id === card.itemId)
         if (!item) continue
+        const series = item.seriesId && db.series.find(s => s.id === item.seriesId)
         itemsById[item.id] = clone({
+          ...(series ? { repeatSeries: summarizeSeries(series) } : {}),
           ...item,
           ...statusOnDay(item.id, day),
+          workSummary: {
+            ...totalsFor(item.id),
+            dayMin: db.workLogs.reduce((sum, log) => sum + (log.itemId === item.id && log.workDay === day ? log.minutes ?? 0 : 0), 0),
+          },
           parentTitle: parentTitleOf(item),
           repeatLabel: item.kind === 'repeat' ? labelForSeriesId(item.seriesId) : null,
         })
@@ -810,11 +812,26 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       if (!item) throw new Error('事项不存在，可能已被删除')
       return clone({
         item,
+        linkedEvent: linkedEvents.get(itemId),
         changes: sortChanges(db.changes.filter((change) => change.itemId === itemId)),
         workLogs: sortWorkLogs(db.workLogs.filter((workLog) => workLog.itemId === itemId)),
         totals: totalsFor(itemId),
         plannedBlocks: [],
       })
+    },
+
+    async updateContent(input: UpdateContentInput): Promise<ItemDto> {
+      const item = db.items.find(i => i.id === input.itemId)
+      if (!item || item.archived || db.items.some(i => i.id === item.parentId && i.archived)) throw new Error('不能修改已删除或归档的便签')
+      if (item.version !== input.expectedVersion) throw new Error('内容已变化，请重新打开后修改')
+      const title = item.kind === 'plain' ? item.title : input.title.trim()
+      if (item.kind === 'plain' ? !input.bodyMd.trim() : !title) throw new Error('内容不能为空')
+      if (title.length > 200 || input.bodyMd.length > 200000) throw new Error('名称或正文过长')
+      item.title = title
+      item.bodyMd = input.bodyMd
+      item.version++
+      persist()
+      return clone(item)
     },
 
     async updateDeadline(input: UpdateDeadlineInput): Promise<ItemDto> {
@@ -827,6 +844,7 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
         throw new Error('截止日期不合法')
       }
       item.dueDay = input.dueDay
+      item.dueTime = !input.dueDay ? null : input.dueTime === undefined ? item.dueTime : input.dueTime
       if (input.priority !== undefined) item.priority = input.priority
       item.version += 1
       persist()
@@ -983,6 +1001,24 @@ export function createMemoryDataSource(options: MemoryDataSourceOptions = {}): B
       materialize(rule.startDay)
       persist()
       return clone(summarizeSeries(series))
+    },
+
+    async updateTaskRule(input: UpdateTaskRuleInput) {
+      const series = db.series.find(s => s.id === input.seriesId)
+      if (!series || series.version !== input.expectedVersion) throw new Error('重复规则已变化，请重新打开')
+      const rule = normalizeRepeatRule(input.rule)
+      const first = firstOccurrence(rule, new Set(series.skipped))
+      if (!first) throw new Error('所选日期范围内没有可生成的便签')
+      series.rule = rule
+      series.version++
+      const instances = db.items.filter(item => item.seriesId === series.id)
+      const obsolete = new Set(instances.filter(i => !ruleDueOn(rule, i.originDay)).map(i => i.id))
+      db.cards = db.cards.filter(card => !card.itemId || !obsolete.has(card.itemId))
+      for (const day of new Set([first, ...instances.map(i => i.originDay)])) {
+        if (ruleDueOn(rule, day)) materialize(day)
+      }
+      persist()
+      return first
     },
 
     async skipRepeat(input: { seriesId: string; originDay: Day }): Promise<void> {

@@ -1,3 +1,5 @@
+import { createMemoryDataSource } from './memoryDataSource'
+import { expandCourse } from '../../shared/courses'
 /**
  * 日历数据源的内存实现（浏览器预览/无 IPC 时兜底；真实运行走 calendarIpcDataSource）。
  * 只保存单次日程；截止提醒来自 board 数据层，这里不伪造。
@@ -43,16 +45,12 @@ function intersect(startLocal: string, endLocal: string, otherStart: string, oth
   return start < end ? { startLocal: start, endLocal: end } : null
 }
 
-export function createMemoryCalendarDataSource(): CalendarDataSource {
+export function createMemoryCalendarDataSource(board = createMemoryDataSource({ storage: null })): CalendarDataSource {
   let seq = 0
   let blockSeq = 0
   let seriesSeq = 0
   const events: MemoryEventRecord[] = []
   const blocks: MemoryBlockRecord[] = []
-  /** 日程 → 联建便签（浏览器兜底只存内存，不同步 board 框）。 */
-  const linkedNotesByEvent = new Map<string, ItemDto[]>()
-  let noteSeq = 0
-
   function nextId(): string {
     seq += 1
     return `event-${seq}`
@@ -189,22 +187,41 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
         startDay: input.startDay,
         endDay: input.endDay,
         events: matched,
-        deadlines: [],
+        deadlines: board.itemsForCalendar().flatMap(item => item.dueDay && item.dueDay >= input.startDay && item.dueDay <= input.endDay
+          ? [{ itemId: item.id, title: item.title, kind: item.kind, dueDay: item.dueDay, dueTime: item.dueTime,
+            statusOnDay: board.statusAt(item.id, item.dueDay) }] : []),
+        ...(matchedBlocks.length ? { blockTitles: Object.fromEntries(board.itemsForCalendar().map(row => [row.id, row.title])) } : {}),
         blocks: matchedBlocks,
       })
     },
 
-    /** 浏览器兜底没有事项表，因此没有可排期候选；真实运行走 IPC。 */
     async candidates(): Promise<SchedulableItemDto[]> {
-      return []
+      const items = board.itemsForCalendar()
+      return items.flatMap(({id, kind, title, status, archived, parentId}) => {
+        if (archived || (kind !== 'task' && kind !== 'child' && kind !== 'repeat')) return []
+        const parentTitle = parentId ? items.find(row => row.id === parentId)?.title ?? null : null
+        return [{id, kind, title, status, archived, parentTitle}]
+      })
     },
 
+    async importCourses(input) {
+      const slots = input.rows.flatMap(row => expandCourse(input.monday, row))
+      let inserted = 0
+      for (const slot of slots) {
+        if (events.some(({ event }) => event.course && event.title === slot.title &&
+            event.startLocal === slot.startLocal && event.endLocal === slot.endLocal)) continue
+        await this.saveEvent({ ...slot, allDay: false })
+        inserted++
+      }
+      return { inserted, skipped: slots.length - inserted, firstDay: slots.map(slot => slot.eventDay).sort()[0] }
+    },
     async saveEvent(input: SaveEventInput): Promise<FixedEventDto> {
       validate(input)
       const title = input.title.trim()
       if (input.id === undefined) {
         const event: FixedEventDto = {
           id: nextId(),
+          ...(input.course ? { course: input.course } : {}),
           seriesId: null,
           originDay: input.eventDay,
           title,
@@ -227,6 +244,7 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
       }
       record.event = {
         ...record.event,
+        ...(input.course ? { course: input.course } : {}),
         title,
         description: input.description ?? record.event.description,
         eventDay: input.eventDay,
@@ -236,6 +254,7 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
         endLocal: input.allDay ? null : (input.endLocal ?? null),
         version: record.event.version + 1,
       }
+      for (const row of board.itemsForCalendar()) if (row.linkedEventId === record.event.id) board.setEventLink(row.id, record.event)
       return clone(record.event)
     },
 
@@ -245,6 +264,7 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
       if (events[index]?.event.version !== input.expectedVersion) {
         throw new Error('日程已在别处更新，请刷新后重试')
       }
+      for (const note of board.itemsForCalendar()) if (note.linkedEventId === input.id) board.setEventLink(note.id)
       events.splice(index, 1)
     },
 
@@ -304,46 +324,31 @@ export function createMemoryCalendarDataSource(): CalendarDataSource {
       blocks.splice(index, 1)
     },
 
+    async linkCandidates({ query }) {
+      return board.itemsForCalendar().filter(row => !row.archived && !row.linkedEventId &&
+        (row.kind === 'plain' || row.kind === 'task') && (row.title + ' ' + row.bodyMd).toLowerCase().includes(query.toLowerCase())).slice(0,50)
+    },
+    async linkNote({ eventId, itemId }) {
+      const event = events.find(row => row.event.id === eventId)?.event
+      const item = board.itemsForCalendar().find(row => row.id === itemId)
+      if (!event || !item || item.archived || item.linkedEventId) throw new Error('日程或便签不可用')
+      board.setEventLink(itemId, event)
+    },
     async linkedNotes(input: { eventId: string }): Promise<LinkedNotesDto> {
-      return {
-        eventId: input.eventId,
-        notes: clone(linkedNotesByEvent.get(input.eventId) ?? []),
-      }
+      return { eventId: input.eventId, notes: board.itemsForCalendar().filter(note => note.linkedEventId === input.eventId) }
     },
-
     async createLinkedNote(input: CreateLinkedNoteInput): Promise<ItemDto> {
-      noteSeq += 1
-      const title = input.kind === 'task' ? (input.title ?? '').trim() : ''
-      if (input.kind === 'task' && title === '') throw new Error('任务标题不能为空')
-      const note: ItemDto = {
-        id: `linked-note-${noteSeq}`,
-        kind: input.kind,
-        title: input.kind === 'task' ? title : '',
-        bodyMd: input.bodyMd ?? '',
-        dueDay: null,
-        priority: 0,
-        estimateMin: null,
-        version: 1,
-        archived: false,
-        parentId: null,
-        originDay: '',
-        status: 'pending',
-        trayOrder: 0,
-        seriesId: null,
-        returnedFromDay: null,
-      }
-      const list = linkedNotesByEvent.get(input.eventId) ?? []
-      list.push(note)
-      linkedNotesByEvent.set(input.eventId, list)
-      return clone(note)
+      const event = events.find(row => row.event.id === input.eventId)?.event
+      if (!event) throw new Error('日程不存在')
+      if (input.kind === 'task' && !input.title?.trim()) throw new Error('任务标题不能为空')
+      const note = input.kind === 'task'
+        ? await board.createTask({ title: input.title ?? '', bodyMd: input.bodyMd })
+        : await board.createPlainNote({ bodyMd: input.bodyMd ?? '' })
+      board.setEventLink(note.id, event)
+      return note
     },
-
-    async unlinkNote(input: { eventId: string; itemId: string }): Promise<void> {
-      const list = linkedNotesByEvent.get(input.eventId) ?? []
-      linkedNotesByEvent.set(
-        input.eventId,
-        list.filter((note) => note.id !== input.itemId),
-      )
+    async unlinkNote({ eventId, itemId }) {
+      if (board.itemsForCalendar().some(row => row.id === itemId && row.linkedEventId === eventId)) board.setEventLink(itemId)
     },
   }
 }

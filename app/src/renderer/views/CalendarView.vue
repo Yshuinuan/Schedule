@@ -15,10 +15,12 @@ import type {
 } from '../../shared/api'
 import { createTimeAxis } from '../lib/timeAxis'
 import { createWeekScroll } from '../lib/weekScroll'
+import { calendarHint } from '../lib/calendarHints'
 import { todayOf } from '../../shared/date'
 import BlockOverlapNotice from '../components/BlockOverlapNotice.vue'
 import BlockPanel from '../components/BlockPanel.vue'
 import BlockTaskPicker from '../components/BlockTaskPicker.vue'
+import CourseDialog from '../components/CourseDialog.vue'
 import CalendarToolDock from '../components/CalendarToolDock.vue'
 import CreateNoteDialog from '../components/CreateNoteDialog.vue'
 import {
@@ -36,6 +38,7 @@ import {
   overlapMarkers,
   shiftBlockByDelta,
   startOfMonth,
+  layoutConcurrent, weekDeadlines, type WeekDeadlineBlock,
   weekEventLayout,
   weekdayFullLabel,
   WEEKDAY_SHORT,
@@ -76,12 +79,14 @@ const {
 const HOURS = Array.from({ length: 24 }, (_, index) => index)
 const now = ref(new Date())
 let tick: ReturnType<typeof setInterval>
+const courseOpen = ref(false)
 const compact = ref(true)
 const viewport = ref(540)
 const scale = computed(() => createTimeAxis(compact.value, viewport.value))
 const axisBackground = computed(() => {
-  const { dawn, dusk, day, night } = scale.value
+  const { four, dawn, dusk, day, night, early } = scale.value
   return {
+    '--four': four + 'px', '--early': early * (compact.value ? 4 : 1) + 'px',
     '--dawn': dawn + 'px', '--dusk': dusk + 'px',
     '--day': day * (compact.value ? 2 : 1) + 'px', '--night': night * (compact.value ? 4 : 1) + 'px',
   }
@@ -165,10 +170,10 @@ watch(
 const weekTimed = computed(() =>
   weekDates.value.map((day) => ({
     day,
-    blocks: calendar
+    blocks: layoutConcurrent([...calendar
       .eventsOf(day)
       .map((event) => weekEventLayout(event))
-      .filter((block): block is WeekEventBlock => block !== null),
+      .filter((block): block is WeekEventBlock => block !== null), ...weekDeadlines(calendar.deadlinesOf(day))]),
   })),
 )
 
@@ -195,10 +200,12 @@ function freeStyle(segment: { topPercent: number; heightPercent: number }): Reco
   return scale.value.style(segment.topPercent * 14.4, (segment.topPercent + segment.heightPercent) * 14.4)
 }
 
+const weekHeaders = computed(() => weekDates.value.map(day => ({ day, hint:calendarHint(day) })))
 const monthCells = computed(() => {
   const first = startOfMonth(calendar.anchorDay)
   return monthDates.value.map((day) => ({
     day,
+    hint: calendarHint(day),
     outside: day.slice(0, 7) !== first.slice(0, 7),
     isToday: day === calendar.today,
     summary: monthCellSummary(calendar.eventsOf(day), calendar.deadlinesOf(day)),
@@ -435,15 +442,21 @@ onBeforeUnmount(() => {
   cleanupBlockDragListeners()
 })
 
-function blockStyle(block: WeekEventBlock): Record<string, string> {
+function blockStyle(block: WeekEventBlock | WeekDeadlineBlock): Record<string, string> {
   const style = freeStyle(block)
+  if (block.laneCount && block.laneCount > 1) {
+    const lane = block.lane ?? 0
+    style.left = 'calc(' + (100 * lane / block.laneCount) + '% + 2px)'
+    style.right = 'calc(' + (100 * (block.laneCount - lane - 1) / block.laneCount) + '% + 2px)'
+  }
   // 只对接近午夜且剩余空间不足的条目上移，其他时间沿用时间轴的百分比。
-  const minimum = block.event.isPoint ? 20 : 18
+  const point = 'deadline' in block || block.event.isPoint
+  const minimum = point ? 20 : 18
   const limit = scale.value.height - minimum
   if (scale.value.y(block.topPercent * 14.4) > limit) {
     style.top = (limit / scale.value.height) * 100 + '%'
   }
-  if (block.event.isPoint) style.height = '20px'
+  if (point) style.height = '20px'
   return style
 }
 
@@ -453,7 +466,7 @@ function hourLabel(hour: number): string {
 
 function jumpToDay(day: Day): void {
   calendar.focusDay(day)
-  board.openDay(day)
+  void board.openDay(day)
   page.goBoard()
 }
 
@@ -511,8 +524,19 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
     <section class="calendar" aria-label="日历">
       <header class="calendar__header">
         <p class="calendar__brand mast-title">日历<span aria-hidden="true">CALENDAR</span></p>
-        <p class="calendar__period" data-calendar-period>{{ periodText }}</p>
+        <nav class="calendar__paging" aria-label="日历翻页">
+          <button type="button" data-calendar-prev :title="view === 'week' ? '上一周' : '上个月'"
+            :aria-label="view === 'week' ? '上一周' : '上个月'" @click="calendar.prevPeriod()">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 6.5 10l6 5.5"/></svg>
+          </button>
+          <p class="calendar__period" data-calendar-period aria-live="polite">{{ periodText }}</p>
+          <button type="button" data-calendar-next :title="view === 'week' ? '下一周' : '下个月'"
+            :aria-label="view === 'week' ? '下一周' : '下个月'" @click="calendar.nextPeriod()">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4.5 13.5 10l-6 5.5"/></svg>
+          </button>
+        </nav>
         <span class="calendar__header-tail">
+          <button class="axis-toggle course-toggle" type="button" data-course-open @click="courseOpen = true">＋ 课程</button>
           <button v-if="view === 'week'" class="axis-toggle" type="button" data-axis-toggle
             :aria-pressed="compact" @click="toggleCompact">{{ compact ? '逐小时' : '全天总览' }}</button>
           <span v-if="loading" class="calendar__state" data-calendar-loading>读取中…</span>
@@ -527,16 +551,21 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
         <div class="cal-week__head">
           <div class="cal-week__gutter cal-week__gutter--head" aria-hidden="true"></div>
           <button
-            v-for="day in weekDates"
+            v-for="{ day, hint } in weekHeaders"
             :key="`head-${day}`"
             class="cal-week__day-head"
             :class="{ 'is-today': day === calendar.today }"
             data-week-day-header
             :data-day="day"
             type="button"
-            @dblclick="jumpToDay(day)"
+            :title="[hint, `打开${headerDateLabel(day)}的白板`].filter(Boolean).join(' · ')"
+            :aria-label="`${headerDateLabel(day)} ${weekdayFullLabel(day)} ${hint}，打开当天白板`"
+            @click="jumpToDay(day)"
           >
-            <span class="cal-week__day-date">{{ headerDateLabel(day) }}</span>
+            <span class="cal-week__day-info">
+              <span class="cal-week__day-date">{{ headerDateLabel(day) }}</span>
+              <span v-if="hint" class="day-hint" data-day-hint>{{ hint }}</span>
+            </span>
             <span class="cal-week__day-weekday">{{ weekdayFullLabel(day) }}</span>
           </button>
         </div>
@@ -587,7 +616,7 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
                 v-for="hour in HOURS"
                 :key="`hour-${hour}`"
                 class="cal-week__hour-label"
-                :style="{ height: (hour < 8 || hour >= 20 ? scale.night : scale.day) + 'px' }"
+                :style="{ top: scale.y(hour * 60) + 'px' }"
               >
                 {{ compact && hour % (hour < 8 || hour >= 20 ? 4 : 2) ? '' : hourLabel(hour) }}
               </span>
@@ -674,22 +703,28 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
                   ></span>
                 </button>
 
-                <button
-                  v-for="block in cell.blocks"
-                  :key="`block-${block.event.id}`"
+                <template v-for="block in cell.blocks" :key="'deadline' in block ? 'due-' + block.deadline.itemId : 'block-' + block.event.id">
+                <button v-if="'deadline' in block" type="button" class="cal-week__event is-point timed-due"
+                  :class="{ 'is-done': deadlineDone(block.deadline) }" :style="blockStyle(block)"
+                  :title="block.deadline.dueTime + ' ' + deadlineLabel(block.deadline)" data-deadline
+                  :data-deadline-id="block.deadline.itemId" @pointerdown.stop @click="openDeadline(block.deadline.itemId)">
+                  <span class="cal-week__event-title">⚑ {{ block.deadline.dueTime }} {{ block.deadline.title }}</span>
+                </button>
+                <button v-else
                   class="cal-week__event"
                   data-event-block
                   :data-event-id="block.event.id"
-                  :title="block.event.title + ' · ' + eventTimeLabel(block.event)"
+                  :title="[block.event.title, eventTimeLabel(block.event), block.event.course && '第' + block.event.course.week + '周', block.event.course?.location, block.event.course?.teacher].filter(Boolean).join(' · ')"
                   :style="blockStyle(block)"
-                  :class="{ 'is-point': block.event.isPoint, 'is-short': scale.y((block.topPercent + block.heightPercent) * 14.4) - scale.y(block.topPercent * 14.4) < 30 }"
+                  :class="{ 'is-course': !!block.event.course, 'is-point': block.event.isPoint, 'is-short': scale.y((block.topPercent + block.heightPercent) * 14.4) - scale.y(block.topPercent * 14.4) < 30 }"
                   type="button"
                   @pointerdown.stop
                   @click="openEvent(block.event)"
                 >
                   <span class="cal-week__event-title">{{ block.event.isPoint ? eventTimeLabel(block.event) + ' ' : '' }}{{ block.event.title }}</span>
-                  <span class="cal-week__event-time">{{ eventTimeLabel(block.event) }}</span>
+                  <span class="cal-week__event-time">{{ block.event.course?.location || eventTimeLabel(block.event) }}</span>
                 </button>
+                </template>
               </div>
             </div>
           </div>
@@ -714,7 +749,10 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
             :data-outside="cell.outside"
             @dblclick="jumpToDay(cell.day)"
           >
-            <span class="cal-month__date">{{ Number(cell.day.slice(8, 10)) }}</span>
+            <span class="month-heading" :title="cell.hint || undefined">
+              <span class="cal-month__date">{{ Number(cell.day.slice(8, 10)) }}</span>
+              <span v-if="cell.hint" class="day-hint" data-day-hint>{{ cell.hint }}</span>
+            </span>
             <div class="cal-month__entries">
               <button
                 v-for="item in cell.summary.items"
@@ -740,12 +778,11 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
       </div>
     </section>
 
+    <CourseDialog v-if="courseOpen" @close="courseOpen = false" />
     <CalendarToolDock
       :view="view"
       @create="openCreate"
       @toggle-view="calendar.setView(view === 'week' ? 'month' : 'week')"
-      @prev="calendar.prevPeriod()"
-      @next="calendar.nextPeriod()"
     />
 
     <CreateNoteDialog
@@ -814,6 +851,39 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   padding: 12px 22px 8px;
 }
 
+.calendar__paging {
+  display:flex; align-items:center; gap:12px; justify-content:center;
+}
+.calendar__paging button {
+  width:36px; height:36px; border:none; border-radius:2px; display:grid; place-items:center;
+  color:#202629; background:transparent; cursor:pointer; padding:0;
+}
+.calendar__paging svg {
+  width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round;
+}
+.calendar__paging button:is(:hover,:focus-visible) { color:white; background:#202629; }
+.calendar__paging button:active { color:#202629; background:var(--signal); }
+.cal-week__day-info { display:flex; align-items:center; flex-wrap:wrap; column-gap:7px; min-width:0; }
+.month-heading { display:flex; gap:6px; align-items:center; }
+.day-hint {
+  font-size:11px; font-weight:600; color:#1c726a; line-height:16px;
+  white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0;
+}
+.cal-week__day-head.is-today .day-hint { color:var(--signal); }
+.cal-week__head .cal-week__day-head { align-items:baseline; padding-block:10px; }
+@media (max-width:1350px) {
+  .calendar__paging { gap:3px; }
+  .calendar__paging button { width:30px; }
+  .cal-week__head:has(.day-hint) .cal-week__day-head { padding-block:5px; }
+  .cal-week__day-info .day-hint { flex-basis:100%; text-align:left; }
+}
+@media (max-width:1190px) {
+  .calendar__header { grid-template-columns:1fr auto minmax(286px,1fr); gap:4px; }
+  .calendar__header .calendar__period { font-size:clamp(14px,1.5vw,18px); letter-spacing:0; }
+  .calendar__header .calendar__header-tail { display:flex; justify-content:flex-end; align-items:center; }
+  .calendar__header-tail .axis-toggle { flex-shrink:0; }
+  .calendar__header-tail .calendar__state { position:absolute; top:0; font-size:10px; }
+}
 .calendar__period {
   margin: 0;
   color: var(--color-ink);
@@ -1015,6 +1085,8 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 }
 
 .cal-week__hour-label {
+  position: absolute;
+  right: 0;
   font-family: var(--font-mono);
   display: block;
   padding: 0 4px;
@@ -1043,12 +1115,13 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
   border-left: 1px solid var(--color-line-soft);
   --rule: #30424729 0 1px, transparent 1px;
   background-image:
+    repeating-linear-gradient(to bottom, var(--rule) var(--early)),
     repeating-linear-gradient(to bottom, var(--rule) var(--night)),
     repeating-linear-gradient(to bottom, var(--rule) var(--day)),
     repeating-linear-gradient(to bottom, #3042470b 0 1px, transparent 1px calc(var(--day) / 4)),
     repeating-linear-gradient(to bottom, var(--rule) var(--night));
-  background-size: 100% var(--dawn), 100% calc(var(--dusk) - var(--dawn)), 100% calc(var(--dusk) - var(--dawn)), 100% calc(100% - var(--dusk));
-  background-position: 0 0, 0 var(--dawn), 0 var(--dawn), 0 var(--dusk);
+  background-size: 100% var(--four), 100% calc(var(--dawn) - var(--four)), 100% calc(var(--dusk) - var(--dawn)), 100% calc(var(--dusk) - var(--dawn)), 100% calc(100% - var(--dusk));
+  background-position: 0 0, 0 var(--four), 0 var(--dawn), 0 var(--dawn), 0 var(--dusk);
   background-repeat: no-repeat;
 }
 
@@ -1341,4 +1414,8 @@ async function onCreateSubmit(payload: CreateNotePayload): Promise<void> {
 .cal-week__event.is-short { justify-content:center; }
 .cal-week__event:is(.is-point,.is-short) .cal-week__event-time { display:none; }
 .cal-week__hour-label { min-height:0; overflow:visible; }
+.calendar__header-tail .course-toggle { background:#ffde30; color:#161b1e; margin-right:6px; border-color:transparent; white-space:nowrap; }
+.cal-week__event.is-course { background:#dcf0e9; border-color:#218067; color:#143e36; }
+.cal-week__event.is-point.timed-due { background:#ffe9de; color:#863d22; border-left-color:#be4e23; z-index:5; }
+.timed-due.is-done { text-decoration:line-through; opacity:.7; }
 </style>

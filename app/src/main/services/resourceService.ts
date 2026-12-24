@@ -48,6 +48,7 @@ import type { Clock } from './clock'
 import { MAX_TITLE_LENGTH } from './itemService'
 import { createResourceSearchService, type ResourceSearchService } from './resourceSearchService'
 import { foldForSearch } from './resourceText'
+import { exportResource } from './resourceExport'
 
 /**
  * 资源导入与资源库服务（阶段 4 波 2，R09）。
@@ -86,6 +87,7 @@ export interface ResourceService {
    * - url → 再校验 http/https 后 `openExternal`；markdown → INVALID_INPUT；资源不存在 → INVALID_INPUT。
    */
   open(input: { resourceId: string }): Promise<void>
+  export(input: { resourceId: string }): Promise<boolean>
 }
 
 export interface ResourceServiceDeps {
@@ -94,6 +96,7 @@ export interface ResourceServiceDeps {
   readonly userDataPath: string
   /** 弹选择器并返回文件路径；取消返回空数组。由主进程注入（测试可替身）。 */
   readonly pickFiles: () => Promise<readonly string[]>
+  readonly pickDestination?: (name: string) => Promise<string | null>
   /**
    * 打开本地文件（生产注入 `shell.openPath`，返回**空字符串=成功**、非空=可读错误）。
    * 测试注入假适配器，绝不真的拉起系统程序。
@@ -265,6 +268,7 @@ export function createResourceService({
   clock,
   userDataPath,
   pickFiles,
+  pickDestination,
   openPath,
   openExternal,
 }: ResourceServiceDeps): ResourceService {
@@ -537,6 +541,13 @@ export function createResourceService({
         }
         // markdown 资源删除不删 document（正文属文档）。
       })
+    },
+
+    async export(input) {
+      const source = findResourceIndexSource(db, input.resourceId)
+      if (!source) throwAppError('INVALID_INPUT', '要导出的资源不存在，请刷新后重试', false)
+      if (!pickDestination) throwAppError('IO_FAILED', '系统另存为窗口不可用', true)
+      return exportResource(source, userDataPath, pickDestination)
     },
 
     async open(input) {

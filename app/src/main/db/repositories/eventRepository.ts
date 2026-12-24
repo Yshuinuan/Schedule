@@ -16,6 +16,9 @@ interface FixedEventRow {
   readonly description: string
   readonly event_day: Day
   readonly all_day: number
+  readonly course_week: number | null
+  readonly course_teacher: string
+  readonly course_location: string
   readonly is_point: number
   readonly start_local: string | null
   readonly end_local: string | null
@@ -25,12 +28,13 @@ interface FixedEventRow {
 
 const COLUMNS = `
   id, series_id, origin_day, title, description, event_day,
-  is_point, all_day, start_local, end_local, cancelled, version
+  course_week, course_teacher, course_location, is_point, all_day, start_local, end_local, cancelled, version
 `
 
 function mapFixedEventRow(row: FixedEventRow): FixedEventDto {
   return {
     id: row.id,
+    ...(row.course_week != null ? { course: { week: row.course_week, teacher: row.course_teacher, location: row.course_location } } : {}),
     seriesId: row.series_id,
     originDay: row.origin_day,
     title: row.title,
@@ -46,6 +50,7 @@ function mapFixedEventRow(row: FixedEventRow): FixedEventDto {
 }
 
 export interface InsertFixedEventParams {
+  readonly course?: FixedEventDto['course']
   readonly id: string
   readonly seriesId: string | null
   readonly originDay: Day
@@ -68,10 +73,10 @@ export function insertFixedEvent(
   db.prepare(
     `INSERT INTO fixed_event
        (id, series_id, origin_day, title, description, event_day,
-        is_point, all_day, start_local, end_local, cancelled, version)
+        course_week, course_teacher, course_location, is_point, all_day, start_local, end_local, cancelled, version)
      VALUES
        (@id, @seriesId, @originDay, @title, @description, @eventDay,
-        @isPoint, @allDay, @startLocal, @endLocal, @cancelled, @version)`,
+        @week, @teacher, @location, @isPoint, @allDay, @startLocal, @endLocal, @cancelled, @version)`,
   ).run({
     id: params.id,
     seriesId: params.seriesId,
@@ -80,7 +85,10 @@ export function insertFixedEvent(
     description: params.description,
     eventDay: params.eventDay,
     allDay: params.allDay ? 1 : 0,
-      isPoint: params.isPoint ? 1 : 0,
+    week: params.course?.week ?? null,
+    teacher: params.course?.teacher ?? '',
+    location: params.course?.location ?? '',
+    isPoint: params.isPoint ? 1 : 0,
     startLocal: params.startLocal,
     endLocal: params.endLocal,
     cancelled: params.cancelled ? 1 : 0,
@@ -94,6 +102,7 @@ export function insertFixedEvent(
     description: params.description,
     eventDay: params.eventDay,
     allDay: params.allDay,
+    ...(params.course ? { course: params.course } : {}),
     ...(params.isPoint ? { isPoint: true } : {}),
     startLocal: params.startLocal,
     endLocal: params.endLocal,
@@ -114,6 +123,7 @@ export function findFixedEventById(
 }
 
 export interface UpdateFixedEventParams {
+  readonly course?: FixedEventDto['course']
   readonly id: string
   readonly originDay: Day
   readonly title: string
@@ -134,7 +144,8 @@ export function updateFixedEvent(
   return db
     .prepare(
       `UPDATE fixed_event
-       SET origin_day = @originDay,
+       SET course_week = @week, course_teacher = @teacher, course_location = @location,
+           origin_day = @originDay,
            title = @title,
            description = @description,
            event_day = @eventDay,
@@ -147,6 +158,9 @@ export function updateFixedEvent(
     )
     .run({
       id: params.id,
+      week: params.course?.week ?? null,
+      teacher: params.course?.teacher ?? '',
+      location: params.course?.location ?? '',
       originDay: params.originDay,
       title: params.title,
       description: params.description,

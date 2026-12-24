@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { usePageStore } from '../stores/page'
+import { useGuideStore } from '../stores/guide'
+import { contextTopic } from '../guide/context'
 
 const page = usePageStore()
+const guide = useGuideStore()
 const pages = [
   { id: 'board', label: '白板', go: page.goBoard },
   { id: 'calendar', label: '日历', go: page.goCalendar },
   { id: 'resources', label: '资源库', go: page.goResources },
+  { id: 'help', label: '帮助', go: () => guide.manual(contextTopic(page.currentPage)) },
   { id: 'settings', label: '设置', go: page.openSettings },
 ] as const
 </script>
@@ -23,12 +27,13 @@ const pages = [
       :key="item.id"
       class="page-switcher__button"
       :class="{ 'is-active': page.currentPage === item.id }"
-      :data-page-switch="item.id === 'settings' ? undefined : item.id"
+      :data-page-switch="item.id === 'settings' || item.id === 'help' ? undefined : item.id"
+      :data-help-open="item.id === 'help' ? '' : undefined"
       :data-settings-open="item.id === 'settings' ? '' : undefined"
       type="button"
       :aria-current="page.currentPage === item.id ? 'page' : undefined"
       :aria-label="item.label"
-      :title="page.compactNav ? item.label : undefined"
+      :title="item.id === 'help' ? '使用手册 (F1)' : page.compactNav ? item.label : undefined"
       @click="item.go()"
     >
       <svg class="page-switcher__icon" viewBox="0 0 24 24" fill="none"
@@ -43,6 +48,10 @@ const pages = [
         </g>
         <g v-else-if="item.id === 'resources'">
           <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/>
+        </g>
+        <g v-else-if="item.id === 'help'">
+          <circle cx="12" cy="12" r="9.4"/>
+          <path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14m0 2v1.6" stroke-width="2"/>
         </g>
         <g v-else>
           <path d="m9 3 .8-1h4.4l.8 2.2 2.2 1.3 2.4-.2 2.1 3.8-1.5 2v2l1.5 2-2.1 3.7-2.4-.2-2.2 1.2-.8 2.2H9.8L9 19.8l-2.2-1.2-2.4.2-2.1-3.7 1.5-2v-2l-1.5-2 2.1-3.8 2.4.2L9 4.2Z"/>
@@ -106,7 +115,7 @@ const pages = [
   letter-spacing: 1px;
   clip-path: polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);
 }
-.page-switcher__button[data-settings-open] { margin-top: auto; }
+.page-switcher__button[data-help-open] { margin-top: auto; }
 .page-switcher__icon { width: 24px; height: 24px; transition: transform .18s ease; }
 .page-switcher button:hover { color: #fff; background: #ffffff12; }
 .page-switcher button:focus-visible { outline: 2px solid white; outline-offset: -3px; }

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { boardScheduleRows } from '../../../src/renderer/lib/boardSchedule'
+import { allDayRowEntries, weekDeadlines } from '../../../src/renderer/lib/calendar'
 import type { AppError, ItemDto } from '../../../src/shared/api'
 import { AppErrorException } from '../../../src/shared/validation'
 import { createBoardService, type BoardService } from '../../../src/main/services/boardService'
@@ -63,6 +65,25 @@ function createTask(title = '期限测试任务', dueDay: string | null = null):
 function count(table: string): number {
   return (temp.db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count
 }
+
+describe('item.updateContent', () => {
+  it('只改文字与版本，旧版提交不会覆盖新正文', () => {
+    const item = createTask('原名', TEST_DAY)
+    const input = { itemId: item.id, title: ' 修改后 ', bodyMd: '第一行\n第二行', expectedVersion: item.version }
+    const updated = items.updateContent(input)
+    expect(updated).toEqual({ ...item, title: '修改后', bodyMd: input.bodyMd, version: item.version + 1 })
+    expect(captureAppError(() => items.updateContent(input)).code).toBe('STALE_VERSION')
+  })
+  it('普通便签可改正文，拒绝空内容和归档修改', () => {
+    const item = items.createPlainNote({ bodyMd: '原文' })
+    const input = { itemId: item.id, title: '', bodyMd: ' ', expectedVersion: item.version }
+    expect(captureAppError(() => items.updateContent(input)).code).toBe('INVALID_INPUT')
+    const updated = items.updateContent({ ...input, bodyMd: '新内容' })
+    expect(updated.bodyMd).toBe('新内容')
+    temp.db.prepare('UPDATE item SET archived = 1 WHERE id = ?').run(item.id)
+    expect(captureAppError(() => items.updateContent({ ...input, bodyMd: '不能改', expectedVersion: updated.version })).code).toBe('INVALID_INPUT')
+  })
+})
 
 describe('item.updateDeadline：改 / 清期限', () => {
   it('设置期限：只改 due_day 且 version+1，不动状态/归档/其它字段', () => {
@@ -297,5 +318,40 @@ describe('detail.plannedBlocks / totals.plannedMin', () => {
       workLogCount: 1,
       plannedMin: 60,
     })
+  })
+})
+
+describe('精确截止与白板计划', () => {
+  it('截止时刻保留至分钟，不创建日程，改优先级保留时钟，清除可回全天', () => {
+    const task = items.createTask({title:'交报告',dueDay:TEST_DAY,dueTime:'17:30'})
+    const range = () => calendar.range({startDay:TEST_DAY,endDay:TEST_DAY})
+    expect(range().events).toEqual([])
+    expect(range().deadlines).toMatchObject([{itemId:task.id,dueTime:'17:30'}])
+    expect(allDayRowEntries([],range().deadlines)).toHaveLength(0)
+    expect(weekDeadlines(range().deadlines)).toHaveLength(1)
+    const changed = items.updateDeadline({itemId:task.id,expectedVersion:task.version,dueDay:TEST_DAY,priority:3})
+    expect(changed.dueTime).toBe('17:30')
+    const all = items.updateDeadline({itemId:task.id,expectedVersion:changed.version,dueDay:TEST_DAY,dueTime:null})
+    expect(allDayRowEntries([],range().deadlines)).toHaveLength(1)
+    expect(weekDeadlines(range().deadlines)).toHaveLength(0)
+    items.updateDeadline({itemId:task.id,expectedVersion:all.version,dueDay:null})
+    expect(range().deadlines).toHaveLength(0)
+    expect(()=>items.createTask({title:'无日期',dueTime:'08:10'})).toThrow()
+    expect(()=>items.createTask({title:'无效',dueDay:TEST_DAY,dueTime:'24:00'})).toThrow()
+  })
+  it('跨午夜计划分日，按分钟排序，实际投入按查看日汇总', () => {
+    const task=items.createTask({title:'课程作业',dueDay:TEST_DAY,dueTime:'00:30'})
+    scheduling.save({itemId:task.id,startLocal:TEST_DAY_PREV+'T23:15',endLocal:TEST_DAY+'T01:00'})
+    activity.record({itemId:task.id,workDay:TEST_DAY_PREV,minutes:25})
+    activity.record({itemId:task.id,workDay:TEST_DAY,minutes:30})
+    for(const day of [TEST_DAY_PREV,TEST_DAY]) boards.place({day,itemId:task.id,x:.4,y:.3,w:.3,h:.3})
+    const range=calendar.range({startDay:TEST_DAY_PREV,endDay:TEST_DAY})
+    expect(boardScheduleRows(range,TEST_DAY_PREV)).toMatchObject([{title:task.title,timeLabel:'23:15 – 24:00'}])
+    expect(boardScheduleRows(range,TEST_DAY)).toMatchObject([
+      {kind:'plan',planItemId:task.id,timeLabel:'00:00 – 01:00'},
+      {kind:'deadline',timeLabel:'00:30',allDay:false},
+    ])
+    expect(boards.get(TEST_DAY).items[0].workSummary).toMatchObject({actualMin:55,dayMin:30})
+    expect(boards.get(TEST_DAY_PREV).items[0].workSummary).toMatchObject({actualMin:55,dayMin:25})
   })
 })

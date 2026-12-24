@@ -6,10 +6,13 @@ Windows 桌面应用使用 Electron、Vue、Pinia 和 TypeScript。主进程管�
 
 ## 当前实现
 
+- 新手引导与离线手册位于 `src/renderer/guide/`。首次使用标记只保存在本机，示例练习没有业务写入。文章、关键词和配图对应关系见 `topics.ts`。
+- 更新教程截图时，在本目录先执行 `npm run build`，然后执行 `npx --no-install electron scripts/guide-shots.cjs`。脚本在临时用户目录中创建虚构资料，通过界面自动标注和截图，覆盖 `src/renderer/guide/shots/` 下的同名图片。检查截图后重新构建。无需真实密钥或课表。
+
 - 白板山景由 `src/renderer/components/BoardLandscape.vue` 绘制。`src/renderer/lib/shanghaiSky.ts` 按上海时间计算日照和月相，`landscape.ts` 负责山脊遮挡与日月轨迹。
 - `TaskMenu.vue` 与 `TaskDetailPanel.vue` 分别负责任务选项和单项编辑。`src/renderer/lib/timeAxis.ts` 负责日历时间轴映射。
 - `src/main/services/ai/deepseekCalls.ts` 统一解析原生和 DSML 工具调用。修改工具时需同步检查请求名称映射和确认流程。
-- SQLite 当前版本为 v15。迁移 `0015_points_and_decor.sql` 增加时间点标记，放宽装饰边界约束。升级前的数据库备份位于 `db/backups/`。
+- SQLite 当前版本为 v17。迁移 `0017_task_due_time.sql` 为任务增加可选本地截止时刻。迁移 `0016_courses.sql` 保存教学周、教师和地点。[课程导入](../03·系统与功能设计/课程与课表导入.md)使用 `courseVision.ts` 识别、`shared/courses.ts` 校验并换算日期、`courseService.ts` 批量写入。迁移 `0015_points_and_decor.sql` 增加时间点标记，放宽装饰边界约束。升级前的数据库备份位于 `db/backups/`。
 
 ## 环境要求（实测）
 
@@ -97,7 +100,7 @@ app/
   `journal_mode=WAL`、`synchronous=FULL`、`busy_timeout=5000`。写命令用
   `BEGIN IMMEDIATE` 短事务；锁超时映射为 `BUSY`（`retryable: true`），busy_timeout
   之外不重试。SQL、文件 IO、时钟分别封装。
-- **编号迁移**：SQL 唯一真源在 `app/migrations/*.sql`（当前 0001–0015，schema v15）。
+- **编号迁移**：SQL 唯一真源在 `app/migrations/*.sql`（当前 0001–0017，schema v17）。
   迁移文件一经交付只读，结构调整必须新增 `NNNN_name.sql`。构建时用 Vite `?raw` +
   `import.meta.glob` 把源文本内联进 main bundle，打包后的 asar 里同样可用；checksum 按
   内联源文本（sha256，CRLF 归一化）计算，不按构建产物计算。
@@ -146,6 +149,8 @@ app/
   `target` 直接用 `TaskStatus` 联合类型，`pending` 即「撤销完成 / 撤销取消」，
   没有独立的 `undo` 枚举。由 P1d 实现、P2e 消费。
 - **期限编辑与已安排时长契约（P0ac 增补，验收修复 B）**：
+  - `item.updateContent({ itemId, title, bodyMd, expectedVersion })` 只更新名称、正文和版本。普通便签只更新正文，归档只读。
+  - `series.updateTaskRule({ seriesId, rule, expectedVersion })` 在事务中增减重复任务卡，返回首个有效日期。重复日程不使用该命令。
   - `item.updateDeadline({ itemId, dueDay: Day | null, expectedVersion })` → `ItemDto`：
     `dueDay = null` = 清除期限；**只改 `due_day` 并 `version + 1`**，不动状态 / 归档 / 排期
     （board_card、plan_block、series 保持原样）；允许补记过去日期（合法本地日期即可）；
@@ -453,7 +458,7 @@ app/
 
 - **`src/shared/channels.ts`**：86 个通道名常量（`app.today`、`item.createPlainNote`、
   `item.createTask`、`item.listTray`、`item.transition`、`item.record`、`item.detail`、
-  `item.listArchived`、`item.restore`、`item.delete`、`item.updateDeadline`、
+  `item.listArchived`、`item.restore`、`item.delete`、`item.updateDeadline`、`item.updateContent`、
   `board.get/place/move/remove/placeDocument/removeDocument/resizeCard`、
   `book.create/addChild/listTray/detail/confirmDone`、`series.create/skip/createEvent`、
   `calendar.range/saveEvent/deleteEvent/candidates`、`event.linkedNotes/createLinkedNote/unlinkNote`、`block.save/delete`、

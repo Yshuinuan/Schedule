@@ -23,6 +23,7 @@ export interface ResourceDataSource {
   listForItem(input: { itemId: string }): Promise<ResourceDto[]>
   /** 交给系统打开：file 打开库内副本，url 用浏览器；markdown 不支持。 */
   open(input: { resourceId: string }): Promise<void>
+  export(input: { resourceId: string }): Promise<boolean>
   /** 关联到事项（已关联时幂等）。 */
   link(input: LinkResourceInput): Promise<void>
   /** 解除关联（未关联时幂等）。 */

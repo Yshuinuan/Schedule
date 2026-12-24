@@ -25,6 +25,8 @@ import type {
   DocumentDto,
   ItemDetailDto,
   ItemDto,
+  UpdateContentInput,
+  UpdateTaskRuleInput,
   ResourceDto,
   TaskStatus,
   WorkLogInput,
@@ -155,13 +157,24 @@ export const useBoardStore = defineStore('board', () => {
   const detailSaving = ref(false)
   const detailError = ref<string | null>(null)
   /** 事项关联资源计数（白板卡「关联资源 · N」）。 */
-  const workByItem = ref<Record<string, Pick<ItemDetailDto['totals'], 'actualMin' | 'workLogCount'>>>({})
+  const workByItem = ref<Record<string, { actualMin: number; workLogCount: number; dayMin?: number }>>({})
   const resourceLabels = ref<Record<string, string>>({})
   const availableResources = ref<ResourceDto[]>([])
+  const resourceOptionsLoading = ref(false)
+  let resourceRequest = 0
   async function loadResourceOptions() {
+    const request = ++resourceRequest
+    resourceOptionsLoading.value = true
     availableResources.value = []
-    try { availableResources.value = await resourceSource.list({}) }
-    catch (error) { detailResourcesError.value = mapDataError(error) }
+    detailResourceMessage.value = null
+    try {
+      const result = await resourceSource.list({})
+      if (request === resourceRequest) availableResources.value = result
+    } catch (error) {
+      if (request === resourceRequest) detailResourceMessage.value = mapDataError(error)
+    } finally {
+      if (request === resourceRequest) resourceOptionsLoading.value = false
+    }
   }
   async function linkResource(resourceId: string) {
     const itemId = detailItemId.value
@@ -174,12 +187,27 @@ export const useBoardStore = defineStore('board', () => {
     } catch (error) { detailResourcesError.value = mapDataError(error) }
     finally { detailSaving.value = false }
   }
+  function updateTotals(itemId: string, info: ItemDetailDto) {
+    const dayMin = info.workLogs.reduce((sum, row) => sum + (row.workDay === currentDay.value ? row.minutes ?? 0 : 0), 0)
+    workByItem.value[itemId] = { ...info.totals, dayMin }
+  }
+  async function linkedEventFor(itemId: string) {
+    if (!dataSource) return
+    try {
+      const note = await dataSource.detail(itemId)
+      if (!note.linkedEvent) lastError.value = '日程已删除或关联已解除'
+      return note.linkedEvent
+    } catch (error) {
+      lastError.value = mapDataError(error)
+    }
+  }
+
   async function loadCardTotals(itemId: string) {
     if (!dataSource) return
     try {
       const info = await dataSource.detail(itemId)
       const old = workByItem.value[itemId]
-      if (!old || info.totals.workLogCount >= old.workLogCount) workByItem.value[itemId] = info.totals
+      if (!old || info.totals.workLogCount >= old.workLogCount) updateTotals(itemId, info)
     } catch { /* 卡片仍可操作，打开浮窗后可重试读取。 */ }
   }
   const resourceCountByItem = ref<Record<string, number>>({})
@@ -361,8 +389,9 @@ export const useBoardStore = defineStore('board', () => {
   }
 
   /** 详情面板解除一条关联：成功后同步资源区与卡上计数。 */
-  async function unlinkDetailResource(resourceId: string): Promise<boolean> {    const itemId = detailItemId.value
-    if (itemId === '') return false
+  async function unlinkDetailResource(resourceId: string): Promise<boolean> {
+    const itemId = detailItemId.value
+    if (!itemId || detailSaving.value) return false
     detailSaving.value = true
     detailResourcesError.value = null
     try {
@@ -380,13 +409,14 @@ export const useBoardStore = defineStore('board', () => {
 
   /**
    * 合并事项正文。框列表/新建返回的是普通 `ItemDto`，没有按日状态：
-   * 补上「按当前状态、变更日 null」的兜底（新事项/框内事项都是未上板状态，安全）。
-   * 板上快照（BoardItemDto）原样保留其按日状态。
+   * 历史板卡和回框任务可共用一个 id，不能用框里的最新状态覆盖历史板的按日状态。
    */
   function rememberItems(items: ItemDto[]): void {
     if (items.length === 0) return
     const merged: Record<string, BoardItemDto> = { ...itemsById.value }
     for (const item of items) {
+      if (item.returnedFromDay && currentDay.value <= item.returnedFromDay &&
+          merged[item.id] && cards.value.some(card => card.itemId === item.id)) continue
       merged[item.id] =
         'statusOnDay' in item
           ? (item as BoardItemDto)
@@ -405,8 +435,9 @@ export const useBoardStore = defineStore('board', () => {
 
   async function loadDay(day: Day): Promise<void> {
     if (!dataSource) return
-    const [snapshot, tray, bookTray] = await Promise.all([
-      dataSource.getBoard(day),
+    // 今天的 getBoard 会整理之前的白板，回框列表要在整理完成后读取。
+    const snapshot = await dataSource.getBoard(day)
+    const [tray, bookTray] = await Promise.all([
       dataSource.listTray(day),
       dataSource.listBookTray(),
     ])
@@ -417,6 +448,7 @@ export const useBoardStore = defineStore('board', () => {
       if (card.itemId) {
         const summary = snapshot.itemsById[card.itemId]?.workSummary
         if (summary) workByItem.value[card.itemId] = summary
+        else delete workByItem.value[card.itemId]
       }
     }
     itemsById.value = { ...snapshot.itemsById }
@@ -457,7 +489,7 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  /** 页面加载：取今日日期 → 并行取板快照与框列表。 */
+  /** 页面加载：取今日日期，再载入板面和便签框。 */
   async function init(source: BoardDataSource): Promise<void> {
     dataSource = source
     loading.value = true
@@ -472,6 +504,27 @@ export const useBoardStore = defineStore('board', () => {
     } finally {
       loading.value = false
       ready.value = true
+    }
+  }
+
+  /** 持续开着应用跨过午夜时也整理旧板，保留当前查看日期及未提交的输入。 */
+  let syncingDay = false
+  async function syncToday(): Promise<void> {
+    if (!dataSource || !ready.value || loading.value || saving.value || syncingDay) return
+    syncingDay = true
+    try {
+      const day = await dataSource.today()
+      if (day === today.value) return
+      if (day === currentDay.value) await loadDay(day)
+      else {
+        await dataSource.getBoard(day)
+        await refreshTray()
+      }
+      today.value = day
+    } catch (error) {
+      lastError.value = mapDataError(error)
+    } finally {
+      syncingDay = false
     }
   }
 
@@ -504,7 +557,7 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  /** 从日历双击跳转到任意日期（可超出昨天/今天/明天窗口）；返回白板时日期保持不变。 */
+  /** 从日历跳转到任意日期（可超出昨天/今天/明天窗口）；返回白板时日期保持不变。 */
   async function openDay(day: Day): Promise<void> {
     if (!dataSource || !isValidDay(day)) return
     if (detailOpen.value) closeDetail()
@@ -622,12 +675,13 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  /** 板内拖动松手提交；失败时卡片保留原坐标（store 在拖动中没有改坐标）。 */
+  /** 松手立即停在落点，避免等待数据库写入时闪回原位。 */
   async function moveCard(card: BoardCardDto, position: RelativePosition): Promise<boolean> {
     if (!dataSource) return false
     saving.value = true
     lastError.value = null
     try {
+      cards.value = cards.value.map(row => row.id === card.id ? { ...row, ...position } : row)
       const updated = await dataSource.move({
         cardId: card.id,
         x: position.x,
@@ -639,6 +693,7 @@ export const useBoardStore = defineStore('board', () => {
       )
       return true
     } catch (error) {
+      cards.value = cards.value.map(row => row.id === card.id && row.version === card.version ? card : row)
       if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
         await recoverFromStaleVersion(error)
       } else {
@@ -988,7 +1043,7 @@ export const useBoardStore = defineStore('board', () => {
       const next = await dataSource.detail(itemId)
       if (detailItemId.value === itemId) {
         detail.value = next
-        workByItem.value[itemId] = next.totals
+        updateTotals(itemId, next)
         void loadDetailResources(itemId)
       }
     } catch (error) {
@@ -1020,7 +1075,7 @@ export const useBoardStore = defineStore('board', () => {
       const next = await dataSource.detail(itemId)
       if (detailItemId.value === itemId) {
         detail.value = next
-        workByItem.value[itemId] = next.totals
+        updateTotals(itemId, next)
         detailError.value = null
       }
     } catch (error) {
@@ -1028,26 +1083,61 @@ export const useBoardStore = defineStore('board', () => {
     }
   }
 
-  /** 状态变更成功后按契约重新拉当日快照，不在本地猜状态。 */
+  /** 当前白板已不在新规则内时，定位到首个有效日期。 */
+  async function updateTaskRule(input: UpdateTaskRuleInput): Promise<string | null> {
+    if (!dataSource) return '白板还未就绪'
+    try {
+      const first = await dataSource.updateTaskRule(input)
+      try {
+        await refreshBoardSnapshot()
+        if (!Object.values(itemsById.value).some(i => i.seriesId === input.seriesId)) await openDay(first)
+      } catch (error) {
+        lastError.value = '重复日期已保存，刷新失败：' + mapDataError(error)
+      }
+      return null
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') await Promise.allSettled([refreshBoardSnapshot()])
+      return mapDataError(error)
+    }
+  }
+
+  async function updateContent(input: UpdateContentInput): Promise<string | null> {
+    if (!dataSource) return '白板还未就绪'
+    try {
+      await dataSource.updateContent(input)
+    } catch (error) {
+      if (isBoardDataError(error) && error.code === 'STALE_VERSION') {
+        await Promise.allSettled([refreshBoardSnapshot(), refreshBookDetail()])
+      }
+      return mapDataError(error)
+    }
+    try {
+      await Promise.all([refreshBoardSnapshot(), refreshBookDetail()])
+    } catch (error) {
+      lastError.value = '修改已保存，刷新失败：' + mapDataError(error)
+    }
+    return null
+  }
+
   async function refreshBoardSnapshot(): Promise<void> {
     if (currentDay.value === '') return
     await loadDay(currentDay.value)
   }
 
   /** 任务端改/清期限：只改 dueDay；STALE 提示并重拉，不覆盖本地。 */
-  async function updateDeadline(dueDay: Day | null, priority?: number): Promise<boolean> {
+  async function updateDeadline(dueDay: Day | null, priority?: number, dueTime?: string | null): Promise<boolean> {
     if (!dataSource || detailItem.value === null) return false
     const itemId = detailItem.value.id
     const expectedVersion = detailItem.value.version
     detailSaving.value = true
     detailError.value = null
     try {
-      const updated = await dataSource.updateDeadline({ itemId, dueDay, expectedVersion, ...(priority === undefined ? {} : { priority }) })
+      const updated = await dataSource.updateDeadline({ itemId, dueDay, expectedVersion, ...(dueTime === undefined ? {} : { dueTime }), ...(priority === undefined ? {} : { priority }) })
       const boardItem = itemsById.value[itemId]
       if (boardItem !== undefined) {
         itemsById.value = {
           ...itemsById.value,
-          [itemId]: { ...boardItem, priority: updated.priority, dueDay: updated.dueDay, version: updated.version },
+          [itemId]: { ...boardItem, priority: updated.priority, dueDay: updated.dueDay, dueTime: updated.dueTime, version: updated.version },
         }
       }
       await refreshDetail()
@@ -1217,6 +1307,7 @@ export const useBoardStore = defineStore('board', () => {
       await dataSource.delete({ itemId: item.id, expectedVersion: item.version, trayDay: currentDay.value })
       if (detailItemId.value === item.id) closeDetail()
       trayItems.value = trayItems.value.filter(row => row.id !== item.id)
+      cards.value = cards.value.filter(card => card.itemId !== item.id)
       return true
     } catch (error) {
       lastError.value = mapDataError(error)
@@ -1560,7 +1651,7 @@ export const useBoardStore = defineStore('board', () => {
     detailActions,
     detailHint,
     detailSeriesId,
-    workByItem, resourceLabels, availableResources, loadResourceOptions, linkResource,
+    workByItem, resourceLabels, availableResources, resourceOptionsLoading, loadResourceOptions, linkResource,
     resourceCountByItem,
     detailResources,
     detailResourcesLoading,
@@ -1569,6 +1660,9 @@ export const useBoardStore = defineStore('board', () => {
     resourceCountFor,
     refreshResourceCounts,
     refreshBoardSnapshot,
+    updateContent,
+    updateTaskRule,
+    syncToday,
     loadDetailResources,
     openDetailResource,
     unlinkDetailResource,
@@ -1584,6 +1678,7 @@ export const useBoardStore = defineStore('board', () => {
     bookSaving,
     bookError,
     itemFor,
+    linkedEventFor,
     documentsById,
     documentOpen,
     documentId,

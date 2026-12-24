@@ -53,8 +53,10 @@ const emit = defineEmits<{
   openDetail: [item: ItemDto, event?: MouseEvent, mode?: string]
   deleteItem: [item: ItemDto]
   close: []
+  openLinked: [itemId: string]
   switchTab: [tab: 'notes' | 'archived']
   openBook: [bookId: string]
+  bookMenu: [book: BookSummaryDto, event: MouseEvent]
   openArchivedItem: [itemId: string]
   openArchivedBook: [bookId: string]
   closeBook: []
@@ -194,6 +196,7 @@ onUnmounted(() => {
               :item="entry.item"
               mode="tray"
               @pointerdown="onItemPointerDown(entry.item, $event)"
+              @open-detail="(item, event) => emit('openDetail', item, event)"
             />
             <div class="tray-actions" @pointerdown.stop>
               <button type="button" data-tray-view :aria-expanded="expanded === entry.item.id"
@@ -206,7 +209,8 @@ onUnmounted(() => {
             </div>
             <div v-if="expanded === entry.item.id" class="tray-content" data-tray-content>
               <strong v-if="entry.item.kind === 'task'">{{ entry.item.title }}</strong>
-              <p v-if="entry.item.dueDay">截止 {{ entry.item.dueDay }}</p>
+              <button v-if="entry.item.linkedEventId" type="button" data-open-linked @click="emit('openLinked',entry.item.id)">↗ 返回关联日程</button>
+              <p v-if="entry.item.dueDay">截止 {{ entry.item.dueDay }} {{ entry.item.dueTime }}</p>
               <div v-if="entry.item.bodyMd.trim()" v-html="renderMarkdown(entry.item.bodyMd)"></div>
               <p v-else>暂无正文</p>
             </div>
@@ -222,6 +226,7 @@ onUnmounted(() => {
           <BookCoverCard
             v-else
             :book="entry.book"
+            @contextmenu.prevent.stop="emit('bookMenu', entry.book, $event)"
             @open="onBookOpen(entry.book)"
             @drag-attempt="showBookHint"
           />
@@ -298,6 +303,7 @@ onUnmounted(() => {
         @close="emit('closeBook')"
         @start-drag="(child, event) => emit('startDrag', child, event)"
         @open-detail="(child, event, mode) => emit('openDetail', child, event, mode)"
+        @book-menu="(book, event) => emit('bookMenu', book, event)"
         @add-child="onAddChild"
         @confirm="onConfirm"
         @restore="emit('restoreBook')"

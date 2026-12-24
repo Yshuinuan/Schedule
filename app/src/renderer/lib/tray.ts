@@ -1,8 +1,5 @@
 /**
- * 便签框列表的纯函数：过滤（已在板上的不出现）与排序（trayOrder, id）。
- *
- * 数据层在 `listTray` 里已做同样过滤，这里再算一遍是渲染器的防守：
- * 让「框只显示不在板上的便签」这一条规则不依赖实现细节，也方便单测。
+ * 便签框只排除正在使用的卡。已回框的任务可以和历史板卡同时显示。
  */
 import type { BoardCardDto, ItemDto } from '../../shared/api'
 
@@ -16,8 +13,15 @@ export function sortTrayItems(items: ItemDto[]): ItemDto[] {
   return [...items].sort(compareTrayItems)
 }
 
-/** 排除已出现在给定卡片列表里的便签，再按 trayOrder 排序。 */
+/** 有任一张比退回日期更新的卡时，任务已经再次上板。 */
 export function filterTrayItems(items: ItemDto[], cards: BoardCardDto[]): ItemDto[] {
-  const placed = new Set(cards.map((card) => card.itemId))
-  return sortTrayItems(items.filter((item) => !placed.has(item.id)))
+  const latest = new Map<string, string>()
+  for (const { itemId, boardDay } of cards) {
+    if (itemId && boardDay > (latest.get(itemId) ?? '')) latest.set(itemId, boardDay)
+  }
+  return sortTrayItems(items.filter(item => {
+    const day = latest.get(item.id)
+    return !day || (item.kind === 'task' && item.returnedFromDay && day <= item.returnedFromDay &&
+      item.status !== 'done' && item.status !== 'cancelled')
+  }))
 }

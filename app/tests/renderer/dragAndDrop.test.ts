@@ -59,12 +59,14 @@ function countingSource(source: BoardDataSource): { counts: CallCounts; source: 
     transition: (input) => source.transition(input),
     record: (input) => source.record(input),
     detail: (itemId) => source.detail(itemId),
+    updateContent: (input) => source.updateContent(input),
     updateDeadline: (input) => source.updateDeadline(input),
     createBook: (input) => source.createBook(input),
     addBookChild: (input) => source.addBookChild(input),
     listBookTray: () => source.listBookTray(),
     bookDetail: (bookId) => source.bookDetail(bookId),
     confirmBookDone: (input) => source.confirmBookDone(input),
+    updateTaskRule: input => source.updateTaskRule(input),
     createRepeat: (input) => source.createRepeat(input),
     skipRepeat: (input) => source.skipRepeat(input),
     listArchived: () => source.listArchived(),
@@ -277,8 +279,10 @@ describe('板内拖动', () => {
     window.dispatchEvent(pointerEvent('pointermove', 178, 568))
     expect(store.dragState?.overTray).toBe(true)
     window.dispatchEvent(pointerEvent('pointerup', 178, 568))
+    expect(drag.returning.has(card.id)).toBe(true)
     await tick()
 
+    expect(drag.returning.has(card.id)).toBe(false)
     expect(counts.remove).toBe(1)
     expect(counts.move).toBe(0)
     expect(store.cards).toHaveLength(0)

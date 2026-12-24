@@ -47,4 +47,5 @@ export function registerResourceHandlers(resourceService: ResourceService): void
     resourceService.delete(input),
   )
   registerHandler(CHANNELS.resource.open, resourceOpenSchema, (input) => resourceService.open(input))
+  registerHandler(CHANNELS.resource.export, resourceOpenSchema.strict(), (input) => resourceService.export(input))
 }

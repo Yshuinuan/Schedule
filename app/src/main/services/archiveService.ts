@@ -81,6 +81,7 @@ function assertExpectedVersion(item: ItemDto, expectedVersion: number): void {
  * 5. item 行本身。
  */
 function deleteItemGraph(db: SqliteDatabase, itemId: string): void {
+  db.prepare('DELETE FROM event_note WHERE item_id = ?').run(itemId)
   deleteChangesForItem(db, itemId)
   deleteWorkLogsForItem(db, itemId)
   deleteCardsByItemId(db, itemId)

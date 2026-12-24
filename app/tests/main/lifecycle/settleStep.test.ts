@@ -59,10 +59,10 @@ describe('启动步骤：跨日整理', () => {
     expect(step.name).toBe(SETTLE_STEP_NAME)
     await step.run({ userDataPath: root })
 
-    // 卡片删除、板标记已整理、任务回框并带来源日。
+    // 原卡保留、板标记已整理、任务回框并带来源日。
     expect(
       db.prepare('SELECT COUNT(*) AS count FROM board_card WHERE board_day = ?').get(yesterday),
-    ).toEqual({ count: 0 })
+    ).toEqual({ count: 1 })
     expect(
       (db.prepare('SELECT closed_at FROM board WHERE day = ?').get(yesterday) as {
         readonly closed_at: string | null

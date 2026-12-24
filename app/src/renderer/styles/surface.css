@@ -85,6 +85,14 @@
 .app-shell .cal-week__day-head { flex-direction: row; align-items: baseline; justify-content: space-between; padding-block: 11px; }
 .app-shell .cal-week__day-head.is-today { background: #202427; color: white; box-shadow: inset 0 -3px var(--signal); }
 .app-shell .cal-week__day-head.is-today .cal-week__day-weekday { color: #fff; }
+.app-shell .cal-week__day-head:not(.is-today):is(:hover, :focus-visible) {
+  background: #fff5bb;
+  box-shadow: inset 0 -3px var(--signal);
+}
+.app-shell .cal-week__day-head.is-today:is(:hover, :focus-visible) .cal-week__day-weekday {
+  color: var(--signal);
+}
+.app-shell .cal-week__day-head:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
 .app-shell .cal-week__day-date { font: 600 15px var(--font-display); }
 .app-shell .cal-week__day-col.is-today { background-color: #ffe5200e; box-shadow:none; }
 .app-shell .cal-week__event { background-color: #e0e8ea; color: #172229; border-radius: 2px; }

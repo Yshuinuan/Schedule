@@ -25,6 +25,12 @@ export function createIpcCalendarDataSource(api: AppApi): CalendarDataSource {
     async candidates(): Promise<SchedulableItemDto[]> {
       return unwrapResult(await api.calendar.candidates())
     },
+    async recognizeCourses(input) {
+      return unwrapResult(await api.calendar.recognizeCourses(input))
+    },
+    async importCourses(input) {
+      return unwrapResult(await api.calendar.importCourses(input))
+    },
     async saveEvent(input: SaveEventInput): Promise<FixedEventDto> {
       return unwrapResult(await api.calendar.saveEvent(input))
     },
@@ -43,6 +49,8 @@ export function createIpcCalendarDataSource(api: AppApi): CalendarDataSource {
     async deleteBlock(input: { id: string; expectedVersion: number }): Promise<void> {
       return unwrapResult(await api.block.delete(input))
     },
+    async linkCandidates(input) { return unwrapResult(await api.event.linkCandidates(input)) },
+    async linkNote(input) { return unwrapResult(await api.event.linkNote(input)) },
     async linkedNotes(input: { eventId: string }): Promise<LinkedNotesDto> {
       return unwrapResult(await api.event.linkedNotes(input))
     },

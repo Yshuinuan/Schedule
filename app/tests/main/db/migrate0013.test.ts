@@ -4,7 +4,7 @@ import { createTempDatabase, TEST_DAY } from '../helpers/database'
 
 /**
  * 迁移 0013（zone / zone_preset / zone_preset_zone + app_settings.default_preset_id）：
- * 十五级迁移、表/索引/外键级联、ALTER 列就位且 0010 默认设置行完好。
+ * 十六级迁移、表/索引/外键级联、ALTER 列就位且 0010 默认设置行完好。
  */
 
 const cleanupTasks: Array<() => void> = []
@@ -20,7 +20,7 @@ async function openMigrated() {
 }
 
 describe('迁移 0013：分区与预设', () => {
-  it('十五级迁移成功；三张表、索引与 app_settings.default_preset_id（ALTER）就位', async () => {
+  it('十六级迁移成功；三张表、索引与 app_settings.default_preset_id（ALTER）就位', async () => {
     const temp = await openMigrated()
     const { db } = temp
 
@@ -40,6 +40,8 @@ describe('迁移 0013：分区与预设', () => {
       { version: 13 },
         { version: 14 },
         { version: 15 },
+        { version: 16 },
+        { version: 17 },
     ])
 
     const zoneColumns = (

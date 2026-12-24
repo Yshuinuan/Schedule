@@ -1,6 +1,6 @@
 import type { Database as SqliteDatabase } from 'better-sqlite3'
 
-import type { Day, RepeatFrequency, RepeatRuleDto } from '../../../shared/api'
+import type { Day, RepeatFrequency, RepeatRuleDto, SeriesDto } from '../../../shared/api'
 import { formatRepeatRule } from '../../../shared/repeat'
 
 /**
@@ -326,13 +326,13 @@ export function deleteMaterializedInstance(db: SqliteDatabase, itemId: string): 
  * 某日板上重复实例的规则标签：itemId → formatRepeatRule(rule)。
  * 一次 join 查询、与卡片数无关；标签文案唯一来源是 shared/repeat.ts。
  */
-export function listRepeatLabelsForBoardDay(
+export function listRepeatSeriesForBoardDay(
   db: SqliteDatabase,
   day: Day,
-): Map<string, string> {
+): Map<string, SeriesDto> {
   const rows = db
     .prepare(
-      `SELECT i.id AS item_id,
+      `SELECT i.id AS item_id, s.id AS series_id, s.version,
               s.start_day AS start_day,
               s.until_day AS until_day,
               s.frequency AS frequency,
@@ -345,6 +345,8 @@ export function listRepeatLabelsForBoardDay(
     )
     .all({ day }) as Array<{
     readonly item_id: string
+    readonly series_id: string
+    readonly version: number
     readonly start_day: Day
     readonly until_day: Day | null
     readonly frequency: RepeatFrequency
@@ -352,18 +354,13 @@ export function listRepeatLabelsForBoardDay(
     readonly weekdays: string
   }>
 
-  const labels = new Map<string, string>()
+  const result = new Map<string, SeriesDto>()
   for (const row of rows) {
-    labels.set(
-      row.item_id,
-      formatRepeatRule({
-        startDay: row.start_day,
-        untilDay: row.until_day,
-        frequency: row.frequency,
-        intervalN: row.interval_n,
-        weekdays: parseWeekdays(row.weekdays),
-      }),
-    )
+    const rule = {
+      startDay: row.start_day, untilDay: row.until_day, frequency: row.frequency,
+      intervalN: row.interval_n, weekdays: parseWeekdays(row.weekdays),
+    }
+    result.set(row.item_id, { id:row.series_id, kind:'task', version:row.version, rule, ruleLabel:formatRepeatRule(rule) })
   }
-  return labels
+  return result
 }

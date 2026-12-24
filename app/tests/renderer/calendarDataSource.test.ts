@@ -269,6 +269,7 @@ describe('calendarIpcDataSource：联建便签三条命令', () => {
 describe('calendarMemoryDataSource：联建便签兜底', () => {
   it('新建收入列表、解除后移除（便签本体数据源之外保留）', async () => {
     const source = createMemoryCalendarDataSource()
+    await source.saveEvent({ eventDay: '2026-12-22', title: '讨论会', allDay: true })
     expect((await source.linkedNotes({ eventId: 'event-1' })).notes).toEqual([])
     const note = await source.createLinkedNote({
       eventId: 'event-1',

@@ -90,7 +90,7 @@ export function taskAttributes(item: ItemDto, resourceCount = 0, boardDay?: Day)
     const value = boardDay && due.slice(0, 4) !== boardDay.slice(0, 4)
       ? due.replaceAll('-', '/')
       : due.slice(5).replace('-', '/')
-    result.push({ key: 'due', label: '截止', value })
+    result.push({ key: 'due', label: '截止', value: item.dueTime ? value + ' ' + item.dueTime : value })
   }
   const estimate = formatEstimateMin(item.estimateMin)
   if (estimate !== '未设置') result.push({ key: 'estimate', label: '预计', value: estimate })
@@ -107,6 +107,7 @@ export interface TaskFormValues {
   title: string
   bodyMd: string
   dueDay: string
+  dueTime?: string
   /** 输入框可能是字符串；`<input type="number">` 的 v-model 会给出数字，两种都接受。 */
   estimateMin: string | number
   priority: number
@@ -139,6 +140,8 @@ export function validateTaskForm(values: TaskFormValues): TaskFormResult {
   const dueDayText = values.dueDay.trim()
   if (dueDayText !== '' && !isValidDay(dueDayText)) {
     dueDayError = '截止日期格式不正确'
+  } else if (values.dueTime && (!dueDayText || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(values.dueTime))) {
+    dueDayError = '请先选择截止日期，再设置有效时刻'
   }
 
   let estimateError: string | null = null
@@ -177,6 +180,7 @@ export function validateTaskForm(values: TaskFormValues): TaskFormResult {
           title,
           bodyMd: values.bodyMd,
           dueDay: dueDayText === '' ? null : dueDayText,
+          ...(values.dueTime ? { dueTime: values.dueTime } : {}),
           priority,
           estimateMin,
         }

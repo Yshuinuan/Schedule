@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 白板左侧「今日日程」：背景绘制，便签卡可覆盖其上（DOM 顺序在卡片之前）。
+ * 白板左侧「今日日程」：位于背景装饰和便签之间，编辑背景时由父级禁用交互。
  * 只展示数据；点击日程/截止把事件抛给 BoardView。
  */
 import { computed } from 'vue'
@@ -18,20 +18,19 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { isToday: true })
 function period(row: BoardScheduleRow) {
   if (row.allDay) return '全天与截止'
-  const h = Number(row.event?.startLocal?.slice(11, 13))
+  const h = Number(row.startTime?.slice(0,2) ?? row.event?.startLocal?.slice(11,13))
   return h < 12 ? '上午' : h < 18 ? '下午' : '晚上'
 }
 const upcoming = computed(() => {
   const time = props.time
   if (!props.isToday || !time) return null
-  return props.rows.find(({ event }) =>
-    event && !event.allDay && event.endLocal && event.endLocal > `${event.eventDay}T${time}`,
-  )
+  return props.rows.find(row => !row.allDay && !row.done && (row.endTime ?? row.startTime ?? row.event?.endLocal?.slice(11,16) ?? '') > time)
 })
 
 const emit = defineEmits<{
   openEvent: [event: FixedEventDto]
   openDeadline: [itemId: string]
+  openPlan: [itemId: string]
 }>()
 </script>
 
@@ -67,7 +66,13 @@ const emit = defineEmits<{
           @click="emit('openEvent', row.event)"
         >
           <span class="board-schedule__time">{{ row.timeLabel }}</span>
-          <span class="board-schedule__text">{{ row.text }}</span>
+          <span class="board-schedule__text">{{ row.text }}{{ row.event.course?.location ? ' · ' + row.event.course.location : '' }}</span>
+        </button>
+        <button v-else-if="row.planItemId" class="board-schedule__event is-plan"
+          :class="{ 'is-next': row === upcoming }" type="button" data-board-schedule-plan
+          @click="emit('openPlan', row.planItemId)">
+          <span class="board-schedule__time"><b>计划</b> {{ row.timeLabel }}</span>
+          <span class="board-schedule__text">{{ row.title }}</span>
         </button>
         <button
           v-else-if="row.deadline !== null"
@@ -79,7 +84,7 @@ const emit = defineEmits<{
           type="button"
           @click="emit('openDeadline', row.deadline.itemId)"
         >
-          <span class="board-schedule__time">⚑ 截止{{ row.deadline.statusOnDay === 'cancelled' ? ' · 已取消' : '' }}</span>
+          <span class="board-schedule__time">⚑ 截止{{ row.timeLabel ? ' · ' + row.timeLabel : '' }}{{ row.deadline.statusOnDay === 'cancelled' ? ' · 已取消' : '' }}</span>
           <span class="board-schedule__deadline-text">{{ row.title }}</span>
           <span v-if="row.done" class="board-schedule__check" data-board-schedule-check>✓</span>
         </button>
@@ -91,6 +96,7 @@ const emit = defineEmits<{
 <style scoped>
 .board-schedule {
   position: absolute;
+  z-index: 4;
   inset: clamp(24px, 5vh, 58px) auto auto var(--edge);
   display: flex;
   flex-direction: column;
@@ -192,4 +198,5 @@ const emit = defineEmits<{
   .board-schedule__item:first-child:has(.period)::before { top:36px; }
   .board-schedule__item:last-child:has(.period)::before { height:36px; }
 }
+.is-plan b { font:600 11px var(--font-sans); color:#21565e; background:#d1e7eb; padding:1px 4px; margin-right:3px; }
 </style>

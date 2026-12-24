@@ -128,6 +128,9 @@ export function createMemoryResourceDataSource(): ResourceDataSource {
         .map((resource) => clone({ ...resource, linkedItemCount: countLinks(resource.id) }))
     },
 
+    async export() {
+      throw new Error('请使用桌面版导出资源')
+    },
     async open(input: { resourceId: string }): Promise<void> {
       const resource = resources.find((entry) => entry.id === input.resourceId)
       if (!resource) throw new Error('资源不存在')

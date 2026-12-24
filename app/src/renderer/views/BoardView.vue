@@ -6,10 +6,11 @@
  * 板卡坐标是相对画布的比例，渲染时换算成百分比，因此窗口缩放不需要重算数据。
  */
 import { useResourcesStore } from '../stores/resources'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import type { BoardCardDto, Day, FixedEventDto, ItemDto, WorkLogInput } from '../../shared/api'
+import type { BoardCardDto, Day, FixedEventDto, ItemDto, WorkLogInput, BookSummaryDto, UpdateContentInput, BoardItemDto, UpdateTaskRuleInput } from '../../shared/api'
+import NoteContentDialog from '../components/NoteContentDialog.vue'
 import { usePageStore } from '../stores/page'
 import { skyAtMinute } from '../lib/landscape'
 import { lunarPhase, shanghaiMidnight, shanghaiTime, solarWindow } from '../lib/shanghaiSky'
@@ -91,7 +92,10 @@ const light = computed(() => skyAtMinute(minute.value, solar.value))
 const moon = computed(() => lunarPhase(minute.value))
 const clockLabel = computed(() => clock.value.toTimeString().slice(0, 5))
 let clockTick: ReturnType<typeof setInterval>
-function syncClock() { clock.value = new Date() }
+function syncClock() {
+  clock.value = new Date()
+  if (store.today && todayOf(clock.value) !== store.today) void store.syncToday()
+}
 onMounted(() => {
   clockTick = setInterval(syncClock, 15000)
   window.addEventListener('focus', syncClock)
@@ -133,6 +137,11 @@ async function refreshBoardSchedule(): Promise<void> {
   if (currentDay.value !== '') await calendar.loadBoardDay(currentDay.value)
 }
 
+async function openLinkedEvent(itemId: string) {
+  const event = await store.linkedEventFor(itemId)
+  if (event) calendar.openEditor(event)
+}
+
 function onScheduleEvent(event: FixedEventDto): void {
   calendar.openEditor(event)
 }
@@ -146,8 +155,8 @@ const scheduleSaving = ref(false)
 const scheduleError = ref<string | null>(null)
 const scheduleSavedToken = ref(0)
 
-async function onUpdateDeadline(dueDay: Day | null): Promise<void> {
-  const ok = await store.updateDeadline(dueDay)
+async function onUpdateDeadline(dueDay: Day | null, dueTime?: string | null): Promise<void> {
+  const ok = await store.updateDeadline(dueDay, undefined, dueTime)
   if (!ok) return
   await refreshBoardSchedule()
   await calendar.load()
@@ -174,6 +183,7 @@ async function onScheduleBlock(payload: { startLocal: string; endLocal: string }
 }
 
 function cardStyle(card: BoardCardDto): Record<string, string> {
+  if (isDraggingCard(card)) return ghostStyle.value
   const preview = resizePreview.value
   const w = preview !== null && preview.cardId === card.id ? preview.w : card.w
   const h = preview !== null && preview.cardId === card.id ? preview.h : card.h
@@ -279,7 +289,8 @@ onUnmounted(() => {
 })
 
 /* ------------------------- 背景编辑入口 ------------------------- */
-function onCanvasContextMenu(event: MouseEvent): void {
+const backgroundMenuEl = ref<HTMLElement | null>(null)
+async function onCanvasContextMenu(event: MouseEvent): Promise<void> {
   if (background.editOpen) return
   const target = event.target
   if (
@@ -294,7 +305,14 @@ function onCanvasContextMenu(event: MouseEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   anchor.value = { x: Math.max(0, Math.min(.785, (event.clientX - rect.left) / rect.width)),
     y: Math.max(0, Math.min(.76, (event.clientY - rect.top) / rect.height)) }
-  backgroundMenu.value = { x: Math.max(0, Math.min(window.innerWidth - 192, event.clientX)), y: Math.max(0, Math.min(window.innerHeight - 168, event.clientY)) }
+  backgroundMenu.value = { x: event.clientX, y: event.clientY }
+  await nextTick()
+  const menu = backgroundMenuEl.value
+  if (!menu || !backgroundMenu.value) return
+  backgroundMenu.value = {
+    x: Math.max(0, Math.min(window.innerWidth - menu.offsetWidth - 8, event.clientX)),
+    y: Math.max(0, Math.min(window.innerHeight - menu.offsetHeight - 8, event.clientY)),
+  }
 }
 
 const anchor = ref<{ x: number; y: number }>()
@@ -349,11 +367,22 @@ const ghostStyle = computed<Record<string, string>>(() => {
   const state = dragState.value
   const emptyStyle: Record<string, string> = {}
   if (!state) return emptyStyle
-  return {
-    width: `${state.sizePx.width}px`,
-    height: `${state.sizePx.height}px`,
-    transform: `translate(${state.pointer.x - state.grab.x}px, ${state.pointer.y - state.grab.y}px)`,
+  const { width, height } = state.sizePx
+  const { pointer, grab } = state
+  // 指针平移始终即时生效，仅给进出便签框时的相对位移和缩放加过渡。
+  const style: Record<string, string> = {
+    width: `${width}px`,
+    height: `${height}px`,
+    translate: `${pointer.x - grab.x}px ${pointer.y - grab.y}px`,
   }
+  if (state.overTray) {
+    const scale = Math.min(0.36, 92 / width, 68 / height)
+    // 以缩略图底边中点对准光标，给按钮全高 46px 和间隙 10px 留出空间。
+    const x = grab.x - width * scale / 2
+    const y = grab.y - height * scale - 56
+    style.transform = `translate(${x}px, ${y}px) scale(${scale})`
+  }
+  return style
 })
 
 function isDraggingCard(card: BoardCardDto): boolean {
@@ -374,16 +403,31 @@ function onDocumentCardClick(docId: string | null, event: MouseEvent): void {
   void store.openDocument(docId)
 }
 
-const ghostDocument = computed(() => {
-  const docId = dragState.value?.card?.docId ?? null
-  return docId === null ? null : store.documentFor(docId)
-})
 
 function onTrayDragStart(item: ItemDto, event: PointerEvent): void {
   drag.startTrayDrag(item, event)
 }
 
-const taskMenu = ref<{ item: ItemDto; anchor: HTMLElement; point?: { x: number; y: number } }>()
+type MenuItem = ItemDto | BookSummaryDto
+const editing = ref<MenuItem>()
+const editingDates = ref(false)
+async function saveDates(input: UpdateTaskRuleInput) {
+  const error = await store.updateTaskRule(input)
+  if (!error) {
+    editing.value = undefined
+    await Promise.all([refreshBoardSchedule(), calendar.load()])
+  }
+  return error
+}
+async function saveContent(input: UpdateContentInput) {
+  const error = await store.updateContent(input)
+  if (!error) {
+    editing.value = undefined
+    await Promise.all([refreshBoardSchedule(), calendar.load()])
+  }
+  return error
+}
+const taskMenu = ref<{ item: MenuItem; anchor: HTMLElement; point?: { x: number; y: number } }>()
 const panelAnchor = ref<Record<string, string>>({})
 function positionPanel(element?: HTMLElement) {
   const card = element?.closest('.board__card-slot')
@@ -400,8 +444,8 @@ function positionPanel(element?: HTMLElement) {
     '--panel-y': r.top - c.top + 'px',
   }
 }
-function showTaskMenu(item: ItemDto, event: MouseEvent) {
-  if (item.kind === 'plain' || store.detailSaving || scheduleSaving.value) return
+function showTaskMenu(item: MenuItem, event: MouseEvent) {
+  if (item.archived || store.detailSaving || scheduleSaving.value) return
   if (store.bookReadonly && (event.currentTarget as HTMLElement)?.closest('.note-tray')) {
     void store.openDetail(item.id, { readonly: true })
     return
@@ -423,20 +467,26 @@ function pickTaskOption(mode: string) {
   const menu = taskMenu.value
   if (!menu) return
   taskMenu.value = undefined
+  if (mode === '修改内容' || mode === '修改重复日期') {
+    editingDates.value = mode === '修改重复日期'
+    editing.value = { ...menu.item }
+    return
+  }
   onOpenDetail(menu.item.id, mode, menu.anchor)
 }
 watch([currentDay, () => props.active, createOpen, () => store.trayOpen], () => { taskMenu.value = undefined })
 const { detailSection: section } = storeToRefs(store)
+watch([() => store.detailItemId, section], ([id, mode]) => {
+  if (id && mode === '关联资源') void store.loadResourceOptions()
+})
 watch(() => props.active, () => { panelAnchor.value = {} })
 function selectSection(mode: string) {
   section.value = mode
-  if (mode === '关联资源') void store.loadResourceOptions()
 }
 function onOpenDetail(itemId: string, mode: string, trigger?: HTMLElement): void {
   taskMenu.value = undefined
   positionPanel(trigger)
   void store.openDetail(itemId, { section: mode })
-  if (mode === '关联资源') void store.loadResourceOptions()
 }
 
 async function onTransitionTask(target: TaskActionTarget): Promise<void> {
@@ -452,6 +502,10 @@ async function onRecordWork(input: WorkLogInput): Promise<void> {
 }
 
 async function onSubmitCreate(payload: CreateNotePayload): Promise<void> {
+  if ((('onBoard' in payload && payload.onBoard) || payload.kind === 'document') && store.currentDay !== store.today) {
+    await store.openDay(store.today)
+    if (store.currentDay !== store.today) return
+  }
   const position = 'onBoard' in payload && payload.onBoard
     ? anchor.value ?? { x: .29 + (store.cards.length % 3) * .225, y: .12 + (Math.floor(store.cards.length / 3) % 3) * .26 }
     : undefined
@@ -594,10 +648,10 @@ function onNext(): void {
           :day="currentDay"
           :light="light"
           :moon-path="moon.path"
-          :class="{ 'is-subtle': cards.length >= 5 || background.zones.length || background.decorEntries.length }"
         />
         <BoardSchedule
           :key="currentDay"
+          :inert="background.editOpen"
           :is-today="currentDay === todayOf(clock)"
           :time="clockLabel"
           :rows="scheduleRows"
@@ -605,6 +659,7 @@ function onNext(): void {
           :error="boardDayError"
           @open-event="onScheduleEvent"
           @open-deadline="onScheduleDeadline"
+          @open-plan="onOpenDetail($event, '安排到日历')"
         />
 
         <BoardBackgroundEditor :day="currentDay" :active="active" />
@@ -620,7 +675,9 @@ function onNext(): void {
         <div
           v-for="card in cards"
           :key="card.id"
+          v-show="!drag.returning.has(card.id)"
           class="board__card-slot"
+          :inert="background.editOpen"
           :class="{ 'is-dragging-source': isDraggingCard(card) }"
           :style="cardStyle(card)"
           @pointerdown="onCardPointerDown(card, $event)"
@@ -631,11 +688,13 @@ function onNext(): void {
             :resource-count="store.resourceCountFor(card.itemId)"
             :resource-names="store.resourceLabels[card.itemId]"
             :minutes="store.workByItem[card.itemId]?.actualMin"
+            :day-minutes="store.workByItem[card.itemId]?.dayMin"
             :entries="store.workByItem[card.itemId]?.workLogCount"
             @action="(mode, trigger) => onOpenDetail(card.itemId!, mode, trigger)"
             :board-day="currentDay"
             mode="board"
             @open-detail="showTaskMenu"
+            @open-linked="openLinkedEvent"
           />
           <DocumentCard
             v-else
@@ -671,8 +730,10 @@ function onNext(): void {
           :saving="store.saving"
           :day="store.currentDay"
           @delete-item="onDeleteTrayItem"
+          @open-linked="openLinkedEvent"
           @start-drag="onTrayDragStart"
           @open-detail="onOpenTrayDetail"
+          @book-menu="showTaskMenu"
           @close="store.closeTray()"
           @switch-tab="onSwitchTrayTab"
           @open-book="onOpenBook"
@@ -691,6 +752,8 @@ function onNext(): void {
           :style="store.detailReadonly ? {} : panelAnchor"
           :section="section"
           :choices="store.availableResources"
+          :choices-loading="store.resourceOptionsLoading"
+          @retry-resources="store.loadDetailResources(store.detailItemId); store.loadResourceOptions()"
           @pick="selectSection"
           @link="store.linkResource"
           @priority="store.updateDeadline(store.detailItem?.dueDay ?? null, $event)"
@@ -700,6 +763,7 @@ function onNext(): void {
           :item="store.detailItem"
           :detail="store.detail"
           :default-day="store.detailDefaultDay"
+          :board-day="currentDay"
           :today="store.today"
           :actions="store.detailActions"
           :hint="store.detailHint"
@@ -754,16 +818,18 @@ function onNext(): void {
         :initial-type="initialType"
         :place-here="!!initialType"
         :saving="dialogSaving"
-        :board-day="store.currentDay"
+        :board-day="store.today"
         :error="dialogError"
         @cancel="store.closeCreate(); initialType = undefined"
         @submit="onSubmitCreate"
       />
 
-      <div v-if="dragState" class="board__drag-layer" aria-hidden="true">
+      <div v-if="dragState?.kind === 'tray' && ghostItem" class="board__drag-layer" inert aria-hidden="true">
         <div class="board__ghost" :style="ghostStyle">
-          <StickyNoteCard v-if="dragState.card?.docId === null || dragState.card === null" :item="ghostItem" mode="ghost" />
-          <DocumentCard v-else :document="ghostDocument" mode="ghost" />
+          <StickyNoteCard :item="ghostItem" mode="board" :board-day="currentDay"
+            :resource-count="store.resourceCountFor(ghostItem.id)" :resource-names="store.resourceLabels[ghostItem.id]"
+            :entries="store.workByItem[ghostItem.id]?.workLogCount" :minutes="store.workByItem[ghostItem.id]?.actualMin"
+            :day-minutes="store.workByItem[ghostItem.id]?.dayMin" />
         </div>
       </div>
 
@@ -785,6 +851,8 @@ function onNext(): void {
         @archive="onDocumentArchive"
       />
 
+      <NoteContentDialog v-if="editing" :item="editing" :save="saveContent"
+        :series="editingDates ? (editing as BoardItemDto).repeatSeries : undefined" :save-dates="saveDates" @close="editing = undefined" />
       <TaskMenu v-if="taskMenu" :key="taskMenu.item.id" v-bind="taskMenu"
         :resources="store.resourceCountFor(taskMenu.item.id)"
         :entries="store.workByItem[taskMenu.item.id]?.workLogCount ?? 0"
@@ -792,6 +860,7 @@ function onNext(): void {
 
       <div
         v-if="backgroundMenu !== null"
+        ref="backgroundMenuEl"
         class="board__context-menu"
         data-board-context-menu
         :style="{ left: `${backgroundMenu.x}px`, top: `${backgroundMenu.y}px` }"
@@ -799,7 +868,9 @@ function onNext(): void {
         <button class="board__context-item" @click="startCreate('plain')">在此新建便签</button>
         <button class="board__context-item" @click="startCreate('task')">在此新建任务</button>
         <button class="board__context-item" @click="startCreate('event')">新建日程</button>
-        <button class="board__context-item" @click="importHere">导入资源</button>
+        <button class="board__context-item board__context-import" @click="importHere">导入资源</button>
+        <button class="board__context-item board__context-decor" data-context-decor
+          @click="background.setTab('decor'); openBackgroundEditor()">编辑背景装饰</button>
       </div>
 
       <div v-if="documentOpen && documentLoading" class="board__doc-loading" data-doc-loading>
@@ -940,7 +1011,7 @@ function onNext(): void {
 
 .board__card-slot {
   position: absolute;
-  z-index: 2;
+  z-index: 5;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -951,7 +1022,11 @@ function onNext(): void {
 }
 
 .board__card-slot.is-dragging-source {
-  opacity: 0.25;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  cursor: grabbing;
 }
 
 .board__resize-handle {
@@ -1002,7 +1077,9 @@ function onNext(): void {
 }
 
 .board__context-item::before { content:'+'; font: bold 15px var(--font-mono); margin-right:10px; }
-.board__context-item:last-child::before { content:'↗'; }
+.board__context-import::before { content:'↗'; }
+.board__context-decor { border-top: 1px solid #24313824; margin-top: 4px; }
+.board__context-decor::before { content:'✎'; }
 .board__context-item:hover { background:#202427; color:white; }
 .board__context-item:hover::before {
   color:var(--signal);
@@ -1055,7 +1132,19 @@ function onNext(): void {
   position: absolute;
   top: 0;
   left: 0;
-  will-change: transform;
+}
+
+.board__card-slot.is-dragging-source,
+.board__ghost {
+  transform-origin: top left;
+  will-change: translate, transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .board__card-slot.is-dragging-source,
+  .board__ghost {
+    transition: transform 155ms cubic-bezier(.2, .8, .25, 1);
+  }
 }
 .board-wall {
   position:fixed; bottom:var(--space-group); right:calc(var(--edge) + var(--dock-width, 240px) + 8px);

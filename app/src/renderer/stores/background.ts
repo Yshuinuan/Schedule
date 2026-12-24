@@ -59,6 +59,22 @@ export const useBackgroundStore = defineStore('background', () => {
   const presetsLoading = ref(false)
   const presetSaving = ref(false)
   const presetError = ref<string | null>(null)
+  const closeToTray = ref(false)
+  const traySaving = ref(false)
+  const trayError = ref('')
+  async function setCloseToTray(enabled: boolean) {
+    if (!source || traySaving.value) return
+    traySaving.value = true
+    trayError.value = ''
+    try {
+      await source.setCloseToTray(enabled)
+      closeToTray.value = enabled
+    } catch {
+      trayError.value = '无法更改托盘设置，已保留原来的关闭方式。'
+    } finally {
+      traySaving.value = false
+    }
+  }
   const defaultPresetId = ref<string | null>(null)
 
   const selectedZone = computed(
@@ -102,6 +118,7 @@ export const useBackgroundStore = defineStore('background', () => {
       const [list, settings] = await Promise.all([source.presets(), source.settings()])
       presets.value = list
       defaultPresetId.value = settings.defaultPresetId
+      closeToTray.value = settings.closeToTray ?? false
     } catch (caught) {
       presetError.value = caught instanceof Error ? caught.message : String(caught)
     } finally {
@@ -489,5 +506,6 @@ export const useBackgroundStore = defineStore('background', () => {
     applyPreset,
     removePreset,
     setDefaultPreset,
+    closeToTray, traySaving, trayError, setCloseToTray,
   }
 })

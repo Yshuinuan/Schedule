@@ -72,7 +72,9 @@ export const decorDataSource: DecorDataSource = createDecorDataSource()
 export function createCalendarDataSource(
   api: AppApi | undefined = readInjectedApi(),
 ): CalendarDataSource {
-  return api ? createIpcCalendarDataSource(api) : createMemoryCalendarDataSource()
+  return api ? createIpcCalendarDataSource(api) : createMemoryCalendarDataSource(
+    'itemsForCalendar' in boardDataSource ? boardDataSource as ReturnType<typeof createMemoryDataSource> : undefined,
+  )
 }
 
 /** 日历页与 store 实际使用的单例。 */

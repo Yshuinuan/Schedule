@@ -26,6 +26,7 @@ function baseItem(overrides: Partial<BoardItemDto> = {}): BoardItemDto {
 }
 
 function mountPanel(options: {
+  section?: string
   item?: BoardItemDto
   status?: TaskStatus
   workLogs?: WorkLogDto[]
@@ -48,6 +49,7 @@ function mountPanel(options: {
   const detail = makeDetail(item, options.workLogs ?? [])
   return mount(TaskDetailPanel, {
     props: {
+      section: options.section,
       loading: options.loading ?? false,
       saving: options.saving ?? false,
       error: options.error ?? null,
@@ -80,6 +82,20 @@ function inputValue(wrapper: PanelWrapper, selector: string): string {
 }
 
 describe('TaskDetailPanel：顶部信息与汇总', () => {
+  it('关联资源浮窗的标题和内容都拦截右键，不触发白板菜单', () => {
+    const wrapper = mountPanel({section:'关联资源'})
+    const canvas = document.createElement('div')
+    canvas.appendChild(wrapper.element)
+    let count = 0
+    canvas.addEventListener('contextmenu', () => { count++ })
+    for (const selector of ['[data-detail-title]', '[data-detail-resources]']) {
+      const event = new MouseEvent('contextmenu', {bubbles:true, cancelable:true})
+      wrapper.get(selector).element.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    }
+    expect(count).toBe(0)
+    wrapper.unmount()
+  })
   it('资源区：file/url 给打开按钮，markdown 提示全文窗；解除发 resourceId', async () => {
     const wrapper = mountPanel({
       resources: [

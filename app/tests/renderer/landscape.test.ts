@@ -81,8 +81,20 @@ describe('按当前时刻绘制月面', () => {
       return { light: skyAtMinute(minute, solarWindow(shanghaiMidnight(minute))), moonPath: lunarPhase(minute).path }
     }
     const view = mount(BoardLandscape, { props: { day: '2026-12-31', ...sky('2026-12-31T12:00') } })
-    const mountain = view.get('g[mask] path').element
+    const mountain = view.get('g[mask="url(#land-mist)"] path').element
     const sun = view.get('circle[fill="url(#land-sun)"]')
+    expect(sun.attributes('mask')).toBe('url(#land-print)')
+    const dots = view.findAll('#land-print path')
+    const middle = Math.floor(dots.length / 2)
+    const midWidth = Number(dots[middle].attributes('stroke-width'))
+    expect(midWidth).toBeGreaterThan(.9 * Number(dots[0].attributes('stroke-width')))
+    expect(midWidth).toBeGreaterThan(Number(view.findAll('#land-moon-print path')[middle].attributes('stroke-width')))
+    expect(view.get('#land-limb stop:last-child').attributes('stop-opacity')).toBe('0')
+    for (let i = 1; i < dots.length; i++) {
+      for (const attribute of ['opacity','stroke-width']) {
+        expect(Number(dots[i].attributes(attribute))).toBeLessThan(Number(dots[i - 1].attributes(attribute)))
+      }
+    }
     const original = sun.element.parentElement?.getAttribute('transform')
     await view.setProps({ day: '2027-01-01' })
     expect(view.text()).toContain('DAY 001 / 365')
@@ -93,8 +105,9 @@ describe('按当前时刻绘制月面', () => {
     const night = sky('2027-01-01T00:00')
     await view.setProps(night)
     expect(view.find('circle[fill="url(#land-sun)"]').exists()).toBe(false)
+    expect(view.get('[mask="url(#land-moon-print)"] path').attributes('d')).toBe(night.moonPath)
     expect(view.get('path[fill="url(#land-moon)"]').attributes('d')).toBe(night.moonPath)
-    expect(view.get('g[mask] path').element).toBe(mountain)
+    expect(view.get('g[mask="url(#land-mist)"] path').element).toBe(mountain)
     view.unmount()
   })
 })
