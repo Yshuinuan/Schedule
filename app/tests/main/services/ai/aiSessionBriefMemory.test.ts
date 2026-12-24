@@ -121,6 +121,7 @@ describe('ai.clearSession 边界', () => {
         items: h.items,
         activity: h.activity,
         boards: h.boards,
+        archives: h.archives,
         calendar: h.calendar,
         blocks: h.blocks,
         documents: h.documents,

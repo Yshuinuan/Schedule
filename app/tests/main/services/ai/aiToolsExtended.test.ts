@@ -50,10 +50,10 @@ function previewOf(step: { preview: Record<string, unknown> }): Record<string, u
   return step.preview
 }
 
-describe('工具面契约：15 个、无 resource.delete', () => {
-  it('定义 15 个；查询 4、写 11；resource.delete 不是合法工具', () => {
-    expect(AI_TOOL_DEFINITIONS).toHaveLength(15)
-    expect(new Set(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).size).toBe(15)
+describe('工具面契约：17 个、无 resource.delete', () => {
+  it('定义 17 个；查询 4、写 13；resource.delete 不是合法工具', () => {
+    expect(AI_TOOL_DEFINITIONS).toHaveLength(17)
+    expect(new Set(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).size).toBe(17)
     expect(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         'calendar.saveEvent',
@@ -66,7 +66,9 @@ describe('工具面契约：15 个、无 resource.delete', () => {
     )
     expect(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).not.toContain('resource.delete')
     expect(QUERY_TOOL_NAMES.size).toBe(4)
-    expect(WRITE_TOOL_NAMES.size).toBe(11)
+    expect(WRITE_TOOL_NAMES.size).toBe(13)
+    expect(WRITE_TOOL_NAMES.has('item.rename')).toBe(true)
+    expect(WRITE_TOOL_NAMES.has('item.delete')).toBe(true)
     expect(WRITE_TOOL_NAMES.has('calendar.saveEvent')).toBe(true)
     expect(WRITE_TOOL_NAMES.has('calendar.deleteEvent')).toBe(true)
     expect(WRITE_TOOL_NAMES.has('event.createLinkedNote')).toBe(true)

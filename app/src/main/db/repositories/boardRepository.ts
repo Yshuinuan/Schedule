@@ -276,6 +276,14 @@ export function deleteCardsByItemId(db: SqliteDatabase, itemId: string): number 
   return db.prepare('DELETE FROM board_card WHERE item_id = ?').run(itemId).changes
 }
 
+/** 该事项当前被摆放在哪些日期（升序）。用于"删除任务前先移出各日卡片"。 */
+export function listCardDaysByItem(db: SqliteDatabase, itemId: string): Day[] {
+  const rows = db
+    .prepare('SELECT board_day FROM board_card WHERE item_id = ? ORDER BY board_day ASC')
+    .all(itemId) as Array<{ readonly board_day: Day }>
+  return rows.map((row) => row.board_day)
+}
+
 /** 删除某日某文档的文档卡（文档本身与版本历史不动），返回受影响行数（0 也视为成功）。 */
 export function deleteCardByDayAndDoc(
   db: SqliteDatabase,

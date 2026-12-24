@@ -549,7 +549,7 @@ export interface ChatMessageDto {
 }
 
 /**
- * AI 可调用的工具名（**共 15 个**，按「查询 / 写」两组；E 波验收 #7 扩展）。
+ * AI 可调用的工具名（**共 17 个**，按「查询 / 写」两组；E 波验收 #7 扩展；后补重命名与删除）。
  *
  * **查询类（可直接执行，无需确认）**：
  * - `board.get`：读某日白板（事项卡/文档卡）；
@@ -562,6 +562,9 @@ export interface ChatMessageDto {
  * - `item.createTask`（新建任务）
  * - `item.transition`（改任务状态）
  * - `item.record`（记投入/复盘）
+ * - `item.rename`（重命名任务/便签：只改标题；复用既有 `item.updateContent`）
+ * - `item.delete`（删除独立任务/普通便签：未归档的先移出白板卡片再删除；已归档的直接永久删除；
+ *   复用既有 `board.remove` + `item.delete`；不对便签本/子任务/重复实例开放）
  * - `block.save`（新建/改弹性块）
  * - `document.create`（新建文档）
  * - `calendar.saveEvent`（新建/改期固定日程；复用既有 `calendar.saveEvent` 命令）
@@ -588,6 +591,8 @@ export type AiToolName =
   | 'item.createTask'
   | 'item.transition'
   | 'item.record'
+  | 'item.rename'
+  | 'item.delete'
   | 'block.save'
   | 'document.create'
   | 'calendar.saveEvent'

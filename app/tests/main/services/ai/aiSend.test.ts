@@ -54,9 +54,9 @@ describe('ai.send：查询直接执行', () => {
     expect(count('ai_step')).toBe(0)
     expect(count('ai_plan')).toBe(0)
     expect(count('ai_step_op')).toBe(0)
-    // 模型拿到的是契约里的 10 个工具定义。
-    // E 波后工具面为 15 个（4 查询 + 11 写）。
-    expect(h.adapterInputs[0].tools).toHaveLength(15)
+    // 模型拿到的工具定义。
+    // E 波后工具面为 15 个，再补 item.rename / item.delete 后为 17 个（4 查询 + 13 写）。
+    expect(h.adapterInputs[0].tools).toHaveLength(17)
     expect(h.adapterInputs[0].tools.map((tool) => tool.name)).toContain('item.transition')
     expect(h.adapterInputs[0].tools.map((tool) => tool.name)).not.toContain('resource.delete')
   })

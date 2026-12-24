@@ -4,6 +4,7 @@ import type { AiAdapter, AiAdapterInput, AiCompletion } from '../../../../src/ma
 import { createMockAdapter, type MockReply } from '../../../../src/main/services/ai/mockAdapter'
 import { createMemorySecretStore, type SecretStore } from '../../../../src/main/services/ai/secretStore'
 import { createAiService, type AiService } from '../../../../src/main/services/aiService'
+import { createArchiveService, type ArchiveService } from '../../../../src/main/services/archiveService'
 import { createBoardService, type BoardService } from '../../../../src/main/services/boardService'
 import { createCalendarService, type CalendarService } from '../../../../src/main/services/calendarService'
 import { createDocumentService, type DocumentService } from '../../../../src/main/services/documentService'
@@ -32,6 +33,7 @@ export interface AiHarness {
   readonly items: ItemService
   readonly activity: ItemActivityService
   readonly boards: BoardService
+  readonly archives: ArchiveService
   readonly calendar: CalendarService
   readonly blocks: SchedulingService
   readonly documents: DocumentService
@@ -54,6 +56,7 @@ export async function createAiHarness(options: {
   const items = createItemService({ db: temp.db, clock: temp.clock })
   const activity = createItemActivityService({ db: temp.db, clock: temp.clock })
   const boards = createBoardService({ db: temp.db, clock: temp.clock })
+  const archives = createArchiveService({ db: temp.db, clock: temp.clock })
   const calendar = createCalendarService({ db: temp.db })
   const blocks = createSchedulingService({ db: temp.db })
   const documents = createDocumentService({ db: temp.db, clock: temp.clock })
@@ -77,7 +80,7 @@ export async function createAiHarness(options: {
   const service = createAiService({
     db: temp.db,
     clock: temp.clock,
-    services: { items, activity, boards, calendar, blocks, documents, resources, eventNotes },
+    services: { items, activity, boards, archives, calendar, blocks, documents, resources, eventNotes },
     secretStore: secrets,
     getAdapter: () => options.adapter ?? adapter,
     model: 'deepseek-chat',
@@ -90,6 +93,7 @@ export async function createAiHarness(options: {
     items,
     activity,
     boards,
+    archives,
     calendar,
     blocks,
     documents,

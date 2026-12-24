@@ -20,6 +20,8 @@ import { findFixedEventById } from '../../db/repositories/eventRepository'
 import { findItemById } from '../../db/repositories/itemRepository'
 import { findPlanBlockById } from '../../db/repositories/planBlockRepository'
 import { findResourceById } from '../../db/repositories/resourceRepository'
+import { listCardDaysByItem } from '../../db/repositories/boardRepository'
+import type { ArchiveService } from '../archiveService'
 import type { BoardService } from '../boardService'
 import { isValidDay } from '../../../shared/date'
 import { normalizeEventTimes, type CalendarService } from '../calendarService'
@@ -32,13 +34,16 @@ import type { ItemActivityService } from '../transitionService'
 import type { AiToolCall, AiToolDefinition, WritePreview } from './types'
 
 /**
- * AI 工具注册（**共契约里的 15 个工具**）：
+ * AI 工具注册（**共契约里的 17 个工具**）：
  * - 查询类（board.get / calendar.range / item.listTray / resource.search）可直接执行；
- * - 写类（item.createPlainNote / item.createTask / item.transition / item.record / block.save /
- *   document.create / calendar.saveEvent / calendar.deleteEvent / event.createLinkedNote /
- *   resource.link / resource.unlink）只生成 `pending` 步骤，preview 里必须带目标当前
- *   `expectedVersion`（新建类为 null），confirm 时按该版本校验后再调用**既有业务服务**（不新写 SQL）。
+ * - 写类（item.createPlainNote / item.createTask / item.transition / item.record / item.rename /
+ *   item.delete / block.save / document.create / calendar.saveEvent / calendar.deleteEvent /
+ *   event.createLinkedNote / resource.link / resource.unlink）只生成 `pending` 步骤，preview 里
+ *   必须带目标当前 `expectedVersion`（新建类为 null），confirm 时按该版本校验后再调用**既有业务服务**
+ *   （不新写 SQL）。
  * - `calendar.deleteEvent` 的 preview 额外带真实 `linkedNoteCount`（R23 影响面），且删除不级联删便签。
+ * - `item.delete`：未归档的事项先逐日 `board.remove` 移出白板（回便签框）再走 `item.delete(trayDay)`；
+ *   已归档的直接永久删除；只对独立任务/普通便签开放（便签本/子任务/重复实例不支持）。
  * - **不提供 `resource.delete`**（破坏性，未进契约）。
  */
 
@@ -49,6 +54,7 @@ export interface AiToolContext {
     readonly items: ItemService
     readonly activity: ItemActivityService
     readonly boards: BoardService
+    readonly archives: ArchiveService
     readonly calendar: CalendarService
     readonly blocks: SchedulingService
     readonly documents: DocumentService
@@ -90,6 +96,8 @@ const recordArgs = z.object({
   difficulty: z.string().optional(),
   nextStep: z.string().optional(),
 })
+const renameArgs = z.object({ itemId: z.string().min(1), title: z.string().trim().min(1).max(200) })
+const deleteArgs = z.object({ itemId: z.string().min(1) })
 const blockSaveArgs = z.object({
   id: z.string().min(1).optional(),
   itemId: z.string().min(1),
@@ -139,6 +147,8 @@ export const WRITE_TOOL_NAMES: ReadonlySet<AiToolName> = new Set([
   'item.createTask',
   'item.transition',
   'item.record',
+  'item.rename',
+  'item.delete',
   'block.save',
   'document.create',
   'calendar.saveEvent',
@@ -227,6 +237,24 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
         difficulty: { type: 'string' },
         nextStep: { type: 'string' },
       },
+    },
+  },
+  {
+    name: 'item.rename',
+    description: '重命名任务（只改标题，不改正文与状态；需确认）。',
+    parameters: {
+      type: 'object',
+      required: ['itemId', 'title'],
+      properties: { itemId: { type: 'string' }, title: { type: 'string' } },
+    },
+  },
+  {
+    name: 'item.delete',
+    description: '删除独立任务或普通便签（需确认；永久删除，会同时移除它在各日期的白板卡片、时间块与投入记录；先查 board.get 或 item.listTray 拿 itemId）。',
+    parameters: {
+      type: 'object',
+      required: ['itemId'],
+      properties: { itemId: { type: 'string' } },
     },
   },
   {
@@ -329,6 +357,10 @@ function argsSchemaOf(name: AiToolName): z.ZodTypeAny {
       return transitionArgs
     case 'item.record':
       return recordArgs
+    case 'item.rename':
+      return renameArgs
+    case 'item.delete':
+      return deleteArgs
     case 'block.save':
       return blockSaveArgs
     case 'document.create':
@@ -482,6 +514,59 @@ export function buildWritePreview(
           expectedVersion: item.version,
           before: { version: item.version },
           after: { ...args, workDay },
+        },
+      }
+    }
+    case 'item.rename': {
+      const item = requireItem(ctx, String(args.itemId))
+      if (item.kind !== 'task') {
+        throwAppError('INVALID_INPUT', '只能重命名任务（普通便签、子任务与便签本暂不支持改名）', false)
+      }
+      if (item.archived) {
+        throwAppError('INVALID_INPUT', '已归档的任务不能重命名，请先恢复', false)
+      }
+      const title = String(args.title)
+      if (title === item.title) {
+        throwAppError('INVALID_INPUT', '新标题与当前标题相同，无需修改', false)
+      }
+      return {
+        argsPreview: `把「${item.title}」重命名为「${title}」`,
+        preview: {
+          tool: name,
+          targetItemId: item.id,
+          docId: null,
+          blockId: null,
+          targetEventId: null,
+          expectedVersion: item.version,
+          before: { title: item.title },
+          after: { title },
+        },
+      }
+    }
+    case 'item.delete': {
+      const item = requireItem(ctx, String(args.itemId))
+      if (item.kind !== 'task' && item.kind !== 'plain') {
+        throwAppError('INVALID_INPUT', '只支持删除独立任务或普通便签（子任务、便签本、重复实例不在支持范围）', false)
+      }
+      const cardDays = listCardDaysByItem(ctx.db, item.id)
+      return {
+        argsPreview: `删除${item.kind === 'task' ? '任务' : '便签'}「${item.title}」`,
+        preview: {
+          tool: name,
+          targetItemId: item.id,
+          docId: null,
+          blockId: null,
+          targetEventId: null,
+          expectedVersion: item.version,
+          before: {
+            id: item.id,
+            title: item.title,
+            kind: item.kind,
+            status: item.status,
+            archived: item.archived,
+            cardDays,
+          },
+          after: { deleted: true, id: item.id },
         },
       }
     }
@@ -695,6 +780,32 @@ export function executeWriteTool(
         difficulty: preview.after.difficulty as string | undefined,
         nextStep: preview.after.nextStep as string | undefined,
       })
+    case 'item.rename': {
+      const item = findItemById(ctx.db, String(preview.targetItemId))
+      if (item === null) throwAppError('INVALID_INPUT', '要重命名的事项不存在，可能已被删除，请重新生成计划', false)
+      return ctx.services.items.updateContent({
+        itemId: item.id,
+        title: String(preview.after.title),
+        bodyMd: item.bodyMd,
+        expectedVersion: preview.expectedVersion as number,
+      })
+    }
+    case 'item.delete': {
+      const itemId = String(preview.targetItemId)
+      const item = findItemById(ctx.db, itemId)
+      if (item === null) throwAppError('INVALID_INPUT', '要删除的事项不存在，可能已被删除，请重新生成计划', false)
+      if (item.archived) {
+        ctx.services.archives.delete({ itemId, expectedVersion: preview.expectedVersion as number })
+        return { deleted: true, id: itemId }
+      }
+      // 未归档：先逐日把卡片移出白板（回便签框；不移任务版本），再从便签框永久删除。
+      for (const day of listCardDaysByItem(ctx.db, itemId)) {
+        ctx.services.boards.remove({ day, itemId })
+      }
+      const latest = findItemById(ctx.db, itemId) ?? item
+      ctx.services.archives.delete({ itemId, expectedVersion: latest.version, trayDay: ctx.today })
+      return { deleted: true, id: itemId }
+    }
     case 'block.save': {
       const input: SaveBlockInput = {
         id: preview.blockId ?? undefined,

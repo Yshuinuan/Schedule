@@ -121,6 +121,7 @@ export const registerAllHandlers = (tray: TrayPreference): void => {
       items: itemService,
       activity: activityService,
       boards: boardService,
+      archives: archiveService,
       calendar: calendarService,
       blocks: schedulingService,
       documents: documentService,

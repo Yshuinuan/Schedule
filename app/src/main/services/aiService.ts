@@ -64,6 +64,7 @@ import { findItemById } from '../db/repositories/itemRepository'
 import { findFixedEventById } from '../db/repositories/eventRepository'
 import { findPlanBlockById } from '../db/repositories/planBlockRepository'
 import type { BoardService } from './boardService'
+import type { ArchiveService } from './archiveService'
 import type { CalendarService } from './calendarService'
 import type { DocumentService } from './documentService'
 import type { EventNoteService } from './eventNoteService'
@@ -137,6 +138,7 @@ export interface AiServiceDeps {
     readonly items: ItemService
     readonly activity: ItemActivityService
     readonly boards: BoardService
+    readonly archives: ArchiveService
     readonly calendar: CalendarService
     readonly blocks: SchedulingService
     readonly documents: DocumentService
