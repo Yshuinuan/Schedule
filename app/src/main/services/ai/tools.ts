@@ -8,7 +8,9 @@ import type {
   BoardSnapshotDto,
   CalendarRangeDto,
   Day,
+  DocumentDto,
   FixedEventDto,
+  ItemDetailDto,
   ItemDto,
   ResourceDto,
   SaveBlockInput,
@@ -34,16 +36,20 @@ import type { ItemActivityService } from '../transitionService'
 import type { AiToolCall, AiToolDefinition, WritePreview } from './types'
 
 /**
- * AI 工具注册（**共契约里的 17 个工具**）：
- * - 查询类（board.get / calendar.range / item.listTray / resource.search）可直接执行；
+ * AI 工具注册（**共契约里的 24 个工具**）：
+ * - 查询类（board.get / calendar.range / calendar.free / item.listTray / item.detail /
+ *   resource.search）可直接执行；
  * - 写类（item.createPlainNote / item.createTask / item.transition / item.record / item.rename /
- *   item.delete / block.save / document.create / calendar.saveEvent / calendar.deleteEvent /
- *   event.createLinkedNote / resource.link / resource.unlink）只生成 `pending` 步骤，preview 里
- *   必须带目标当前 `expectedVersion`（新建类为 null），confirm 时按该版本校验后再调用**既有业务服务**
- *   （不新写 SQL）。
+ *   item.delete / item.updateDeadline / block.save / block.delete / document.create /
+ *   document.save / document.archive / calendar.saveEvent / calendar.deleteEvent /
+ *   event.createLinkedNote / resource.link / resource.unlink / resource.addUrl）只生成
+ *   `pending` 步骤，preview 里必须带目标当前 `expectedVersion`（新建类为 null），confirm 时按该版本
+ *   校验后再调用**既有业务服务**（不新写 SQL）。
  * - `calendar.deleteEvent` 的 preview 额外带真实 `linkedNoteCount`（R23 影响面），且删除不级联删便签。
  * - `item.delete`：未归档的事项先逐日 `board.remove` 移出白板（回便签框）再走 `item.delete(trayDay)`；
  *   已归档的直接永久删除；只对独立任务/普通便签开放（便签本/子任务/重复实例不支持）。
+ * - `document.save` / `document.archive` 锁文档版本（`preview.docId`）；`block.delete` 锁块版本
+ *   （`preview.blockId`）。
  * - **不提供 `resource.delete`**（破坏性，未进契约）。
  */
 
@@ -98,6 +104,39 @@ const recordArgs = z.object({
 })
 const renameArgs = z.object({ itemId: z.string().min(1), title: z.string().trim().min(1).max(200) })
 const deleteArgs = z.object({ itemId: z.string().min(1) })
+const itemDetailArgs = z.object({ itemId: z.string().min(1) })
+const calendarFreeArgs = z.object({ day: daySchema.optional() })
+const updateDeadlineArgs = z
+  .object({
+    itemId: z.string().min(1),
+    dueDay: daySchema.nullable(),
+    dueTime: z
+      .string()
+      .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+      .nullable()
+      .optional(),
+    priority: z.number().int().min(0).max(3).optional(),
+  })
+  .refine(input => !(input.dueTime && !input.dueDay), { message: '指定截止时刻时需要截止日期' })
+const blockDeleteArgs = z.object({ id: z.string().min(1) })
+const documentSaveArgs = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().max(200).optional(),
+    bodyMd: z.string().optional(),
+  })
+  .refine(input => input.title !== undefined || input.bodyMd !== undefined, {
+    message: '至少提供 title 或 bodyMd 之一',
+  })
+const documentArchiveArgs = z.object({ id: z.string().min(1) })
+const resourceAddUrlArgs = z.object({
+  name: z.string().trim().min(1).optional(),
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(value => /^https?:\/\//i.test(value), '仅支持 http:// 或 https:// 网址'),
+})
 const blockSaveArgs = z.object({
   id: z.string().min(1).optional(),
   itemId: z.string().min(1),
@@ -138,7 +177,9 @@ const resourceLinkArgs = z.object({
 export const QUERY_TOOL_NAMES: ReadonlySet<AiToolName> = new Set([
   'board.get',
   'calendar.range',
+  'calendar.free',
   'item.listTray',
+  'item.detail',
   'resource.search',
 ])
 
@@ -149,13 +190,18 @@ export const WRITE_TOOL_NAMES: ReadonlySet<AiToolName> = new Set([
   'item.record',
   'item.rename',
   'item.delete',
+  'item.updateDeadline',
   'block.save',
+  'block.delete',
   'document.create',
+  'document.save',
+  'document.archive',
   'calendar.saveEvent',
   'calendar.deleteEvent',
   'event.createLinkedNote',
   'resource.link',
   'resource.unlink',
+  'resource.addUrl',
 ])
 
 /** 传给模型的工具定义（JSON Schema，手写精简版；真正校验用下方 Zod）。 */
@@ -174,9 +220,23 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
     },
   },
   {
+    name: 'calendar.free',
+    description: '查看某天（默认今天）的空闲时段：扣除全天/定时固定日程与弹性时间块后的可用区间。',
+    parameters: { type: 'object', properties: { day: { type: 'string' } } },
+  },
+  {
     name: 'item.listTray',
     description: '读取便签框（未上板事项）。day 省略=今天。',
     parameters: { type: 'object', properties: { day: { type: 'string' } } },
+  },
+  {
+    name: 'item.detail',
+    description: '读取某个事项的详情：状态、截止、预计/已安排/实际投入分钟数与时间块清单（itemId 可先从 board.get / item.listTray 里取）。',
+    parameters: {
+      type: 'object',
+      required: ['itemId'],
+      properties: { itemId: { type: 'string' } },
+    },
   },
   {
     name: 'resource.search',
@@ -258,6 +318,20 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
     },
   },
   {
+    name: 'item.updateDeadline',
+    description: '修改任务的截止日期、截止时刻或优先级（需确认）。dueDay 省略或 null = 清除截止；dueTime 为 HH:mm（须与 dueDay 同给）；priority 0=未设置 1=低 2=中 3=高。',
+    parameters: {
+      type: 'object',
+      required: ['itemId', 'dueDay'],
+      properties: {
+        itemId: { type: 'string' },
+        dueDay: { type: ['string', 'null'] },
+        dueTime: { type: ['string', 'null'] },
+        priority: { type: 'number' },
+      },
+    },
+  },
+  {
     name: 'block.save',
     description: '新建/修改弹性时间块（需确认）。',
     parameters: {
@@ -271,11 +345,38 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
     },
   },
   {
+    name: 'block.delete',
+    description: '删除一个弹性时间块（需确认；只删计划时段，不动任务本身、状态与实际投入；id 可从 item.detail 或 calendar.range 的 blocks 里取）。',
+    parameters: {
+      type: 'object',
+      required: ['id'],
+      properties: { id: { type: 'string' } },
+    },
+  },
+  {
     name: 'document.create',
     description: '新建白板文档（需确认）。',
     parameters: {
       type: 'object',
       properties: { homeDay: { type: 'string' }, title: { type: 'string' }, bodyMd: { type: 'string' } },
+    },
+  },
+  {
+    name: 'document.save',
+    description: '修改白板文档的标题或正文（需确认；至少给 title 或 bodyMd 之一，另一个保持原样；id 可从 board.get 的文档卡（docId）取）。',
+    parameters: {
+      type: 'object',
+      required: ['id'],
+      properties: { id: { type: 'string' }, title: { type: 'string' }, bodyMd: { type: 'string' } },
+    },
+  },
+  {
+    name: 'document.archive',
+    description: '把白板文档存入资源库（需确认；归档后可跨日期引用与全文检索，原卡片保留）。',
+    parameters: {
+      type: 'object',
+      required: ['id'],
+      properties: { id: { type: 'string' } },
     },
   },
   {
@@ -337,6 +438,15 @@ export const AI_TOOL_DEFINITIONS: readonly AiToolDefinition[] = [
       properties: { resourceId: { type: 'string' }, itemId: { type: 'string' } },
     },
   },
+  {
+    name: 'resource.addUrl',
+    description: '把一个 http/https 网址存入资源库（需确认；可另起名称，省略则用网址）。',
+    parameters: {
+      type: 'object',
+      required: ['url'],
+      properties: { name: { type: 'string' }, url: { type: 'string' } },
+    },
+  },
 ]
 
 function argsSchemaOf(name: AiToolName): z.ZodTypeAny {
@@ -347,6 +457,10 @@ function argsSchemaOf(name: AiToolName): z.ZodTypeAny {
       return calendarRangeArgs
     case 'item.listTray':
       return listTrayArgs
+    case 'item.detail':
+      return itemDetailArgs
+    case 'calendar.free':
+      return calendarFreeArgs
     case 'resource.search':
       return searchArgs
     case 'item.createPlainNote':
@@ -361,10 +475,20 @@ function argsSchemaOf(name: AiToolName): z.ZodTypeAny {
       return renameArgs
     case 'item.delete':
       return deleteArgs
+    case 'item.updateDeadline':
+      return updateDeadlineArgs
     case 'block.save':
       return blockSaveArgs
+    case 'block.delete':
+      return blockDeleteArgs
     case 'document.create':
       return documentCreateArgs
+    case 'document.save':
+      return documentSaveArgs
+    case 'document.archive':
+      return documentArchiveArgs
+    case 'resource.addUrl':
+      return resourceAddUrlArgs
     case 'calendar.saveEvent':
       return calendarSaveEventArgs
     case 'calendar.deleteEvent':
@@ -437,6 +561,14 @@ function requireResource(ctx: AiToolContext, resourceId: string): ResourceDto {
     throwAppError('INVALID_INPUT', '工具涉及的资源不存在，可能已被删除，请重新生成计划', false)
   }
   return resource
+}
+
+function requireDocument(ctx: AiToolContext, docId: string): DocumentDto {
+  try {
+    return ctx.services.documents.detail(docId).doc
+  } catch {
+    throwAppError('INVALID_INPUT', '工具涉及的文档不存在，可能已被删除，请重新生成计划', false)
+  }
 }
 
 function summarizeText(text: string): string {
@@ -570,6 +702,41 @@ export function buildWritePreview(
         },
       }
     }
+    case 'item.updateDeadline': {
+      const item = requireItem(ctx, String(args.itemId))
+      const dueDay = args.dueDay as Day | null
+      const explicitTime = args.dueTime !== undefined
+      const dueTime = explicitTime
+        ? ((args.dueTime as string | null) ?? null)
+        : dueDay === null
+          ? null
+          : (item.dueTime ?? null)
+      const priority = typeof args.priority === 'number' ? args.priority : item.priority
+      const priorityLabels: Record<number, string> = { 0: '未设置', 1: '低', 2: '中', 3: '高' }
+      const deadlineText = dueDay === null ? '无截止' : dueDay + (dueTime ? ' ' + dueTime : '')
+      return {
+        argsPreview: `更新「${item.title || '未命名'}」：截止 ${deadlineText}，优先级 ${priorityLabels[priority] ?? String(priority)}`,
+        preview: {
+          tool: name,
+          targetItemId: item.id,
+          docId: null,
+          blockId: null,
+          targetEventId: null,
+          expectedVersion: item.version,
+          before: {
+            dueDay: item.dueDay,
+            dueTime: item.dueTime ?? null,
+            priority: item.priority,
+            version: item.version,
+          },
+          after: { dueDay, dueTime, priority },
+          exec: {
+            dueTimeExplicit: explicitTime,
+            priorityProvided: typeof args.priority === 'number',
+          },
+        },
+      }
+    }
     case 'block.save': {
       const item = requireItem(ctx, String(args.itemId))
       const blockId = typeof args.id === 'string' ? args.id : null
@@ -588,6 +755,34 @@ export function buildWritePreview(
         },
       }
     }
+    case 'block.delete': {
+      const block = findPlanBlockById(ctx.db, String(args.id))
+      if (block === null) {
+        throwAppError('INVALID_INPUT', '要删除的时间块不存在，可能已被删除，请重新生成计划', false)
+      }
+      const item = findItemById(ctx.db, block.itemId)
+      const title = item?.title || '未命名'
+      return {
+        argsPreview: `删除「${title}」的时间块 ${block.startLocal.replace('T', ' ')}–${block.endLocal.replace('T', ' ')}`,
+        preview: {
+          tool: name,
+          targetItemId: block.itemId,
+          docId: null,
+          blockId: block.id,
+          targetEventId: null,
+          expectedVersion: block.version,
+          before: {
+            id: block.id,
+            itemId: block.itemId,
+            title,
+            startLocal: block.startLocal,
+            endLocal: block.endLocal,
+            version: block.version,
+          },
+          after: { deleted: true, id: block.id },
+        },
+      }
+    }
     case 'document.create': {
       const homeDay = (args.homeDay as Day | undefined) ?? ctx.today
       return {
@@ -601,6 +796,48 @@ export function buildWritePreview(
           expectedVersion: null,
           before: null,
           after: { ...args, homeDay },
+        },
+      }
+    }
+    case 'document.save': {
+      const doc = requireDocument(ctx, String(args.id))
+      const title = args.title !== undefined ? String(args.title) : doc.title
+      const bodyMd = args.bodyMd !== undefined ? String(args.bodyMd) : doc.bodyMd
+      return {
+        argsPreview:
+          '修改文档「' +
+          (doc.title || '未命名文档') +
+          '」' +
+          (args.title !== undefined ? '（标题、正文）' : '（正文）'),
+        preview: {
+          tool: name,
+          targetItemId: null,
+          docId: doc.id,
+          blockId: null,
+          targetEventId: null,
+          expectedVersion: doc.version,
+          before: { title: doc.title, bodyMd: summarizeText(doc.bodyMd), version: doc.version },
+          after: { title, bodyMd: summarizeText(bodyMd) },
+          exec: { title, bodyMd },
+        },
+      }
+    }
+    case 'document.archive': {
+      const doc = requireDocument(ctx, String(args.id))
+      if (doc.archived) {
+        throwAppError('INVALID_INPUT', '文档已经在资源库里了，无需重复归档', false)
+      }
+      return {
+        argsPreview: `把文档「${doc.title || '未命名文档'}」存入资源库`,
+        preview: {
+          tool: name,
+          targetItemId: null,
+          docId: doc.id,
+          blockId: null,
+          targetEventId: null,
+          expectedVersion: doc.version,
+          before: { title: doc.title, archived: doc.archived, version: doc.version },
+          after: { archived: true },
         },
       }
     }
@@ -712,9 +949,80 @@ export function buildWritePreview(
         },
       }
     }
+    case 'resource.addUrl': {
+      const url = String(args.url)
+      const resName = typeof args.name === 'string' && args.name.trim() !== '' ? args.name.trim() : url
+      return {
+        argsPreview: `把网址「${resName}」存入资源库（${url}）`,
+        preview: {
+          tool: name,
+          targetItemId: null,
+          docId: null,
+          blockId: null,
+          targetEventId: null,
+          expectedVersion: null,
+          before: null,
+          after: { name: resName, url },
+        },
+      }
+    }
     default:
       throwAppError('INVALID_INPUT', `工具 ${name} 不是写操作`, false)
   }
+}
+
+function localMinutesOnDay(day: Day, local: string): number {
+  const [datePart, timePart] = local.split('T')
+  const [hh, mm] = timePart.split(':').map(Number)
+  const utcMinutes = (value: string): number => {
+    const [y, m, d] = value.split('-').map(Number)
+    return Date.UTC(y, m - 1, d) / 60000
+  }
+  return utcMinutes(datePart) - utcMinutes(day) + hh * 60 + mm
+}
+
+function formatMinutes(total: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60, Math.round(total)))
+  return String(Math.floor(clamped / 60)).padStart(2, '0') + ':' + String(clamped % 60).padStart(2, '0')
+}
+
+/** 某天空闲时段：扣除未取消的定时日程与弹性块（跨日部分按天裁切）后的补集。 */
+function freeIntervalsForDay(
+  range: CalendarRangeDto,
+  day: Day,
+): Array<{ start: string; end: string; minutes: number }> {
+  const busy: Array<{ start: number; end: number }> = []
+  const clip = (start: number, end: number): void => {
+    const s = Math.max(0, start)
+    const e = Math.min(24 * 60, end)
+    if (e > s) busy.push({ start: s, end: e })
+  }
+  for (const event of range.events) {
+    if (event.cancelled || event.allDay || event.isPoint || !event.startLocal || !event.endLocal) continue
+    clip(localMinutesOnDay(day, event.startLocal), localMinutesOnDay(day, event.endLocal))
+  }
+  for (const block of range.blocks) {
+    clip(localMinutesOnDay(day, block.startLocal), localMinutesOnDay(day, block.endLocal))
+  }
+  busy.sort((a, b) => (a.start === b.start ? a.end - b.end : a.start - b.start))
+  const merged: Array<{ start: number; end: number }> = []
+  for (const interval of busy) {
+    const last = merged[merged.length - 1]
+    if (last !== undefined && interval.start <= last.end) last.end = Math.max(last.end, interval.end)
+    else merged.push({ ...interval })
+  }
+  const free: Array<{ start: string; end: string; minutes: number }> = []
+  let cursor = 0
+  for (const interval of merged) {
+    if (interval.start > cursor) {
+      free.push({ start: formatMinutes(cursor), end: formatMinutes(interval.start), minutes: interval.start - cursor })
+    }
+    cursor = Math.max(cursor, interval.end)
+  }
+  if (cursor < 24 * 60) {
+    free.push({ start: formatMinutes(cursor), end: formatMinutes(24 * 60), minutes: 24 * 60 - cursor })
+  }
+  return free
 }
 
 /** 查询类工具直接执行（同步调用既有服务读模型）。 */
@@ -731,6 +1039,13 @@ export function executeQueryTool(
       const endDay = (args.endDay as Day | undefined) ?? startDay
       return ctx.services.calendar.range({ startDay, endDay })
     }
+    case 'calendar.free': {
+      const day = (args.day as Day | undefined) ?? ctx.today
+      const range = ctx.services.calendar.range({ startDay: day, endDay: day })
+      return { day, free: freeIntervalsForDay(range, day) }
+    }
+    case 'item.detail':
+      return ctx.services.activity.detail(String(args.itemId))
     case 'item.listTray':
       return ctx.services.items.listTray((args.day as Day | undefined) ?? ctx.today)
     case 'resource.search':
@@ -806,6 +1121,18 @@ export function executeWriteTool(
       ctx.services.archives.delete({ itemId, expectedVersion: latest.version, trayDay: ctx.today })
       return { deleted: true, id: itemId }
     }
+    case 'item.updateDeadline': {
+      const exec = preview.exec ?? {}
+      const dueTimeExplicit = exec.dueTimeExplicit === true
+      const priorityProvided = exec.priorityProvided === true
+      return ctx.services.items.updateDeadline({
+        itemId: String(preview.targetItemId),
+        dueDay: preview.after.dueDay as Day | null,
+        ...(dueTimeExplicit ? { dueTime: preview.after.dueTime as string | null } : {}),
+        ...(priorityProvided ? { priority: preview.after.priority as number } : {}),
+        expectedVersion: preview.expectedVersion as number,
+      })
+    }
     case 'block.save': {
       const input: SaveBlockInput = {
         id: preview.blockId ?? undefined,
@@ -816,6 +1143,11 @@ export function executeWriteTool(
       }
       return ctx.services.blocks.save(input)
     }
+    case 'block.delete':
+      return ctx.services.blocks.delete({
+        id: String(preview.blockId),
+        expectedVersion: preview.expectedVersion as number,
+      })
     case 'document.create': {
       const input: SaveDocumentInput = {
         homeDay: preview.after.homeDay as Day,
@@ -824,6 +1156,22 @@ export function executeWriteTool(
       }
       return ctx.services.documents.create(input)
     }
+    case 'document.save': {
+      const exec = preview.exec ?? {}
+      const doc = requireDocument(ctx, String(preview.docId))
+      return ctx.services.documents.save({
+        id: doc.id,
+        homeDay: doc.homeDay,
+        title: String(exec.title ?? doc.title),
+        bodyMd: String(exec.bodyMd ?? doc.bodyMd),
+        expectedVersion: preview.expectedVersion as number,
+      })
+    }
+    case 'document.archive':
+      return ctx.services.documents.archive({
+        id: String(preview.docId),
+        expectedVersion: preview.expectedVersion as number,
+      })
     case 'calendar.saveEvent': {
       const input: SaveEventInput = {
         id: preview.targetEventId ?? undefined,
@@ -861,6 +1209,11 @@ export function executeWriteTool(
         resourceId: String(preview.after.resourceId),
         itemId: String(preview.after.itemId),
       })
+    case 'resource.addUrl':
+      return ctx.services.resources.addUrl({
+        name: String(preview.after.name),
+        url: String(preview.after.url),
+      })
     default:
       throwAppError('INVALID_INPUT', `工具 ${name} 不是写操作`, false)
   }
@@ -883,6 +1236,19 @@ export function summarizeToolResult(name: AiToolName, result: unknown, today: Da
     const period = range.startDay === range.endDay ? range.startDay : range.startDay + ' 至 ' + range.endDay
     const events = range.events.filter(event => !event.cancelled)
     return `${period} 有 ${events.length} 个日程、${range.deadlines.length} 个截止、${range.blocks.length} 个时间块。`
+  }
+  if (name === 'item.detail') {
+    const detail = result as ItemDetailDto
+    const item = detail.item
+    const labels: Record<string, string> = { pending: '待处理', in_progress: '进行中', done: '已完成', cancelled: '已取消' }
+    const due = item.dueDay === null ? '无截止' : item.dueDay + (item.dueTime ? ' ' + item.dueTime : '')
+    const estimate = item.estimateMin === null ? '未设' : String(item.estimateMin) + ' 分钟'
+    return `「${item.title || '未命名'}」：${labels[item.status] ?? item.status}，截止 ${due}，预计 ${estimate}，已安排 ${detail.totals.plannedMin} 分钟，实际投入 ${detail.totals.actualMin} 分钟，时间块 ${detail.plannedBlocks.length} 段。`
+  }
+  if (name === 'calendar.free') {
+    const payload = result as { day: Day; free: Array<{ start: string; end: string; minutes: number }> }
+    if (payload.free.length === 0) return `${payload.day} 没有空闲时段。`
+    return `${payload.day} 空闲时段：${payload.free.map((row) => `${row.start}–${row.end}`).join('、')}（共 ${payload.free.length} 段）。`
   }
   if (name === 'resource.search') {
     const hits = result as Array<{ resource?: { name?: string } }>

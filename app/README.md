@@ -392,15 +392,18 @@ app/
     2. **写操作必须先预览、用户确认后才执行**；查询与页面导航可直接执行。
     3. `confirm` 必须按**预览锁定的版本**执行——目标被改过 → `STALE_VERSION` 并要求重新预览；
        **同一操作 ID（stepId）重放返回同一结果（幂等）**，不同载荷复用同一 ID → `INVALID_INPUT`。
-  - **工具清单（`AiToolName`，共 17 个；E 波验收 #7 扩展；后补 `item.rename` / `item.delete`）**：
-    - **查询类（可直接执行，无需确认）**：`board.get`、`calendar.range`、`item.listTray`、`resource.search`；
+  - **工具清单（`AiToolName`，共 24 个；E 波验收 #7 扩展；后补重命名/删除、期限/优先级、删时间块、任务详情、文档修改与入库、网址入库、空闲时间）**：
+    - **查询类（可直接执行，无需确认）**：`board.get`、`calendar.range`、`calendar.free`（某天空闲时段）、`item.listTray`、
+      `item.detail`（状态/截止/预计/已安排/实际投入/时间块）、`resource.search`；
     - **写类（必须先生成 `pending` 计划、用户确认后才执行）**：`item.createPlainNote`、`item.createTask`、
       `item.transition`、`item.record`、`item.rename`（重命名任务，只改标题，复用既有 `item.updateContent`）、
       `item.delete`（删除独立任务/普通便签；未归档的先逐日 `board.remove` 移出白板回框再 `item.delete(trayDay)`，
-      已归档的直接永久删除；便签本/子任务/重复实例不支持）、
-      `block.save`、`document.create`、`calendar.saveEvent`、
-      `calendar.deleteEvent`、`event.createLinkedNote`、`resource.link`、`resource.unlink`。
-      前四个查询可直执行；写操作生成 `AiPlanDto` 待 `ai.confirm`（省略 `stepIds` = 全部 pending）。
+      已归档的直接永久删除；便签本/子任务/重复实例不支持）、`item.updateDeadline`（改/清截止日期与时刻、优先级）、
+      `block.save`、`block.delete`（删时间块，只删计划时段）、`document.create`、`document.save`（改标题/正文）、
+      `document.archive`（存入资源库）、`calendar.saveEvent`、`calendar.deleteEvent`、`event.createLinkedNote`、
+      `resource.link`、`resource.unlink`、`resource.addUrl`（网址存入资源库）。
+      查询可直执行；写操作生成 `AiPlanDto` 待 `ai.confirm`（省略 `stepIds` = 全部 pending）。
+      文档类写工具锁文档版本（`preview.docId` + `expectedVersion`）；`block.delete` 锁块版本（`preview.blockId`）。
     - **写类预览约定**：`preview` 必须含目标当前 `expectedVersion`（**新建类为 `null`**）与人类可读的
       `before` / `after`；`calendar.deleteEvent` 额外带 **`linkedNoteCount`**（R23：删日程前要知道影响几张联建便签）。
     - 新增工具**只调用既有业务服务**（与 IPC 命令同一套，不新写 SQL、不绕过版本锁）；

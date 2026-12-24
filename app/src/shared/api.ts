@@ -549,12 +549,15 @@ export interface ChatMessageDto {
 }
 
 /**
- * AI 可调用的工具名（**共 17 个**，按「查询 / 写」两组；E 波验收 #7 扩展；后补重命名与删除）。
+ * AI 可调用的工具名（**共 24 个**，按「查询 / 写」两组；E 波验收 #7 扩展；后补重命名/删除、
+ * 期限/优先级、删时间块、任务详情、文档修改与入库、网址入库、空闲时间）。
  *
  * **查询类（可直接执行，无需确认）**：
  * - `board.get`：读某日白板（事项卡/文档卡）；
  * - `calendar.range`：读日历区间（日程/截止/弹性块）；
+ * - `calendar.free`：查某天（默认今天）的空闲时段（扣除定时日程与弹性块）；
  * - `item.listTray`：读便签框；
+ * - `item.detail`：读某事项详情（状态/截止/预计/已安排/实际投入/时间块）；
  * - `resource.search`：检索资源库。
  *
  * **写类（必须先生成 `pending` 计划、用户确认后才执行；不接受"直接执行"）**：
@@ -562,16 +565,21 @@ export interface ChatMessageDto {
  * - `item.createTask`（新建任务）
  * - `item.transition`（改任务状态）
  * - `item.record`（记投入/复盘）
- * - `item.rename`（重命名任务/便签：只改标题；复用既有 `item.updateContent`）
+ * - `item.rename`（重命名任务：只改标题；复用既有 `item.updateContent`）
  * - `item.delete`（删除独立任务/普通便签：未归档的先移出白板卡片再删除；已归档的直接永久删除；
  *   复用既有 `board.remove` + `item.delete`；不对便签本/子任务/重复实例开放）
+ * - `item.updateDeadline`（改/清截止日期、截止时刻与优先级；复用既有 `item.updateDeadline`）
  * - `block.save`（新建/改弹性块）
+ * - `block.delete`（删除弹性时间块；只删计划时段，不动任务与投入；复用既有 `block.delete`）
  * - `document.create`（新建文档）
+ * - `document.save`（改文档标题/正文；复用既有 `document.save`）
+ * - `document.archive`（把文档存入资源库；复用既有 `document.archive`）
  * - `calendar.saveEvent`（新建/改期固定日程；复用既有 `calendar.saveEvent` 命令）
  * - `calendar.deleteEvent`（删除单次日程；复用既有命令；**仍遵 R23：不删联建便签**）
  * - `event.createLinkedNote`（给日程联建便签；复用既有命令）
  * - `resource.link`（资源关联到事项；复用既有命令）
  * - `resource.unlink`（解除资源关联；复用既有命令）
+ * - `resource.addUrl`（把 http/https 网址存入资源库；复用既有 `resource.addUrl`）
  *
  * 约束：
  * 1. 新增工具**只允许调用既有业务服务**（与 IPC 命令同一套 service），**不新写 SQL**、不绕过版本锁；
@@ -579,12 +587,16 @@ export interface ChatMessageDto {
  *    `before` / `after`；`calendar.deleteEvent` 的 preview **额外带 `linkedNoteCount`**
  *    （R23：删除前要知道会影响几张联建便签，便于 UI 提示）；
  * 3. **不提供删除资源工具**（破坏性过大，需单独决策，不进本轮）；`resource.delete` 不是合法 `AiToolName`。
+ * 4. 文档类写工具（`document.save` / `document.archive`）锁的是**文档版本**（`preview.docId` +
+ *    `expectedVersion`）；`block.delete` 锁的是**块版本**（`preview.blockId`）。
  */
 export type AiToolName =
   // 查询类（直接执行）
   | 'board.get'
   | 'calendar.range'
+  | 'calendar.free'
   | 'item.listTray'
+  | 'item.detail'
   | 'resource.search'
   // 写类（预览 + 确认后执行）
   | 'item.createPlainNote'
@@ -593,13 +605,18 @@ export type AiToolName =
   | 'item.record'
   | 'item.rename'
   | 'item.delete'
+  | 'item.updateDeadline'
   | 'block.save'
+  | 'block.delete'
   | 'document.create'
+  | 'document.save'
+  | 'document.archive'
   | 'calendar.saveEvent'
   | 'calendar.deleteEvent'
   | 'event.createLinkedNote'
   | 'resource.link'
-  | 'resource.unlink';
+  | 'resource.unlink'
+  | 'resource.addUrl';
 
 /**
  * 计划中的一步（一个工具调用）。

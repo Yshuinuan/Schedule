@@ -63,4 +63,9 @@ export interface WritePreview {
   readonly after: Record<string, unknown>
   /** `calendar.deleteEvent` 专用：删除前该日程的联建便签数（R23 影响面提示）。 */
   readonly linkedNoteCount?: number
+  /**
+   * 执行所需的精确入参（**不参与计划卡展示**；before/after 只放人类可读摘要）。
+   * 例：`document.save` 的完整正文、`item.updateDeadline` 是否显式给了 dueTime/priority。
+   */
+  readonly exec?: Record<string, unknown>
 }

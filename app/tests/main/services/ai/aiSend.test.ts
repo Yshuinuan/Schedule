@@ -55,8 +55,9 @@ describe('ai.send：查询直接执行', () => {
     expect(count('ai_plan')).toBe(0)
     expect(count('ai_step_op')).toBe(0)
     // 模型拿到的工具定义。
-    // E 波后工具面为 15 个，再补 item.rename / item.delete 后为 17 个（4 查询 + 13 写）。
-    expect(h.adapterInputs[0].tools).toHaveLength(17)
+    // 工具面：17 个 + 本批新补 7 个（item.updateDeadline / block.delete / item.detail / calendar.free /
+    // document.save / document.archive / resource.addUrl）= 24 个（6 查询 + 18 写）。
+    expect(h.adapterInputs[0].tools).toHaveLength(24)
     expect(h.adapterInputs[0].tools.map((tool) => tool.name)).toContain('item.transition')
     expect(h.adapterInputs[0].tools.map((tool) => tool.name)).not.toContain('resource.delete')
   })

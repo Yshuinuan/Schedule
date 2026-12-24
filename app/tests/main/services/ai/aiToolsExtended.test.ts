@@ -50,10 +50,10 @@ function previewOf(step: { preview: Record<string, unknown> }): Record<string, u
   return step.preview
 }
 
-describe('工具面契约：17 个、无 resource.delete', () => {
-  it('定义 17 个；查询 4、写 13；resource.delete 不是合法工具', () => {
-    expect(AI_TOOL_DEFINITIONS).toHaveLength(17)
-    expect(new Set(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).size).toBe(17)
+describe('工具面契约：24 个、无 resource.delete', () => {
+  it('定义 24 个；查询 6、写 18；resource.delete 不是合法工具', () => {
+    expect(AI_TOOL_DEFINITIONS).toHaveLength(24)
+    expect(new Set(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).size).toBe(24)
     expect(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         'calendar.saveEvent',
@@ -62,13 +62,27 @@ describe('工具面契约：17 个、无 resource.delete', () => {
         'resource.link',
         'resource.unlink',
         'resource.search',
+        'item.updateDeadline',
+        'block.delete',
+        'item.detail',
+        'calendar.free',
+        'document.save',
+        'document.archive',
+        'resource.addUrl',
       ]),
     )
     expect(AI_TOOL_DEFINITIONS.map((tool) => tool.name)).not.toContain('resource.delete')
-    expect(QUERY_TOOL_NAMES.size).toBe(4)
-    expect(WRITE_TOOL_NAMES.size).toBe(13)
+    expect(QUERY_TOOL_NAMES.size).toBe(6)
+    expect(WRITE_TOOL_NAMES.size).toBe(18)
     expect(WRITE_TOOL_NAMES.has('item.rename')).toBe(true)
     expect(WRITE_TOOL_NAMES.has('item.delete')).toBe(true)
+    expect(WRITE_TOOL_NAMES.has('item.updateDeadline')).toBe(true)
+    expect(WRITE_TOOL_NAMES.has('block.delete')).toBe(true)
+    expect(WRITE_TOOL_NAMES.has('document.save')).toBe(true)
+    expect(WRITE_TOOL_NAMES.has('document.archive')).toBe(true)
+    expect(WRITE_TOOL_NAMES.has('resource.addUrl')).toBe(true)
+    expect(QUERY_TOOL_NAMES.has('calendar.free')).toBe(true)
+    expect(QUERY_TOOL_NAMES.has('item.detail')).toBe(true)
     expect(WRITE_TOOL_NAMES.has('calendar.saveEvent')).toBe(true)
     expect(WRITE_TOOL_NAMES.has('calendar.deleteEvent')).toBe(true)
     expect(WRITE_TOOL_NAMES.has('event.createLinkedNote')).toBe(true)

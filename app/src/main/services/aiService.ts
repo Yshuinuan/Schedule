@@ -423,7 +423,7 @@ export function createAiService({
 
     // 版本锁：预览后被改过 → STALE_VERSION（conflict 带最新对象），不强行写。
     if (preview.expectedVersion !== null) {
-      if (preview.tool === 'block.save' && preview.blockId !== null) {
+      if ((preview.tool === 'block.save' || preview.tool === 'block.delete') && preview.blockId !== null) {
         const block = findPlanBlockById(db, preview.blockId)
         if (block === null || block.version !== preview.expectedVersion) {
           throwAppError('STALE_VERSION', '时间块在预览后已被修改，请重新生成计划', false, block ?? undefined)
@@ -433,6 +433,12 @@ export function createAiService({
         const event = findFixedEventById(db, preview.targetEventId)
         if (event === null || event.version !== preview.expectedVersion) {
           throwAppError('STALE_VERSION', '日程在预览后已被修改，请重新生成计划', false, event ?? undefined)
+        }
+      } else if (preview.docId !== null) {
+        // document.save / document.archive：按预览锁定的文档版本校验。
+        const doc = services.documents.detail(preview.docId).doc
+        if (doc.version !== preview.expectedVersion) {
+          throwAppError('STALE_VERSION', '文档在预览后已被修改，请重新生成计划', false, doc)
         }
       } else if (preview.targetItemId !== null) {
         const item = findItemById(db, preview.targetItemId)
