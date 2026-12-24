@@ -42,6 +42,7 @@ describe('迁移 0013：分区与预设', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
     ])
 
     const zoneColumns = (

@@ -54,14 +54,14 @@ describe('数据库启动步骤', () => {
     const root = createUserDataRoot()
 
     const first = await openAndMigrateDatabase(root)
-    expect(first.currentVersion).toBe(17)
+    expect(first.currentVersion).toBe(18)
     expect(existsSync(first.databaseFile)).toBe(true)
     expect(first.databaseFile).toBe(databasePath(root))
     expect(first.backupPath).not.toBeNull()
-    expect(readSchemaVersionRows(first.databaseFile)).toBe(17)
+    expect(readSchemaVersionRows(first.databaseFile)).toBe(18)
 
     const second = await openAndMigrateDatabase(root)
-    expect(second.currentVersion).toBe(17)
+    expect(second.currentVersion).toBe(18)
     expect(second.backupPath).toBeNull()
     expect(second.databaseFile).toBe(first.databaseFile)
   })
@@ -74,11 +74,11 @@ describe('数据库启动步骤', () => {
       expect(existsSync(join(root, dirName))).toBe(true)
     }
     expect(existsSync(databasePath(root))).toBe(true)
-    expect(readSchemaVersionRows(databasePath(root))).toBe(17)
+    expect(readSchemaVersionRows(databasePath(root))).toBe(18)
 
     // 第二次启动：目录已存在、迁移已是最新，不应报错也不应重复迁移。
     await runLifecycleSteps({ userDataPath: root })
-    expect(readSchemaVersionRows(databasePath(root))).toBe(17)
+    expect(readSchemaVersionRows(databasePath(root))).toBe(18)
   })
 
   it('数据库版本高于程序时，启动步骤抛出 IO_FAILED（不可重试）并提示匹配版本', async () => {
@@ -90,7 +90,7 @@ describe('数据库启动步骤', () => {
     try {
       future
         .prepare('INSERT INTO schema_migration (version, checksum, applied_at) VALUES (?, ?, ?)')
-        .run(18, 'sha256:future', '2026-12-10T02:00:00.000Z')
+        .run(19, 'sha256:future', '2026-12-10T02:00:00.000Z')
     } finally {
       future.close()
     }

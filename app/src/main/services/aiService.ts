@@ -10,6 +10,7 @@ import type {
   AiStateDto,
   AiStepDto,
   AppError,
+  ChatMessageAction,
   ChatMessageDto,
   DailyBriefDto,
   MemoryDto,
@@ -246,7 +247,14 @@ export function createAiService({
     return messages.map((message, index) => {
       if (message.role === 'user') return message
       const plan = byMessage.get(message.id)
-      if (plan) return { ...message, planId: plan.id, body: previewClaim.test(message.body) || message.body === '操作明细见下方卡片。' ? '' : message.body }
+      if (plan) {
+        return {
+          ...message,
+          planId: plan.id,
+          actions: 'plan' as const,
+          body: previewClaim.test(message.body) || message.body === '操作明细见下方卡片。' ? '' : message.body,
+        }
+      }
       if (
         isDsml(message.body) ||
         previewClaim.test(message.body) ||
@@ -255,7 +263,7 @@ export function createAiService({
       ) {
         const prior = messages[index - 1]
         const retryText = prior?.role === 'user' && !prior.planId ? prior.body : undefined
-        return { ...message, body: '这条回复没有生成有效操作，未写入。', retryText }
+        return { ...message, actions: 'none' as const, body: '这条回复没有生成有效操作，未写入。', retryText }
       }
       return { ...message, body: cleanReply(message.body) }
     })
@@ -387,13 +395,19 @@ export function createAiService({
     if (!writes.length && (previewClaim.test(reply) || (!reply && !querySummaries.length))) {
       throwAppError('API_FAILED', '模型没有返回有效操作，未写入。请重试。', false)
     }
+    // 系统事实标记：由主进程按这一轮实际发生的事决定，不看模型措辞。
+    const actions: ChatMessageAction = writes.length > 0 ? 'plan' : querySummaries.length > 0 ? 'query' : 'none'
     const lines = writes.length ? querySummaries : [reply, ...querySummaries].filter(Boolean)
+    const bodyText = lines.join('\n\n') || '操作明细见下方卡片。'
+    // 没有任何工具调用/查询的纯文字回复：主进程强制加系统前缀，模型无法改写它。
+    const body = actions === 'none' ? '未执行任何操作：' + bodyText : bodyText
     return withImmediateTransaction(db, () => {
       const assistant = insertAiMessage(db, {
         id: randomUUID(),
         role: 'assistant',
-        body: lines.join('\n\n') || '操作明细见下方卡片。',
+        body,
         requestState: 'done',
+        actions,
         createdAt: clock.now().toISOString(),
       })
 
@@ -672,6 +686,7 @@ export function createAiService({
           role: 'assistant',
           body: completion.text.trim(),
           requestState: 'done',
+          actions: 'none',
           createdAt: clock.now().toISOString(),
         })
         upsertDailyBrief(db, day, 'done', message.id)

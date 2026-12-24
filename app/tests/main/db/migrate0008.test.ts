@@ -42,6 +42,7 @@ describe('迁移 0008：资源库三张表', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
     ])
 
     const columnNames = (table: string) =>

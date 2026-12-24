@@ -12,7 +12,7 @@ Windows 桌面应用使用 Electron、Vue、Pinia 和 TypeScript。主进程管�
 - 白板山景由 `src/renderer/components/BoardLandscape.vue` 绘制。`src/renderer/lib/shanghaiSky.ts` 按上海时间计算日照和月相，`landscape.ts` 负责山脊遮挡与日月轨迹。
 - `TaskMenu.vue` 与 `TaskDetailPanel.vue` 分别负责任务选项和单项编辑。`src/renderer/lib/timeAxis.ts` 负责日历时间轴映射。
 - `src/main/services/ai/deepseekCalls.ts` 统一解析原生和 DSML 工具调用。修改工具时需同步检查请求名称映射和确认流程。
-- SQLite 当前版本为 v17。迁移 `0017_task_due_time.sql` 为任务增加可选本地截止时刻。迁移 `0016_courses.sql` 保存教学周、教师和地点。[课程导入](../03·系统与功能设计/课程与课表导入.md)使用 `courseVision.ts` 识别、`shared/courses.ts` 校验并换算日期、`courseService.ts` 批量写入。迁移 `0015_points_and_decor.sql` 增加时间点标记，放宽装饰边界约束。升级前的数据库备份位于 `db/backups/`。
+- SQLite 当前版本为 v18。迁移 `0018_ai_message_actions.sql` 给 `ai_message` 增加 `actions`（助手消息的系统事实标记：`plan`/`query`/`none`，由主进程按本轮实际发生的事写入，不依赖模型措辞）。迁移 `0017_task_due_time.sql` 为任务增加可选本地截止时刻。迁移 `0016_courses.sql` 保存教学周、教师和地点。[课程导入](../03·系统与功能设计/课程与课表导入.md)使用 `courseVision.ts` 识别、`shared/courses.ts` 校验并换算日期、`courseService.ts` 批量写入。迁移 `0015_points_and_decor.sql` 增加时间点标记，放宽装饰边界约束。升级前的数据库备份位于 `db/backups/`。
 
 ## 环境要求（实测）
 
@@ -100,7 +100,7 @@ app/
   `journal_mode=WAL`、`synchronous=FULL`、`busy_timeout=5000`。写命令用
   `BEGIN IMMEDIATE` 短事务；锁超时映射为 `BUSY`（`retryable: true`），busy_timeout
   之外不重试。SQL、文件 IO、时钟分别封装。
-- **编号迁移**：SQL 唯一真源在 `app/migrations/*.sql`（当前 0001–0017，schema v17）。
+- **编号迁移**：SQL 唯一真源在 `app/migrations/*.sql`（当前 0001–0018，schema v18）。
   迁移文件一经交付只读，结构调整必须新增 `NNNN_name.sql`。构建时用 Vite `?raw` +
   `import.meta.glob` 把源文本内联进 main bundle，打包后的 asar 里同样可用；checksum 按
   内联源文本（sha256，CRLF 归一化）计算，不按构建产物计算。
@@ -417,6 +417,10 @@ app/
     `retryMessage` / `brief` / `setApiKey` / `keyStatus` / `clearApiKey` / `memoryList` / `memoryAdd` /
     `memoryUpdate` / `memoryRemove` / `memoryClear` / `memoryConfirmCandidate` / `memorySkipCandidate`。
   - **`clearSession` 语义**：只移除消息/计划/未确认操作，**不删业务结果、不删长期记忆、不删当日简报标记**。
+  - **系统事实标记（`ChatMessageDto.actions`，迁移 0018）**：主进程按本轮**实际**发生的事写入，不看模型措辞：
+    `plan`（生成了待确认计划）、`query`（只查询，未改数据）、`none`（纯文字，未调用任何工具）。
+    `none` 的正文由主进程强制加「未执行任何操作：」前缀（模型改不掉）；面板对 `none`/`query` 显示系统标记。
+    模型只回文字却声称「已执行/已新建…」：先自动纠正一轮，仍不调用工具则 `API_FAILED` 且不落库（绝不保存假成功）。
   - 错误码沿用既有六种 + `API_FAILED`（模型调用失败时保留用户消息）。
     由 P1r 实现、P2s 消费；真实 API 验收由用户填 Key 后单独跑。
 

@@ -537,6 +537,9 @@ export interface TimerApi {
 
 export type ChatRole = 'user' | 'assistant';
 
+/** 助手消息的系统事实标记（主进程按本轮实际发生的事写入，见 ChatMessageDto.actions）。 */
+export type ChatMessageAction = 'plan' | 'query' | 'none';
+
 export interface ChatMessageDto {
   id: string;
   seq: number;                       // 会话内自增顺序（升序展示）
@@ -546,6 +549,14 @@ export interface ChatMessageDto {
   createdAt: string;
   retryText?: string;                // 旧回复没有实际计划时，供用户手动重发
   planId: string | null;             // 该条回复产生的计划；无计划为 null
+  /**
+   * 系统事实标记（仅助手消息）：由主进程按这一轮**实际**发生了什么写入，不依赖模型措辞。
+   * - `plan`：生成了待确认计划（用户确认后才会执行写操作）；
+   * - `query`：只调用了查询工具（未修改任何数据）；
+   * - `none`：只回复了文字、未调用任何工具（未修改任何数据；正文由主进程加「未执行任何操作：」前缀）。
+   * 旧消息无此字段（undefined）。
+   */
+  actions?: ChatMessageAction;
 }
 
 /**

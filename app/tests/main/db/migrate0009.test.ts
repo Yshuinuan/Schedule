@@ -42,6 +42,7 @@ describe('迁移 0009：资源检索与副本回收', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
     ])
 
     const compileOptions = (

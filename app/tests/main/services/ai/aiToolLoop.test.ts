@@ -151,6 +151,27 @@ describe('AI 多轮工具调用', () => {
     expect(fake?.body).toContain('没有生成有效操作')
   })
 
+  it('系统事实标记 actions：纯文字=none 且带系统前缀；只查询=query 无前缀；生成计划=plan', async () => {
+    h.pushReply('好的，晚安。')
+    const chat = await h.service.send({ text: '我先睡了' })
+    expect(chat.replies[0].actions).toBe('none')
+    expect(chat.replies[0].body).toBe('未执行任何操作：好的，晚安。')
+    expect(h.service.state().messages.find((m) => m.id === chat.replies[0].id)?.actions).toBe('none')
+
+    seedBoard()
+    h.pushReply('', [{ name: 'board.get', arguments: { day: TEST_DAY } }])
+    h.pushReply('板上有「背单词」。')
+    const query = await h.service.send({ text: '今天板上有什么' })
+    expect(query.replies[0].actions).toBe('query')
+    expect(query.replies[0].body.startsWith('未执行任何操作')).toBe(false)
+    expect(query.replies[0].body).toContain('板上有「背单词」。')
+
+    h.pushReply('', [{ name: 'item.createTask', arguments: { title: '新任务' } }])
+    const plan = await h.service.send({ text: '新建一个任务' })
+    expect(plan.replies[0].actions).toBe('plan')
+    expect(plan.replies[0].body).toBe('操作明细见下方卡片。')
+  })
+
   it('旧版「[工具调用]」文本不进模型上下文，也不再当正常回复展示', async () => {
     h.db
       .prepare(

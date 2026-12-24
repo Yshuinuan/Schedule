@@ -56,6 +56,26 @@ describe('AiPanel：面板骨架与消息', () => {
     wrapper.unmount()
   })
 
+  it('系统事实标记：纯文字显示「未执行任何操作」并去掉正文前缀；查询显示「仅查询，未修改数据」', async () => {
+    const source = new FakeAiSource()
+    source.stateResult = makeAiState({
+      messages: [
+        makeChatMessage({ id: 'a1', seq: 1, role: 'assistant', actions: 'none', body: '未执行任何操作：好的，晚安。' }),
+        makeChatMessage({ id: 'a2', seq: 2, role: 'assistant', actions: 'query', body: '板上有一张卡。' }),
+      ],
+    })
+    const wrapper = await mountPanel(source)
+    const a1 = wrapper.find('[data-ai-message][data-message-id="a1"]')
+    expect(a1.attributes('data-message-actions')).toBe('none')
+    expect(a1.find('[data-ai-fact]').text()).toBe('未执行任何操作')
+    expect(a1.text()).toContain('好的，晚安。')
+    expect(a1.text()).not.toContain('未执行任何操作：')
+    const a2 = wrapper.find('[data-ai-message][data-message-id="a2"]')
+    expect(a2.attributes('data-message-actions')).toBe('query')
+    expect(a2.find('[data-ai-fact]').text()).toBe('仅查询，未修改数据')
+    wrapper.unmount()
+  })
+
   it('失败消息可重试；发送后显示等待占位', async () => {
     const source = new FakeAiSource()
     source.stateResult = makeAiState({

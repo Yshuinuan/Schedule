@@ -41,6 +41,7 @@ describe('迁移 0010：番茄钟与设置', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
     ])
 
     const columnNames = (table: string) =>

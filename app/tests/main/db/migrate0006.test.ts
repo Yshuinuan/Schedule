@@ -42,6 +42,7 @@ describe('迁移 0006：fixed_event 重复日程索引', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
     ])
 
     const indexes = db.prepare('PRAGMA index_list(fixed_event)').all() as Array<{

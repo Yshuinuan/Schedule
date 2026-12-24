@@ -26,11 +26,13 @@ interface MessageRow {
   readonly request_state: 'done' | 'failed' | 'pending'
   readonly plan_id: string | null
   readonly created_at: string
+  readonly actions: string
 }
 
-const MESSAGE_COLUMNS = 'seq, id, role, body, request_state, plan_id, created_at'
+const MESSAGE_COLUMNS = 'seq, id, role, body, request_state, plan_id, created_at, actions'
 
 function mapMessageRow(row: MessageRow): ChatMessageDto {
+  const actions = row.actions === 'plan' || row.actions === 'query' || row.actions === 'none' ? row.actions : undefined
   return {
     id: row.id,
     seq: row.seq,
@@ -39,6 +41,7 @@ function mapMessageRow(row: MessageRow): ChatMessageDto {
     requestState: row.request_state,
     createdAt: row.created_at,
     planId: row.plan_id,
+    ...(actions === undefined ? {} : { actions }),
   }
 }
 
@@ -48,13 +51,15 @@ export interface InsertMessageParams {
   readonly body: string
   readonly requestState: 'done' | 'failed' | 'pending'
   readonly createdAt: string
+  /** 系统事实标记（仅助手消息）：plan / query / none。 */
+  readonly actions?: 'plan' | 'query' | 'none'
 }
 
 export function insertAiMessage(db: SqliteDatabase, params: InsertMessageParams): ChatMessageDto {
   db.prepare(
-    `INSERT INTO ai_message (id, role, body, request_state, created_at)
-     VALUES (@id, @role, @body, @requestState, @createdAt)`,
-  ).run(params)
+    `INSERT INTO ai_message (id, role, body, request_state, created_at, actions)
+     VALUES (@id, @role, @body, @requestState, @createdAt, @actions)`,
+  ).run({ ...params, actions: params.actions ?? '' })
   const created = findAiMessageById(db, params.id)
   if (created === null) throw new Error('写入 AI 消息后未能读回，数据库状态异常')
   return created

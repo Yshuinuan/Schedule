@@ -92,7 +92,7 @@ app/                      Electron 应用
   src/main/               主进程：生命周期、IPC、SQLite 服务、计时服务、AI 适配器
   src/preload/            预加载：白名单 IPC 桥与事件订阅
   src/renderer/           渲染进程：Vue 视图、组件、Pinia store、数据源
-  migrations/             SQLite 迁移（0001–0017，当前 schema v17）
+  migrations/             SQLite 迁移（0001–0018，当前 schema v18）
   tests/                  Vitest 测试（main 与 renderer 两套环境）
 00·项目主控/              项目总览、文档索引、待确认事项
 01·产品策划/              产品策划案、迭代记录

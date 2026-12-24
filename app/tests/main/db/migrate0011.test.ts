@@ -41,6 +41,7 @@ describe('迁移 0011：AI 助手与记忆', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
     ])
 
     const tables = (

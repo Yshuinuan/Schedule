@@ -42,6 +42,7 @@ describe('迁移 0005：plan_block', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
     ])
 
     const columns = (

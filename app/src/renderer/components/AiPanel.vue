@@ -64,9 +64,19 @@ const sortedMessages = computed(() => sortMessages(messages.value))
  */
 const visibleMessages = computed(() => {
   const briefMessageId = brief.value?.message?.id ?? null
+  const nonePrefix = '未执行任何操作：'
   return sortedMessages.value
     .filter(message => message.id !== briefMessageId)
-    .map(message => ({ ...message, card: plansByMessage.value.get(message.id) }))
+    .map(message => {
+      const card = plansByMessage.value.get(message.id)
+      const actions = message.actions
+      // 系统事实标记由主进程按这一轮实际发生的事写入，不依赖模型措辞。
+      const fact = actions === 'query' ? '仅查询，未修改数据' : actions === 'none' ? '未执行任何操作' : null
+      let body = message.body
+      // 主进程给纯文字回复加了「未执行任何操作：」前缀（硬约束保留在库里）；界面上收进标记，正文不再重复。
+      if (actions === 'none' && body.startsWith(nonePrefix)) body = body.slice(nonePrefix.length)
+      return { ...message, card, body, fact }
+    })
 })
 const configuredText = computed(() => {
   const status = keyStatus.value
@@ -334,7 +344,9 @@ onMounted(() => {
           :data-message-id="message.id"
           :data-message-role="message.role"
           :data-request-state="message.requestState"
+          :data-message-actions="message.actions ?? ''"
         >
+          <p v-if="message.fact" class="ai-message__fact" data-ai-fact>{{ message.fact }}</p>
           <div v-if="!message.card || message.body" class="ai-message__bubble">
             <p class="ai-message__body">{{ message.body }}</p>
             <button v-if="message.retryText" type="button" class="ai-panel__link" :disabled="sending"
@@ -722,6 +734,13 @@ onMounted(() => {
   margin: 4px 0 0;
   color: var(--color-error);
   font-size: 10px;
+}
+
+.ai-message__fact {
+  margin: 0 0 4px 2px;
+  color: var(--color-muted);
+  font-size: 11px;
+  letter-spacing: 0.02em;
 }
 
 .ai-message__pending {

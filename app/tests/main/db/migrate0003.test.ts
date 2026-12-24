@@ -63,8 +63,8 @@ describe('迁移 0003：series_skip', () => {
       migrations: loadBundledMigrations(),
       backupDir: workspace.backupDir,
     })
-    expect(first.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
-    expect(first.currentVersion).toBe(17)
+    expect(first.appliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+    expect(first.currentVersion).toBe(18)
     expect(handle.db.prepare('SELECT version FROM schema_migration ORDER BY version').all()).toEqual(
       [
         { version: 1 },
@@ -84,6 +84,7 @@ describe('迁移 0003：series_skip', () => {
         { version: 15 },
         { version: 16 },
         { version: 17 },
+        { version: 18 },
       ],
     )
 
@@ -105,8 +106,8 @@ describe('迁移 0003：series_skip', () => {
       backupDir: workspace.backupDir,
     })
     expect(second.appliedVersions).toEqual([])
-    expect(second.currentVersion).toBe(17)
-    expect(currentSchemaVersion(handle.db)).toBe(17)
+    expect(second.currentVersion).toBe(18)
+    expect(currentSchemaVersion(handle.db)).toBe(18)
     expect(
       existsSync(workspace.backupDir)
         ? readdirSync(workspace.backupDir).filter((name) => name.endsWith('.db'))

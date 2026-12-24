@@ -185,7 +185,9 @@ describe('ai.retryMessage', () => {
 
     h.pushReply('这次成功了。')
     const result = await h.service.retryMessage({ messageId: failedUser.id })
-    expect(result.replies[0].body).toBe('这次成功了。')
+    // 纯文字回复由主进程强制加「未执行任何操作：」前缀（系统事实前缀，模型改不掉）。
+    expect(result.replies[0].body).toBe('未执行任何操作：这次成功了。')
+    expect(result.replies[0].actions).toBe('none')
     expect(h.service.state().messages[0].requestState).toBe('done')
     expect(h.adapterInputs).toHaveLength(2)
 
